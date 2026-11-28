@@ -8,6 +8,15 @@ use ash::{khr, vk};
 
 use crate::renderer::{Job, Renderer};
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the window draws through it once it runs on the toolkit"
+    )
+)]
+pub mod shared;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
     #[error("loading Vulkan: {0}")]
@@ -21,6 +30,8 @@ pub enum GpuError {
     NoDevice,
     #[error("the shaders are not SPIR-V")]
     Shader,
+    #[error("the device cannot share its images with the compositor")]
+    Unshareable,
 }
 
 pub trait During<T> {
@@ -518,19 +529,24 @@ fn choose_device(
             (family.queue_flags.contains(vk::QueueFlags::GRAPHICS) && presents).then_some(index)
         });
         let Some(family) = family else { continue };
-        let rank = match properties.device_type {
-            vk::PhysicalDeviceType::DISCRETE_GPU => 0,
-            vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
-            vk::PhysicalDeviceType::VIRTUAL_GPU => 2,
-            vk::PhysicalDeviceType::CPU => 4,
-            _ => 3,
-        };
+        let rank = rank(properties.device_type);
         if best.is_none_or(|(best_rank, _, _)| rank < best_rank) {
             best = Some((rank, physical, family));
         }
     }
     best.map(|(_, physical, family)| (physical, family))
         .ok_or(GpuError::NoDevice)
+}
+
+/// How well a device of `kind` draws, the best first.
+fn rank(kind: vk::PhysicalDeviceType) -> u32 {
+    match kind {
+        vk::PhysicalDeviceType::DISCRETE_GPU => 0,
+        vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
+        vk::PhysicalDeviceType::VIRTUAL_GPU => 2,
+        vk::PhysicalDeviceType::CPU => 4,
+        _ => 3,
+    }
 }
 
 /// The command pool and what each frame in flight records and waits with.
