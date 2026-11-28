@@ -26,6 +26,7 @@ fontdb = { version = "0.24", default-features = false, features = ["std", "fs", 
 gettext-rs = { version = "0.8", features = ["gettext-system"] }
 harfrust = "0.15"
 libc.workspace = true
+meridian-toolkit.workspace = true
 rustix = { version = "1", features = ["event", "fs", "termios"] }
 shlex = "2"
 skrifa = { version = "0.49", default-features = false, features = ["std"] }
