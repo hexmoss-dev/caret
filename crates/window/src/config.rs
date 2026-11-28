@@ -110,8 +110,6 @@ pub struct Config {
     /// Closing a window leaves its programs running, to attach to again.
     pub close_detaches: bool,
     pub title_bar: bool,
-    /// The compositor draws the window's frame where it offers to.
-    pub server_side_decorations: bool,
     /// What a click on a session's tab does, while a window shows several.
     pub session_click: SessionClick,
     pub session_list_click: SessionListClick,
@@ -127,8 +125,6 @@ pub struct Config {
     pub detached_hint: bool,
     /// A middle click on a session's tab detaches the session.
     pub middle_click_detach: bool,
-    /// A session's list of tabs shows what each one holds.
-    pub tab_previews: bool,
     /// The keys of the actions bound to others than Caret's.
     pub keys: HashMap<Action, Vec<Shortcut>>,
     /// The names of the profiles, sets of settings windows may be opened with, in the
@@ -163,13 +159,12 @@ impl Default for Config {
             scroll_under_pointer: true,
             scroll_speed: 1.0,
             smooth_scroll: false,
-            scroll_bars: ScrollBars::Hidden,
+            scroll_bars: ScrollBars::Hover,
             program_clipboard: true,
             program_notifications: true,
             audible_bell: true,
             close_detaches: false,
             title_bar: true,
-            server_side_decorations: true,
             session_click: SessionClick::Switch,
             session_list_click: SessionListClick::Add,
             session_colors: true,
@@ -178,7 +173,6 @@ impl Default for Config {
             active_pane_color: true,
             detached_hint: true,
             middle_click_detach: false,
-            tab_previews: false,
             keys: HashMap::new(),
             profiles: Vec::new(),
             presets: Vec::new(),
@@ -418,7 +412,11 @@ impl Config {
             "audible-bell" => self.audible_bell = boolean()?,
             "close-detaches" => self.close_detaches = boolean()?,
             "title-bar" => self.title_bar = boolean()?,
-            "server-side-decorations" => self.server_side_decorations = boolean()?,
+            // Settings of earlier versions, read so that a file naming them is no error:
+            // the window draws its frame itself, and a session's list has no pictures.
+            "server-side-decorations" | "tab-previews" => {
+                boolean()?;
+            }
             "session-list-click" => {
                 self.session_list_click = match item.as_str() {
                     Some("add") => SessionListClick::Add,
@@ -445,7 +443,6 @@ impl Config {
             "active-pane-color" => self.active_pane_color = boolean()?,
             "detached-hint" => self.detached_hint = boolean()?,
             "middle-click-detach" => self.middle_click_detach = boolean()?,
-            "tab-previews" => self.tab_previews = boolean()?,
             _ => return Err("a setting Caret knows"),
         }
         Ok(())
@@ -559,8 +556,8 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 # Whether the history glides under the wheel, a touchpad and a finger, not by whole lines.
 #smooth-scroll = false
 # When each pane with history to scroll shows its scroll bar: "hidden", "visible", or
-# "hover" for while the pointer is on the bar, at the pane's right edge.
-#scroll-bars = "hidden"
+# "hover" for while its history scrolls or the pointer is near the pane's right edge.
+#scroll-bars = "hover"
 # Whether programs may put text on the clipboard, and show notifications while
 # their tab is out of sight.
 #program-clipboard = true
@@ -570,11 +567,9 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 # caret --attach.
 #close-detaches = false
 #title-bar = true
-# Whether the compositor draws the window's frame, where it offers to.
-#server-side-decorations = true
 # While a window shows several sessions, each has one tab. "switch": a click on
-# another session's tab shows its last tab, and on the shown session's tab or
-# the arrow lists its tabs; "popup": every click lists them.
+# another session's tab shows its last tab, and on the shown session's tab lists
+# its tabs; "popup": every click lists them.
 #session-click = "switch"
 # A click on a session in the Sessions list. "add": adds it to this window and
 # shows it; "replace": shows it in place of the shown session, which stays
@@ -594,8 +589,6 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 #detached-hint = true
 # Whether a middle click on a session's tab detaches the session.
 #middle-click-detach = false
-# Whether a session's list of tabs shows a small picture of each.
-#tab-previews = false
 
 # Split presets lay out a tab: one with a single pane keeps its program in the pane
 # with `keep`, or the first without a command. A tab with several panes, or a layout
@@ -892,8 +885,8 @@ mod tests {
     }
 
     #[test]
-    fn scroll_bars_are_hidden_unless_asked_for() {
-        assert_eq!(Config::default().scroll_bars, ScrollBars::Hidden);
+    fn scroll_bars_show_on_hover_unless_asked_otherwise() {
+        assert_eq!(Config::default().scroll_bars, ScrollBars::Hover);
         assert_eq!(
             parse("scroll-bars = \"visible\"").scroll_bars,
             ScrollBars::Visible
@@ -904,7 +897,19 @@ mod tests {
         );
         assert_eq!(
             parse("scroll-bars = \"sometimes\"").scroll_bars,
+            ScrollBars::Hover
+        );
+        assert_eq!(
+            parse("scroll-bars = \"hidden\"").scroll_bars,
             ScrollBars::Hidden
+        );
+    }
+
+    #[test]
+    fn settings_of_earlier_versions_are_read_and_change_nothing() {
+        assert_eq!(
+            parse("server-side-decorations = false\ntab-previews = true\n"),
+            Config::default()
         );
     }
 

@@ -4,8 +4,7 @@
 use std::collections::HashMap;
 
 use caret_protocol::encode::Modifiers;
-use smithay_client_toolkit::seat::keyboard::Keysym;
-use xkbcommon::xkb;
+use xkbcommon::xkb::{self, Keysym};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -211,35 +210,30 @@ impl Shortcut {
         }
     }
 
-    /// The shortcut as it is shown: its modifiers, then its key as typed or named.
-    fn label(self) -> String {
-        let typed = char::from_u32(xkb::keysym_to_utf32(self.key))
-            .filter(|c| !c.is_control() && !c.is_whitespace());
-        let key = match (typed, self.key) {
-            (Some(c), _) => c.to_uppercase().collect(),
-            (None, Keysym::Page_Down) => "Page Down".to_owned(),
-            (None, Keysym::Page_Up) => "Page Up".to_owned(),
-            (None, Keysym::ISO_Left_Tab) => "Tab".to_owned(),
-            (None, key) => xkb::keysym_get_name(key).replace('_', " "),
-        };
-        let mut label = String::new();
+    /// The shortcut as the toolkit writes accelerators, such as `"<Shift><Control>t"`.
+    fn accelerator(self) -> String {
+        let mut written = String::new();
         for (held, name) in [
-            (self.ctrl, "Ctrl+"),
-            (self.shift, "Shift+"),
-            (self.alt, "Alt+"),
+            (self.shift, "<Shift>"),
+            (self.ctrl, "<Control>"),
+            (self.alt, "<Alt>"),
         ] {
             if held {
-                label.push_str(name);
+                written.push_str(name);
             }
         }
-        label + &key
+        // Tab with Shift held types ISO_Left_Tab, which is shown as the Tab it is.
+        if self.key == Keysym::ISO_Left_Tab {
+            return written + "Tab";
+        }
+        written + &xkb::keysym_get_name(self.key)
     }
 }
 
 pub struct Shortcuts {
     actions: HashMap<Shortcut, Action>,
-    /// Each action's first shortcut, to show it by.
-    first: HashMap<Action, Shortcut>,
+    /// Each action's shortcuts, the first of which it is shown by.
+    keys: HashMap<Action, Vec<Shortcut>>,
 }
 
 impl Shortcuts {
@@ -250,24 +244,22 @@ impl Shortcuts {
         presets: impl IntoIterator<Item = Option<Shortcut>>,
     ) -> Self {
         let mut actions = HashMap::new();
-        let mut first = HashMap::new();
+        let mut all = HashMap::new();
         for (action, _, keys) in ACTIONS {
             let keys: Vec<Shortcut> = match bound.get(action) {
                 Some(keys) => keys.clone(),
                 None => keys.iter().filter_map(|key| Shortcut::parse(key)).collect(),
             };
-            if let Some(&key) = keys.first() {
-                first.insert(*action, key);
-            }
-            actions.extend(keys.into_iter().map(|shortcut| (shortcut, *action)));
+            actions.extend(keys.iter().map(|&shortcut| (shortcut, *action)));
+            all.insert(*action, keys);
         }
         for (at, key) in presets.into_iter().enumerate() {
             if let Some(key) = key {
-                first.insert(Action::Preset(at), key);
+                all.insert(Action::Preset(at), vec![key]);
                 actions.insert(key, Action::Preset(at));
             }
         }
-        Self { actions, first }
+        Self { actions, keys: all }
     }
 
     /// The action a key pressed with `held` does, if any.
@@ -275,9 +267,12 @@ impl Shortcuts {
         self.actions.get(&Shortcut::pressed(key, held)).copied()
     }
 
-    /// `action`'s first shortcut as it is shown, such as `"Ctrl+Shift+C"`.
-    pub fn label(&self, action: Action) -> Option<String> {
-        self.first.get(&action).copied().map(Shortcut::label)
+    /// `action`'s shortcuts as the toolkit writes accelerators.
+    pub fn accelerators(&self, action: Action) -> Vec<String> {
+        self.keys
+            .get(&action)
+            .map(|keys| keys.iter().map(|&key| key.accelerator()).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -368,24 +363,29 @@ mod tests {
     }
 
     #[test]
-    fn an_action_is_shown_by_its_first_shortcut() {
+    fn an_action_s_keys_are_written_as_the_toolkit_reads_accelerators() {
         let shortcuts = Shortcuts::new(&HashMap::new(), []);
+        assert_eq!(shortcuts.accelerators(Action::Copy), ["<Shift><Control>c"]);
         assert_eq!(
-            shortcuts.label(Action::Copy).as_deref(),
-            Some("Ctrl+Shift+C")
+            shortcuts.accelerators(Action::NextTab),
+            ["<Control>Next", "<Control>Tab"]
         );
         assert_eq!(
-            shortcuts.label(Action::NextTab).as_deref(),
-            Some("Ctrl+Page Down")
+            shortcuts.accelerators(Action::PreviousTab),
+            ["<Control>Prior", "<Shift><Control>Tab"]
         );
-        assert_eq!(shortcuts.label(Action::Fullscreen).as_deref(), Some("F11"));
+        assert_eq!(shortcuts.accelerators(Action::Fullscreen), ["F11"]);
         assert_eq!(
-            shortcuts.label(Action::ShortcutList).as_deref(),
-            Some("Ctrl+?")
+            shortcuts.accelerators(Action::ShortcutList),
+            ["<Control>question"]
         );
         assert_eq!(
             shortcuts.action(Keysym::question, CTRL_SHIFT),
             Some(Action::ShortcutList)
+        );
+        assert_eq!(
+            shortcuts.accelerators(Action::CloseTab),
+            Vec::<String>::new()
         );
     }
 

@@ -1,22 +1,30 @@
 //! The panes' scroll bars, in the padding to their right so that they cover no text: which
 //! show, and scrolling with the pointer on one.
 
+use std::time::Duration;
+
 use caret_protocol::{Mode, Request, Scroll, TerminalId};
 
 use super::App;
-use crate::chrome;
 use crate::config::ScrollBars;
 use crate::panes::Rect;
+use crate::renderer::{ALL_CORNERS, Quad};
 use crate::scroll_bar::ScrollBar;
 
-/// The thumb's width, and what it leaves clear of the line between panes, in logical pixels.
+/// The thumb's width, under the pointer and elsewhere, and what it leaves clear of the
+/// line between panes, in logical pixels.
 const WIDTH: u32 = 4;
+const WIDE: u32 = 8;
 const CLEARANCE: u32 = 1;
-/// The shortest a thumb gets, in logical pixels.
-const SHORTEST: u32 = 24;
+/// The shortest and the longest a thumb gets, in logical pixels.
+const SHORTEST: u32 = 32;
+const LONGEST: u32 = 64;
 /// How far into a pane a press still takes hold of its bar, in logical pixels: the padding
 /// alone is too narrow to hit.
 const REACH: u32 = 6;
+/// How long a bar `scroll-bars` at `"hover"` shows stays once its history stops scrolling
+/// and the pointer leaves it.
+const LINGERS: Duration = Duration::from_secs(1);
 
 /// A scroll bar the left button holds.
 #[derive(Debug, Clone, Copy)]
@@ -36,12 +44,16 @@ impl App {
             ScrollBars::Visible => true,
             ScrollBars::Hover => {
                 self.pointer.bar_hovered == Some(terminal)
-                    || self
-                        .pointer
-                        .held_bar
-                        .is_some_and(|held| held.terminal == terminal)
+                    || self.pointer.bar_lingers == Some(terminal)
+                    || self.holds_bar_of(terminal)
             }
         }
+    }
+
+    fn holds_bar_of(&self, terminal: TerminalId) -> bool {
+        self.pointer
+            .held_bar
+            .is_some_and(|held| held.terminal == terminal)
     }
 
     /// The bar of the pane of `terminal` at `rect`, if it has history to scroll.
@@ -50,18 +62,19 @@ impl App {
         if grid.mode.contains(Mode::ALT_SCREEN) {
             return None;
         }
+        let wide = self.pointer.bar_hovered == Some(terminal) || self.holds_bar_of(terminal);
         let track = ScrollBar::track(
             rect,
             self.gap(),
             self.pane_line_thickness(),
-            self.device(WIDTH) as i32,
+            self.device(if wide { WIDE } else { WIDTH }) as i32,
             self.device(CLEARANCE) as i32,
         );
         let height = f64::from(self.fonts.cell().height);
         let up = f64::from(grid.offset) - f64::from(self.glide_shift(terminal)) / height;
         ScrollBar::new(
             track,
-            self.device(SHORTEST) as i32,
+            (self.device(SHORTEST) as i32, self.device(LONGEST) as i32),
             grid.history,
             grid.lines,
             up,
@@ -69,32 +82,29 @@ impl App {
     }
 
     /// The thumbs of the panes shown, drawn over them.
-    pub(super) fn bar_quads(&self, placed: &crate::panes::Placed) -> Vec<chrome::Quad> {
+    pub(super) fn bar_quads(&self, placed: &crate::panes::Placed) -> Vec<Quad> {
         placed
             .panes
             .iter()
             .filter(|&&(terminal, _)| self.shows_bar(terminal))
             .filter_map(|&(terminal, rect)| {
                 let bar = self.bar_of(terminal, rect)?;
-                let held = self
-                    .pointer
-                    .held_bar
-                    .is_some_and(|held| held.terminal == terminal);
+                let held = self.holds_bar_of(terminal);
                 let color = match (self.chrome.dark, held) {
                     (true, false) => 0xffff_ff66,
                     (true, true) => 0xffff_ffb3,
                     (false, false) => 0x0000_0066,
                     (false, true) => 0x0000_00b3,
                 };
-                Some(chrome::Quad {
+                Some(Quad {
                     x: bar.track.x as f32,
                     y: bar.top as f32,
                     width: bar.track.width as f32,
                     height: bar.height as f32,
                     color,
                     radius: bar.track.width as f32 / 2.0,
-                    corners: chrome::ALL_CORNERS,
-                    ..chrome::Quad::default()
+                    corners: ALL_CORNERS,
+                    ..Quad::default()
                 })
             })
             .collect()
@@ -113,12 +123,10 @@ impl App {
         })
     }
 
-    /// Shows the bar the pointer has come to, with `scroll-bars` at `"hover"`.
+    /// Follows the pointer to the bar it has come to, which `scroll-bars` at `"hover"`
+    /// shows and every setting widens.
     pub(super) fn follow_bar_under_pointer(&mut self) {
-        if self.config.scroll_bars != ScrollBars::Hover {
-            return;
-        }
-        let over = if self.chrome.hovered.is_none() {
+        let over = if self.pointer.here {
             self.strip_by_pointer().map(|(terminal, _)| terminal)
         } else {
             None
@@ -126,13 +134,33 @@ impl App {
         self.hover_bar(over);
     }
 
-    /// The pointer is over the bar of `pane`.
+    /// The pointer is over the bar of `pane`; the bar it leaves stays a moment.
     pub(super) fn hover_bar(&mut self, pane: Option<TerminalId>) {
         if self.pointer.bar_hovered != pane {
+            if let Some(left) = self.pointer.bar_hovered {
+                self.linger_bar(left);
+            }
             self.pointer.bar_hovered = pane;
             self.dirty = true;
             self.draw();
         }
+    }
+
+    /// Shows the bar of `terminal`, whose history scrolled, for a moment.
+    pub(super) fn linger_bar(&mut self, terminal: TerminalId) {
+        if self.config.scroll_bars != ScrollBars::Hover {
+            return;
+        }
+        if self.pointer.bar_lingers != Some(terminal) {
+            self.dirty = true;
+        }
+        self.pointer.bar_lingers = Some(terminal);
+        self.pointer.bar_linger = Some(self.later(LINGERS, |app| {
+            app.pointer.bar_lingers = None;
+            app.pointer.bar_linger = None;
+            app.dirty = true;
+            app.draw();
+        }));
     }
 
     /// The bar shown where a press at the pointer takes hold of it.
@@ -215,9 +243,10 @@ impl App {
 
     /// Lets go of the bar held, saying whether there was one.
     pub(super) fn let_go_of_bar(&mut self) -> bool {
-        if self.pointer.held_bar.take().is_none() {
+        let Some(held) = self.pointer.held_bar.take() else {
             return false;
-        }
+        };
+        self.linger_bar(held.terminal);
         self.follow_bar_under_pointer();
         self.set_cursor();
         self.dirty = true;

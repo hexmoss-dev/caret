@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use caret_protocol::TerminalId;
 use gettextrs::gettext;
-use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::Value;
+
+use crate::told::Sender;
 
 /// The time between notifications. A program can send them as fast as it can write, and
 /// each goes to the desktop's notification server.

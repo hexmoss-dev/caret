@@ -1,17 +1,13 @@
-//! A finger on the window: it works the frame as the pointer does, and on the terminal a
-//! tap clicks, a drag scrolls and a long press opens the terminal's menu.
+//! A finger on the terminals: a tap clicks, a drag scrolls and a long press opens the
+//! terminal's menu; on a divider, a scroll bar or a pane in control mode it works as the
+//! pointer's left button does.
 
 use std::time::Duration;
 
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
-use smithay_client_toolkit::reexports::client::protocol::wl_touch::WlTouch;
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
-use smithay_client_toolkit::seat::touch::TouchHandler;
+use meridian_toolkit::{Finger as Held, Phase, PointerButton, Touch as Touched};
 
 use super::App;
 use super::gliding::Motion;
-use super::pointer::BUTTON_LEFT;
 
 /// Logical pixels a finger may stray and still be taken for holding still.
 const SLOP: f64 = 8.0;
@@ -19,12 +15,9 @@ const LONG_PRESS: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct Touch {
-    pub proxy: Option<WlTouch>,
     finger: Option<Finger>,
-    /// The menu's surface the finger went down on.
-    on_popup: Option<WlSurface>,
-    /// Counts the long presses begun, so that a timer knows its finger still holds.
-    presses: u32,
+    /// The timer of the long press of the finger down.
+    long_press: Option<meridian_loop::Source>,
 }
 
 struct Finger {
@@ -32,7 +25,7 @@ struct Finger {
     /// Where it came down, and where it was last.
     start: (f64, f64),
     last: (f64, f64),
-    /// It came down on the frame, a divider or a pane in control mode, and goes on as
+    /// It came down on a divider, a scroll bar or a pane in control mode, and goes on as
     /// the pointer's left button.
     direct: bool,
     scrolling: bool,
@@ -52,59 +45,31 @@ fn strayed(start: (f64, f64), at: (f64, f64)) -> bool {
 }
 
 impl App {
-    fn start_long_press(&mut self) {
-        self.touch.presses = self.touch.presses.wrapping_add(1);
-        let press = self.touch.presses;
-        let timer =
-            self.events
-                .insert_source(Timer::from_duration(LONG_PRESS), move |_, (), app| {
-                    if app.touch.presses == press
-                        && let Some(finger) = app.touch.finger.as_mut()
-                    {
-                        finger.held = true;
-                        if let Some(index) = app.pressed_listed_row() {
-                            app.chrome.pressed = None;
-                            app.listed_menu(index, false);
-                        } else {
-                            app.open_terminal_menu();
-                        }
-                    }
-                    TimeoutAction::Drop
-                });
-        if let Err(error) = timer {
-            tracing::warn!("timing a long press: {error}");
+    /// Takes a finger on the terminals; the pointer's own presses come as pointer events.
+    pub(super) fn touched(&mut self, touch: &Touched) {
+        let Held::Touch(id) = touch.finger else {
+            return;
+        };
+        let position = (f64::from(touch.x), f64::from(touch.y));
+        match touch.phase {
+            Phase::Down => self.finger_down(id, position, touch.clicks),
+            Phase::Moved => self.finger_moved(id, position),
+            Phase::Up => self.finger_up(id, touch.clicks),
+            Phase::Cancelled => {
+                if self.touch.finger.take().is_some_and(|finger| finger.direct) {
+                    self.let_go(PointerButton::Primary);
+                }
+                self.lift();
+            }
         }
     }
 
-    fn lift(&mut self) {
-        self.touch.presses = self.touch.presses.wrapping_add(1);
-        self.leave();
-    }
-}
-
-impl TouchHandler for App {
-    fn down(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlTouch,
-        serial: u32,
-        _: u32,
-        surface: WlSurface,
-        id: i32,
-        position: (f64, f64),
-    ) {
-        let position = self.in_window(&surface, position);
-        self.touch.on_popup = self.is_popup(&surface).then_some(surface);
+    fn finger_down(&mut self, id: i32, position: (f64, f64), clicks: u8) {
         if self.touch.finger.is_some() {
             return;
         }
         self.pointer.position = position;
-        self.hover();
-        let direct = self.part().is_some()
-            || self.control
-            || self.over_thumb()
-            || !self.dividers_under_pointer().is_empty();
+        let direct = self.control || self.over_thumb() || !self.dividers_under_pointer().is_empty();
         self.touch.finger = Some(Finger {
             id,
             start: position,
@@ -113,49 +78,35 @@ impl TouchHandler for App {
             scrolling: false,
             held: false,
         });
-        self.serial = serial;
         if direct {
-            self.pointer_pressed(position, BUTTON_LEFT, serial);
-        }
-        if !direct || self.pressed_listed_row().is_some() {
-            self.start_long_press();
+            self.settle_glides();
+            self.pressed(PointerButton::Primary, clicks);
+        } else {
+            self.touch.long_press = Some(self.later(LONG_PRESS, |app| {
+                app.touch.long_press = None;
+                if let Some(finger) = app.touch.finger.as_mut() {
+                    finger.held = true;
+                    app.open_terminal_menu();
+                }
+            }));
         }
     }
 
-    fn up(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlTouch,
-        serial: u32,
-        _: u32,
-        id: i32,
-    ) {
+    fn finger_up(&mut self, id: i32, clicks: u8) {
         let Some(finger) = self.touch.finger.take_if(|finger| finger.id == id) else {
             return;
         };
         if finger.direct {
-            self.let_go(BUTTON_LEFT);
+            self.let_go(PointerButton::Primary);
         } else if !finger.scrolling && !finger.held {
-            self.pointer_pressed(finger.start, BUTTON_LEFT, serial);
-            self.let_go(BUTTON_LEFT);
+            self.pointer.position = finger.start;
+            self.pressed(PointerButton::Primary, clicks);
+            self.let_go(PointerButton::Primary);
         }
         self.lift();
     }
 
-    fn motion(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlTouch,
-        _: u32,
-        id: i32,
-        position: (f64, f64),
-    ) {
-        let position = match &self.touch.on_popup {
-            Some(surface) => self.in_window(surface, position),
-            None => position,
-        };
+    fn finger_moved(&mut self, id: i32, position: (f64, f64)) {
         let height = f64::from(self.fonts.cell().height) / self.factor();
         let Some(finger) = self.touch.finger.as_mut().filter(|finger| finger.id == id) else {
             return;
@@ -166,7 +117,7 @@ impl TouchHandler for App {
         }
         if !finger.scrolling && !finger.held && strayed(finger.start, position) {
             finger.scrolling = true;
-            self.touch.presses = self.touch.presses.wrapping_add(1);
+            self.touch.long_press = None;
         }
         if finger.scrolling {
             let travelled = position.1 - finger.last.1;
@@ -175,25 +126,9 @@ impl TouchHandler for App {
         }
     }
 
-    fn shape(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlTouch,
-        _: i32,
-        _: f64,
-        _: f64,
-    ) {
-    }
-
-    fn orientation(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlTouch, _: i32, _: f64) {}
-
-    fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlTouch) {
-        if self.touch.finger.take().is_some_and(|finger| finger.direct) {
-            self.chrome.pressed = None;
-            self.let_go(BUTTON_LEFT);
-        }
-        self.lift();
+    fn lift(&mut self) {
+        self.touch.long_press = None;
+        self.leave();
     }
 }
 

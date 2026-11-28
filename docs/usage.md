@@ -45,21 +45,17 @@ and options.
 
 ## Tabs
 
-The tab bar shows once there are two tabs. A tab takes its title from the program, which
-sets it with the usual escape sequence; until it does, the tab is named after the
-program. Rename Tab in the tab's context menu gives it a name of your own, which stays
+The title bar along the top of the window shows the tab's title, with a button for a new
+tab, the main menu behind the ⋯ button, and the window's buttons. Once there are two tabs
+it shows the tabs instead, with the new tab button after them. A tab takes its title from
+the program, which sets it with the usual escape sequence; until it does, the tab is named
+after the program. Rename Tab in the tab's context menu gives it a name of your own, which stays
 until you clear it. The same menu moves the tab to another session, or to a new one in the
 window; in a session's list of tabs it opens on a right click on the tab's row. A tab whose program rings the bell while the tab is in the background is marked
 until you look at it, and the bell sounds unless `audible-bell` is off. Tabs can be
-dragged along the strip to reorder them. When more tabs are open than fit with room for
-their titles, the strip shows them a stripful at a time, the one with the current tab, and a
-bar at either end says there are more that way.
-
-Where Caret draws the title bar itself, its window buttons are the ones the desktop's
-`button-layout` in `org.gnome.desktop.wm.preferences` names, on the sides it puts them; with
-no such setting there is a close button at the right. They show the `window-close-symbolic`
-icons and the like of the desktop's icon theme, in the theme's own shapes, and plain ones
-where the theme has none.
+dragged along the strip to reorder them, and a tab dragged off the window moves to a new
+session in a window of its own. When more tabs are open than fit, the strip scrolls to
+the one shown, and the wheel over it goes from tab to tab.
 
 Ctrl+Shift+H, or `title-bar` in the settings, hides the title bar, and so does full
 screen (F11, or Full Screen in the main menu). The context menu then has what the title
@@ -157,13 +153,13 @@ as no session named outside Caret.
 A window that shows several sessions has one tab for each in the strip, with its name
 or number, the title of the tab it shows and how many tabs it has. A click on another
 session's tab shows the tab used last in it. A right click on a session's tab, or a click
-on its arrow, lists its tabs, with New Tab, Rename, Detach and Close Session;
+on the shown session's tab, lists its tabs, with New Tab, Rename, Detach and Close Session;
 `session-click = "popup"` makes every click list them. Ctrl+Shift+L lists the shown
-session's tabs from the keys, and typing narrows the list. Ctrl+Page Up and Page Down
-and Alt and a number act on the shown session's tabs, and Ctrl+Shift+Page Up and Page
-Down and Ctrl+Alt and a number on the sessions. Each session has a colour of its own on
-its tab unless `session-colors` is off. The wheel over a session's tab goes through its
-tabs.
+session's tabs from the keys, and typing goes to the tab whose title starts with what is
+typed. Ctrl+Page Up and Page Down and Alt and a number act on the shown session's tabs,
+and Ctrl+Shift+Page Up and Page Down and Ctrl+Alt and a number on the sessions. Each
+session has a colour of its own on its tab unless `session-colors` is off. The wheel over
+the strip goes through the shown session's tabs.
 
 ## Selecting, copying and pasting
 
@@ -182,7 +178,7 @@ their paths, quoted for the shell.
 ## Links
 
 On a touchscreen, a tap clicks, dragging a finger over the terminal scrolls it and a long
-press opens the terminal's menu. On the header bar, the tabs and the gaps between panes a
+press opens the terminal's menu. On the title bar, the tabs and the gaps between panes a
 finger does what the mouse's left button does.
 
 Ctrl and a click opens a web, file, FTP, SSH, Gemini or mail address: one a program
@@ -208,10 +204,12 @@ With `smooth-scroll` on, the history moves by the pixel: the wheel's notches eas
 out, a touchpad or a finger moves it directly, and it ends on a whole row. The keys still
 scroll by the page, and a program that has the whole screen still gets its arrow keys.
 
-`scroll-bars` puts a scroll bar along the right of each pane that has history to scroll:
-always with `"visible"`, or with `"hover"` while the pointer is on the bar, at the pane's
-right edge. Drag the thumb to move through the history, or press beside it to jump there.
-A press on the bar leaves the keys in the pane that has them.
+`scroll-bars` puts a scroll bar along the right of each pane that has history to scroll.
+With `"hover"`, it shows while the history scrolls and while the pointer is near the pane's
+right edge, where it widens, and goes a second after; output arriving does not show it.
+`"visible"` keeps it shown and `"hidden"` never shows it. Drag the thumb to move through
+the history, or press beside it to jump there. A press on the bar leaves the keys in the
+pane that has them.
 
 Ctrl+Shift+Up and Ctrl+Shift+Down scroll to the previous and next prompt, in a shell that
 marks them.
