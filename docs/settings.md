@@ -30,13 +30,12 @@ is deleted, and a new window has the defaults.
 | `scroll-under-pointer` | bool | true |
 | `scroll-speed` | 0.1 to 10 | 1 |
 | `smooth-scroll` | bool | false |
-| `scroll-bars` | `"hidden"`, `"visible"`, `"hover"` | `"hidden"` |
+| `scroll-bars` | `"hidden"`, `"visible"`, `"hover"` | `"hover"` |
 | `program-notifications` | bool | true |
 | `program-clipboard` | bool | true |
 | `audible-bell` | bool | true |
 | `close-detaches` | bool | false |
 | `title-bar` | bool | true |
-| `server-side-decorations` | bool | true |
 | `session-click` | `"switch"`, `"popup"` | `"switch"` |
 | `session-list-click` | `"add"`, `"replace"` | `"add"` |
 | `session-colors` | bool | true |
@@ -45,7 +44,6 @@ is deleted, and a new window has the defaults.
 | `active-pane-color` | bool | true |
 | `detached-hint` | bool | true |
 | `middle-click-detach` | bool | false |
-| `tab-previews` | bool | false |
 
 An empty `font` follows the desktop's monospace font, read from the settings portal
 (`monospace-font-name` in `org.gnome.desktop.interface`). A family that is not installed
@@ -76,14 +74,16 @@ the shape they start with. A cursor that blinks does so for ten seconds after th
 unless the desktop has cursors not blink (`cursor-blink` in `org.gnome.desktop.interface`).
 
 `custom-command` runs in new tabs in place of the shell. `close-detaches` makes closing a
-window leave its programs running, to attach to again with `caret --attach`.
-`server-side-decorations` off has Caret draw its own frame and header bar even where the
-compositor offers to draw them. The `session-` settings, `middle-click-detach` and
-`tab-previews` are about windows that show several sessions, described under
-[sessions](usage.md#sessions). `rounded-pane-ring` rounds the corners of the ring control
+window leave its programs running, to attach to again with `caret --attach`. The
+`session-` settings and `middle-click-detach` are about windows that show several
+sessions, described under [sessions](usage.md#sessions). `rounded-pane-ring` rounds the corners of the ring control
 mode draws around the focused pane. `pane-line-width` is how thick the lines between panes
 are in a window. `active-pane-color` off has the lines along the focused pane, and that ring,
 stand out by contrast instead of taking the session's colour.
+
+`server-side-decorations` and `tab-previews`, settings of earlier versions, are still read
+and change nothing: the window always draws its own frame, and a session's list of tabs
+has no pictures.
 
 ## Profiles
 

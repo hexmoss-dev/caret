@@ -5,7 +5,6 @@
 use std::time::{Duration, Instant};
 
 use caret_protocol::{Request, Scroll, TerminalId};
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use super::App;
 use crate::glide::{Glide, REST};
@@ -81,28 +80,19 @@ impl App {
         if self.glide_rest.is_some() {
             return;
         }
-        let timer = self
-            .events
-            .insert_source(Timer::from_duration(REST), |_, (), app| {
-                if !app.waiting {
-                    app.step_glides();
-                    app.draw();
-                }
-                let going = app
-                    .tabs
-                    .get(app.selected)
-                    .is_some_and(|tab| tab.panes.values().any(|pane| pane.glide.is_some()));
-                if going {
-                    TimeoutAction::ToDuration(REST)
-                } else {
-                    app.glide_rest = None;
-                    TimeoutAction::Drop
-                }
-            });
-        match timer {
-            Ok(timer) => self.glide_rest = Some(timer),
-            Err(error) => tracing::warn!("timing the end of a scroll: {error}"),
-        }
+        self.glide_rest = Some(self.every(REST, |app| {
+            if !app.waiting {
+                app.step_glides();
+                app.draw();
+            }
+            let going = app
+                .tabs
+                .get(app.selected)
+                .is_some_and(|tab| tab.panes.values().any(|pane| pane.glide.is_some()));
+            if !going {
+                app.glide_rest = None;
+            }
+        }));
     }
 
     /// Moves the springs of the tab shown on to now, asking for the rows they come to.
@@ -160,21 +150,15 @@ impl App {
         }
         self.rows_holds = self.rows_holds.wrapping_add(1);
         let hold = self.rows_holds;
-        // The timer is let run once the rows come: one taken out could have fired already,
-        // which the event loop warns of.
-        let timer = self
-            .events
-            .insert_source(Timer::from_duration(ROWS_DUE), move |_, (), app| {
-                if app.rows_due == Some(hold) {
-                    app.rows_due = None;
-                    app.draw();
-                }
-                TimeoutAction::Drop
-            });
-        match timer {
-            Ok(_) => self.rows_due = Some(hold),
-            Err(error) => tracing::warn!("timing the rows of a scroll: {error}"),
-        }
+        // The timer is let run once the rows come; its hold tells it the rows came.
+        self.later(ROWS_DUE, move |app| {
+            if app.rows_due == Some(hold) {
+                app.rows_due = None;
+                app.draw();
+            }
+        })
+        .keep();
+        self.rows_due = Some(hold);
     }
 
     /// A frame of `terminal` came with the view at `offset`: the frame held back for it goes

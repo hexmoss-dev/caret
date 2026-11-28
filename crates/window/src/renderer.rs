@@ -11,9 +11,39 @@ use std::ops::Range;
 use ash::vk;
 
 use crate::atlas::{self, GpuGlyph, Upload};
-use crate::chrome::Quad;
 use crate::gpu::{During, GpuError};
 use crate::grid::GpuCell;
+
+pub const TOP_LEFT: u32 = 1;
+pub const TOP_RIGHT: u32 = 2;
+pub const BOTTOM_RIGHT: u32 = 4;
+pub const BOTTOM_LEFT: u32 = 8;
+pub const ALL_CORNERS: u32 = TOP_LEFT | TOP_RIGHT | BOTTOM_RIGHT | BOTTOM_LEFT;
+
+/// A rectangle as the shaders read it, in device pixels: filled, rounded, blurred into a
+/// shadow, or showing an atlas entry.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Quad {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// 0xRRGGBBAA, not premultiplied; for an atlas entry, the colour of a mask and the
+    /// opacity of a coloured one.
+    pub color: u32,
+    pub radius: f32,
+    /// Which corners [`Self::radius`] rounds.
+    pub corners: u32,
+    /// The atlas entry plus one; zero for a filled rectangle.
+    pub glyph: u32,
+    /// How far the edges fade, inside and out, for a shadow.
+    pub blur: f32,
+    /// A rectangle left out, x, y, width and height, its corners those of
+    /// [`Self::corners`] rounded by [`Self::cut_radius`]; none while its width is zero.
+    pub cut: [f32; 4],
+    pub cut_radius: f32,
+}
 
 /// What the shaders are given with each draw, laid out as `common.glsl` declares it.
 #[repr(C)]
@@ -209,10 +239,10 @@ fn area_rect(area: vk::Rect2D, extent: vk::Extent2D) -> vk::RectLayerKHR {
     }
 }
 
-struct Buffer {
-    handle: vk::Buffer,
+pub(crate) struct Buffer {
+    pub(crate) handle: vk::Buffer,
     memory: vk::DeviceMemory,
-    mapped: *mut u8,
+    pub(crate) mapped: *mut u8,
     size: u64,
 }
 
@@ -996,7 +1026,7 @@ fn make_pipeline(
     Ok(pipelines[0])
 }
 
-fn memory_type(
+pub(crate) fn memory_type(
     memory: &vk::PhysicalDeviceMemoryProperties,
     allowed: u32,
     wanted: vk::MemoryPropertyFlags,
@@ -1009,8 +1039,8 @@ fn memory_type(
     })
 }
 
-/// A buffer of `size` bytes the CPU writes through a mapping that stays.
-fn make_buffer(
+/// A buffer of `size` bytes the CPU writes or reads through a mapping that stays.
+pub(crate) fn make_buffer(
     device: &ash::Device,
     memory: &vk::PhysicalDeviceMemoryProperties,
     size: u64,
@@ -1057,7 +1087,7 @@ fn make_buffer(
     }
 }
 
-fn destroy_buffer(device: &ash::Device, buffer: &Buffer) {
+pub(crate) fn destroy_buffer(device: &ash::Device, buffer: &Buffer) {
     // SAFETY: the GPU is done with the buffer, which nothing else holds; freeing the
     // memory unmaps it.
     unsafe {

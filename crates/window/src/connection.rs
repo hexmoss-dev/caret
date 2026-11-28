@@ -6,7 +6,8 @@ use std::sync::mpsc;
 
 use caret_protocol::client::ConnectError;
 use caret_protocol::{Bytes, Message, Question, Request, TerminalId};
-use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
+
+use crate::told;
 
 /// Bytes of input in one message. The server hangs up on a message past
 /// [`caret_protocol::LONGEST`], which a large paste could otherwise be.
@@ -33,7 +34,7 @@ impl Connection {
     /// # Errors
     ///
     /// When the server cannot be reached or started, or a thread cannot be.
-    pub fn open(app_id: &str) -> Result<(Self, Channel<Received>), ConnectError> {
+    pub fn open(app_id: &str) -> Result<(Self, told::Receiver<Received>), ConnectError> {
         let (mut stream, version) =
             caret_protocol::client::connect(app_id, caret_protocol::NEWEST)?;
         let mut out = stream.try_clone().map_err(ConnectError::Greet)?;
@@ -48,7 +49,7 @@ impl Connection {
                 }
             })
             .map_err(ConnectError::Greet)?;
-        let (messages, received) = channel::channel();
+        let (messages, received) = told::channel().map_err(ConnectError::Greet)?;
         std::thread::Builder::new()
             .name("server reader".to_owned())
             .spawn(move || {

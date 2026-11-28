@@ -1,107 +1,113 @@
-//! The window's render thread: it draws each frame the window hands it and waits for the
-//! compositor to want the next on a Wayland queue of its own, so that the window's thread
-//! goes on taking input while a frame waits for the GPU or the compositor.
+//! The window's render thread: it draws each frame the window hands it into an image it
+//! shares with the compositor, or reads it back where the device cannot share, while the
+//! window's thread goes on taking input, and the window's thread puts the frames on
+//! screen as they come.
 
 use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use ash::vk;
+use meridian_toolkit::{DamageRect, Dmabuf, FrameError, FrameSink, FrameSlot};
 use rustix::event::{PollFd, PollFlags};
-use smithay_client_toolkit::reexports::calloop::channel::Sender;
-use smithay_client_toolkit::reexports::client::protocol::wl_callback::{self, WlCallback};
-use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
-use smithay_client_toolkit::reexports::client::{Connection, Dispatch, EventQueue, QueueHandle};
-use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
-use crate::gpu::Gpu;
+use crate::gpu::shared::{Drawn, Exported, IMAGES, SharedGpu};
 use crate::renderer::Job;
+use crate::told;
 
-/// How a frame goes on the surface.
+/// A frame to draw, `width` by `height` device pixels, and how long the window took to
+/// make it, for the timings.
 pub struct Target {
-    /// The frame's size in device pixels.
     pub width: u32,
     pub height: u32,
-    /// It may go to the top left of larger images, while the window is resized.
-    pub roomy: bool,
-    pub scaling: Scaling,
-    /// How long the window took to make the frame, for the timings.
     pub built: Duration,
-}
-
-/// How device pixels map to the window's logical ones.
-pub enum Scaling {
-    /// A fractional scale: the viewport shows the frame at this logical size.
-    Viewport {
-        viewport: WpViewport,
-        width: i32,
-        height: i32,
-    },
-    /// A whole one.
-    Buffer(i32),
 }
 
 /// What the render thread tells the window.
 pub enum Rendered {
-    /// The compositor wants the next frame.
-    Ready,
+    /// The images frames are drawn into from now on.
+    Images {
+        generation: u32,
+        images: Vec<Exported>,
+    },
+    /// A frame is drawn into one of them.
+    Frame { generation: u32, drawn: Drawn },
+    /// The frame would look as the last one did.
+    Unchanged,
+    /// The compositor is done with an image.
+    Released { generation: u32, image: usize },
     /// Drawing failed, and nothing more will be.
     Failed(String),
 }
 
-type Frame = (Job, Target);
+enum Work {
+    Draw(Box<(Job, Target)>),
+    Released { generation: u32, image: usize },
+}
 
 pub struct RenderThread {
-    jobs: Option<mpsc::Sender<Frame>>,
-    /// Wakes the thread while it waits for the compositor: a frame came, or the window
-    /// is closing.
+    work: Option<mpsc::Sender<Work>>,
+    /// Wakes the thread while it waits for an image: work came, or the window is closing.
     wake: UnixStream,
     thread: Option<JoinHandle<()>>,
 }
 
 impl RenderThread {
-    /// Starts drawing with `gpu` to `surface`, telling `rendered` when the next frame is
-    /// due.
+    /// Starts drawing with `gpu`, telling `rendered` of each frame, its images numbered
+    /// from after `generation`.
     ///
     /// # Errors
     ///
     /// When the thread or its wake-up socket cannot be made.
     pub fn spawn(
-        gpu: Gpu,
-        connection: Connection,
-        surface: WlSurface,
-        rendered: Sender<Rendered>,
+        gpu: SharedGpu,
+        rendered: told::Sender<Rendered>,
+        generation: u32,
     ) -> io::Result<Self> {
-        let (jobs, taken) = mpsc::channel();
+        let (work, taken) = mpsc::channel();
         let (wake, woken) = UnixStream::pair()?;
         // A full socket already holds a wake-up.
         wake.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
         let thread = std::thread::Builder::new()
             .name("render".to_owned())
-            .spawn(move || render(gpu, &connection, &surface, &taken, &woken, &rendered))?;
+            .spawn(move || render(gpu, generation, &taken, &woken, &rendered))?;
         Ok(Self {
-            jobs: Some(jobs),
+            work: Some(work),
             wake,
             thread: Some(thread),
         })
     }
 
-    /// Hands a frame over; it is drawn at once, even while the last one waits for the
-    /// compositor.
+    /// Hands a frame over, to be drawn once an image is free.
     pub fn draw(&self, job: Job, target: Target) {
-        if let Some(jobs) = &self.jobs
-            && jobs.send((job, target)).is_ok()
+        self.send(Work::Draw(Box::new((job, target))));
+    }
+
+    fn send(&self, work: Work) {
+        if let Some(sender) = &self.work
+            && sender.send(work).is_ok()
         {
             let _ = (&self.wake).write(&[1]);
         }
     }
 
-    /// Ends the thread, waiting for it to let go of the device, which has to go before the
-    /// surface or another device drawing to it.
+    /// What tells the thread, from any thread, that the compositor is done with an
+    /// image.
+    pub fn releaser(&self) -> Releaser {
+        Releaser {
+            work: self.work.clone(),
+            wake: self.wake.try_clone().ok().map(Arc::new),
+        }
+    }
+
+    /// Ends the thread, waiting for it to let go of the device.
     pub fn stop(&mut self) {
-        self.jobs = None;
+        self.work = None;
         let _ = (&self.wake).write(&[1]);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -115,81 +121,103 @@ impl Drop for RenderThread {
     }
 }
 
-/// Whether a frame callback is still awaited.
-#[derive(Default)]
-struct Paced {
-    waiting: bool,
+/// Tells the render thread that the compositor let go of an image.
+#[derive(Clone)]
+pub struct Releaser {
+    work: Option<mpsc::Sender<Work>>,
+    wake: Option<Arc<UnixStream>>,
 }
 
-impl Dispatch<WlCallback, ()> for Paced {
-    fn event(
-        paced: &mut Self,
-        _: &WlCallback,
-        event: wl_callback::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_callback::Event::Done { .. } = event {
-            paced.waiting = false;
+impl Releaser {
+    fn released(&self, generation: u32, image: usize) {
+        if let (Some(work), Some(wake)) = (&self.work, &self.wake)
+            && work.send(Work::Released { generation, image }).is_ok()
+        {
+            let _ = (&**wake).write(&[1]);
         }
     }
 }
 
-/// How waiting for the compositor ended.
-enum Waited {
-    /// It wants the next frame.
-    Due,
-    /// The window handed over another frame first.
-    Next(Box<Frame>),
-    Closed,
-    Lost(String),
-}
-
 fn render(
-    mut gpu: Gpu,
-    connection: &Connection,
-    surface: &WlSurface,
-    jobs: &mpsc::Receiver<Frame>,
+    mut gpu: SharedGpu,
+    mut generation: u32,
+    work: &mpsc::Receiver<Work>,
     woken: &UnixStream,
-    rendered: &Sender<Rendered>,
+    rendered: &told::Sender<Rendered>,
 ) {
-    let mut queue: EventQueue<Paced> = connection.new_event_queue();
-    let handle = queue.handle();
-    let mut paced = Paced::default();
-    let mut next = None;
+    let mut free = [false; IMAGES];
+    let mut next: Option<Box<(Job, Target)>> = None;
     loop {
-        let (mut job, target) = match next.take() {
-            Some(frame) => frame,
-            None => match jobs.recv() {
-                Ok(frame) => frame,
-                Err(_) => return,
-            },
+        loop {
+            let taken = if next.is_some() {
+                match work.try_recv() {
+                    Ok(taken) => taken,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            } else {
+                match work.recv() {
+                    Ok(taken) => taken,
+                    Err(_) => return,
+                }
+            };
+            match taken {
+                Work::Draw(frame) => {
+                    // Not drawn, but later frames build on its rows and glyphs.
+                    if let Some(mut earlier) = next.replace(frame)
+                        && let Err(error) = gpu.take(&mut earlier.0)
+                    {
+                        let _ = rendered.send(Rendered::Failed(error.to_string()));
+                        return;
+                    }
+                }
+                Work::Released {
+                    generation: of,
+                    image,
+                } => {
+                    if of == generation && image < IMAGES {
+                        free[image] = true;
+                    }
+                }
+            }
+        }
+        let Some(frame) = next.take() else {
+            continue;
+        };
+        let (mut job, target) = *frame;
+        if gpu.extent() != (target.width, target.height) {
+            generation += 1;
+            match gpu.resize(target.width, target.height) {
+                Ok(images) => {
+                    free = [true; IMAGES];
+                    if rendered
+                        .send(Rendered::Images { generation, images })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = rendered.send(Rendered::Failed(error.to_string()));
+                    return;
+                }
+            }
+        }
+        let Some(image) = free.iter().position(|&free| free) else {
+            next = Some(Box::new((job, target)));
+            if !wait(woken) {
+                return;
+            }
+            continue;
         };
         let started = Instant::now();
-        let drawn = gpu.draw(
-            target.width,
-            target.height,
-            target.roomy,
-            &mut job,
-            |width, height| {
-                surface.frame(&handle, ());
-                paced.waiting = true;
-                match &target.scaling {
-                    Scaling::Viewport {
-                        viewport,
-                        width: logical_width,
-                        height: logical_height,
-                    } => {
-                        viewport.set_destination(*logical_width, *logical_height);
-                        viewport.set_source(0.0, 0.0, f64::from(width), f64::from(height));
-                    }
-                    Scaling::Buffer(scale) => surface.set_buffer_scale(*scale),
-                }
-            },
-        );
-        let presented = match drawn {
-            Ok(presented) => presented,
+        let told = match gpu.draw(image, &mut job) {
+            Ok(Some(drawn)) => {
+                // A frame read back is copied out of its image, which nothing else reads.
+                free[image] = drawn.pixels.is_some();
+                Rendered::Frame { generation, drawn }
+            }
+            Ok(None) => Rendered::Unchanged,
             Err(error) => {
                 let _ = rendered.send(Rendered::Failed(error.to_string()));
                 return;
@@ -198,70 +226,175 @@ fn render(
         if crate::timings::enabled() {
             crate::timings::frame(target.built, started.elapsed());
         }
-        if presented {
-            match wait(&mut queue, &mut paced, connection, jobs, woken) {
-                Waited::Due => {}
-                Waited::Next(frame) => {
-                    next = Some(*frame);
-                    continue;
-                }
-                Waited::Closed => return,
-                Waited::Lost(error) => {
-                    let _ = rendered.send(Rendered::Failed(error));
-                    return;
-                }
-            }
-        }
-        if rendered.send(Rendered::Ready).is_err() {
+        if rendered.send(told).is_err() {
             return;
         }
     }
 }
 
-/// Waits for the compositor to want the next frame, or for the window to hand one over or
-/// close.
-fn wait(
-    queue: &mut EventQueue<Paced>,
-    paced: &mut Paced,
-    connection: &Connection,
-    jobs: &mpsc::Receiver<Frame>,
-    woken: &UnixStream,
-) -> Waited {
-    let _ = connection.flush();
+/// Waits to be woken; false once the window is gone.
+fn wait(woken: &UnixStream) -> bool {
+    let mut fds = [PollFd::new(woken, PollFlags::IN)];
+    if rustix::event::poll(&mut fds, None).is_err() {
+        return true;
+    }
+    let mut drained = [0; 64];
     loop {
-        if let Err(error) = queue.dispatch_pending(paced) {
-            return Waited::Lost(error.to_string());
+        match (&*woken).read(&mut drained) {
+            Ok(0) => return false,
+            Ok(_) => {}
+            Err(_) => return true,
         }
-        if !paced.waiting {
-            return Waited::Due;
+    }
+}
+
+/// The window's side: the images the render thread shares, as the frame sink took them,
+/// and which of them is on screen.
+pub struct Presenter {
+    pub sink: FrameSink,
+    generation: u32,
+    slots: Vec<FrameSlot>,
+    /// The images' files, kept for as long as their slots are.
+    files: Vec<OwnedFd>,
+    size: (u32, u32),
+    /// The image last put on screen.
+    shown: Option<usize>,
+}
+
+/// What a frame put on screen means for the next one.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The next frame can be handed over at once.
+    Ready,
+    /// The next waits for the image shown before this one to be let go of.
+    Waits,
+}
+
+impl Presenter {
+    pub fn new(sink: FrameSink) -> Self {
+        Self {
+            sink,
+            generation: 0,
+            slots: Vec::new(),
+            files: Vec::new(),
+            size: (0, 0),
+            shown: None,
         }
-        match jobs.try_recv() {
-            Ok(frame) => return Waited::Next(Box::new(frame)),
-            Err(TryRecvError::Disconnected) => return Waited::Closed,
-            Err(TryRecvError::Empty) => {}
+    }
+
+    /// Takes the images the render thread draws into from now on.
+    ///
+    /// # Errors
+    ///
+    /// When the compositor or the toolkit cannot take one.
+    pub fn take_images(
+        &mut self,
+        generation: u32,
+        images: Vec<Exported>,
+    ) -> Result<(), meridian_toolkit::FrameError> {
+        self.slots.clear();
+        self.files.clear();
+        self.shown = None;
+        self.generation = generation;
+        for image in images {
+            let slot = self.sink.import_dmabuf(Dmabuf {
+                fd: std::os::fd::AsFd::as_fd(&image.fd),
+                width: image.width,
+                height: image.height,
+                fourcc: image.fourcc,
+                modifier: image.modifier,
+                stride: image.stride,
+                offset: image.offset,
+            })?;
+            self.size = (image.width, image.height);
+            self.slots.push(slot);
+            self.files.push(image.fd);
         }
-        // None while events read for this queue wait to be dispatched, as above.
-        let Some(guard) = queue.prepare_read() else {
-            continue;
+        Ok(())
+    }
+
+    /// Puts `drawn` on screen, the render thread told through `releaser` and the window
+    /// through `rendered` once the compositor is done with it.
+    ///
+    /// # Errors
+    ///
+    /// When the frame sink cannot take it.
+    pub fn present(
+        &mut self,
+        generation: u32,
+        drawn: Drawn,
+        releaser: &Releaser,
+        rendered: &told::Sender<Rendered>,
+    ) -> Result<Shown, meridian_toolkit::FrameError> {
+        if generation != self.generation {
+            return Ok(Shown::Ready);
+        }
+        if let Some(pixels) = &drawn.pixels {
+            let damage = damage(drawn.changes.as_deref(), (pixels.width, pixels.height));
+            let taken = self.sink.update_pixels_damaged(
+                pixels.width,
+                pixels.height,
+                pixels.width * 4,
+                &pixels.bytes,
+                &damage,
+            );
+            return if taken {
+                Ok(Shown::Ready)
+            } else {
+                Err(FrameError::Unsupported("the frame's pixels were not taken"))
+            };
+        }
+        let Some(slot) = self.slots.get(drawn.image) else {
+            return Ok(Shown::Ready);
         };
-        let (events, wake) = {
-            let fd = guard.connection_fd();
-            let mut fds = [
-                PollFd::new(&fd, PollFlags::IN),
-                PollFd::new(woken, PollFlags::IN),
-            ];
-            match rustix::event::poll(&mut fds, None) {
-                Ok(_) => (!fds[0].revents().is_empty(), !fds[1].revents().is_empty()),
-                Err(_) => (false, false),
-            }
-        };
-        if events {
-            // Another thread may have read them first.
-            let _ = guard.read();
-        }
-        if wake {
-            let mut drained = [0; 64];
-            while (&*woken).read(&mut drained).is_ok_and(|read| read > 0) {}
-        }
+        let damage = damage(drawn.changes.as_deref(), self.size);
+        let image = drawn.image;
+        let releaser = releaser.clone();
+        let rendered = rendered.clone();
+        let released = Box::new(move || {
+            releaser.released(generation, image);
+            let _ = rendered.send(Rendered::Released { generation, image });
+        });
+        self.sink
+            .present(slot, &damage, drawn.fence, Some(released))?;
+        let before = self.shown.replace(image);
+        Ok(if before.is_some() {
+            Shown::Waits
+        } else {
+            Shown::Ready
+        })
+    }
+
+    /// The images' number, which a render thread started on a new device numbers its own
+    /// after.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Whether the compositor letting go of `image` lets the next frame be handed over:
+    /// it was on screen until the last frame replaced it.
+    pub fn released(&self, generation: u32, image: usize) -> bool {
+        generation == self.generation && self.shown != Some(image)
+    }
+}
+
+/// What a frame `size` large changes on screen: its `changes`, or all of it.
+fn damage(changes: Option<&[vk::RectLayerKHR]>, size: (u32, u32)) -> Vec<DamageRect> {
+    match changes {
+        Some(changes) => changes
+            .iter()
+            .map(|rect| DamageRect {
+                x: rect.offset.x,
+                y: rect.offset.y,
+                width: rect.extent.width as i32,
+                height: rect.extent.height as i32,
+            })
+            .collect(),
+        None => vec![DamageRect {
+            x: 0,
+            y: 0,
+            width: size.0 as i32,
+            height: size.1 as i32,
+        }],
     }
 }

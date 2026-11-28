@@ -1029,7 +1029,7 @@ impl Client {
         let color = if self.config.session_colors {
             session_color(self.session, self.session_color)
         } else {
-            crate::chrome::ACCENT
+            crate::app::sessions::ACCENT
         };
         let [r, g, b, _] = color.to_be_bytes();
         Rgb { r, g, b }

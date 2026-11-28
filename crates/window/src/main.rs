@@ -1,10 +1,10 @@
-//! Caret's window: it shows the terminals the server keeps, drawn with Vulkan.
+//! Caret's window: it shows the terminals the server keeps, drawn with Vulkan, in a
+//! window of meridian-toolkit's.
 
 mod access;
 mod app;
 mod atlas;
 mod box_drawing;
-mod chrome;
 mod cli;
 mod color_glyph;
 mod config;
@@ -15,10 +15,8 @@ mod glide;
 mod gpu;
 mod grid;
 mod i18n;
-mod icon_theme;
 mod keys;
 mod notifications;
-mod paint;
 mod palette;
 mod panes;
 mod presets;
@@ -29,6 +27,7 @@ mod shortcuts;
 mod state;
 mod text;
 mod timings;
+mod told;
 
 use std::process::ExitCode;
 
@@ -85,11 +84,5 @@ fn main() -> ExitCode {
         }
         start.attach = cli::Attach::Session(*first);
     }
-    match app::run(start) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("caret: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    app::run(start)
 }

@@ -1,17 +1,67 @@
 //! Dialogs: asking before what the user may not mean, closing a tab or the window while
-//! programs run in it and pasting lines a program will run one by one, asking for a
-//! tab's name, and saying what Caret is.
+//! programs run in it and pasting lines a program will run one by one, and asking for a
+//! tab's or a session's name.
 
 use caret_protocol::{Answer, Question, Request, SessionId, TerminalId, encode};
 use gettextrs::gettext;
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
-use super::{App, Asked, pointer, sessions};
-use crate::chrome::{Appearance, Dialog};
+use super::{App, Asked, sessions};
 use crate::i18n::{gettext_f, ngettext_f};
 
-/// Where Caret is made, which About offers to open.
-const WEBSITE: &str = "https://github.com/sachesi/caret";
+/// A dialog over the window: asking before it does what the user may not mean, or for a
+/// line of text.
+#[derive(Debug)]
+pub struct Dialog {
+    pub heading: String,
+    pub body: String,
+    /// The buttons' labels: the first declines, the last does what was asked, and one
+    /// between does what it says.
+    pub responses: Vec<String>,
+    pub appearance: Appearance,
+    /// The line of text it asks for, as typed so far.
+    pub field: Option<String>,
+    /// The colours it offers to pick from under the field, and the one picked.
+    pub swatches: Vec<u32>,
+    pub picked: Option<usize>,
+}
+
+/// How the button that does what was asked looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    /// It stops or runs something, so it is coloured to warn.
+    Destructive,
+    /// It is what the dialog is for.
+    Suggested,
+}
+
+impl Dialog {
+    /// A dialog that asks to confirm.
+    pub fn new(heading: &str, body: &str, responses: [&str; 2]) -> Self {
+        Self {
+            heading: heading.to_owned(),
+            body: body.to_owned(),
+            responses: responses.map(str::to_owned).to_vec(),
+            appearance: Appearance::Destructive,
+            field: None,
+            swatches: Vec::new(),
+            picked: None,
+        }
+    }
+
+    /// A dialog that asks for a line of text, starting from `text`.
+    pub fn asking(heading: &str, body: &str, responses: [&str; 2], text: &str) -> Self {
+        Self {
+            appearance: Appearance::Suggested,
+            field: Some(text.to_owned()),
+            ..Self::new(heading, body, responses)
+        }
+    }
+
+    /// Whether the button at `index` does what was asked.
+    pub fn accepts(&self, index: usize) -> bool {
+        index + 1 == self.responses.len()
+    }
+}
 
 /// What the dialog open asks to confirm, or asks for.
 pub enum Confirm {
@@ -29,7 +79,6 @@ pub enum Confirm {
     CloseSession(SessionId),
     /// A name to save the tab's layout under.
     SavePreset,
-    About,
 }
 
 /// The panes asked whether a program runs in them before the window closes, and the
@@ -54,9 +103,7 @@ impl App {
         self.close_menu();
         self.chrome.dialog = Some(dialog);
         self.confirming = Some(confirm);
-        self.hover();
-        self.dirty = true;
-        self.draw();
+        self.changed();
     }
 
     /// Does what the dialog's button at `index` says.
@@ -82,9 +129,7 @@ impl App {
             .take()
             .map_or((None, None), |dialog| (dialog.field, dialog.picked));
         let confirm = self.confirming.take();
-        self.hover();
-        self.dirty = true;
-        self.draw();
+        self.changed();
         match confirm {
             Some(Confirm::CloseTab(terminal)) if accepted => {
                 self.server.send(&Request::CloseTab { terminal });
@@ -97,10 +142,9 @@ impl App {
                 self.server
                     .input(terminal, &encode::paste(&text, false), true);
             }
-            Some(Confirm::About) if accepted => pointer::open(WEBSITE, &self.toaster),
             Some(Confirm::Rename(terminal)) if accepted => {
                 let name = field
-                    .map(|field| field.text.trim().to_owned())
+                    .map(|field| field.trim().to_owned())
                     .filter(|name| !name.is_empty());
                 self.server.send(&Request::NameTab { terminal, name });
             }
@@ -113,12 +157,12 @@ impl App {
                 }
             }
             Some(Confirm::SavePreset) if accepted => {
-                let name = field.map(|field| field.text.trim().to_owned());
+                let name = field.map(|field| field.trim().to_owned());
                 self.save_preset(name.unwrap_or_default());
             }
             Some(Confirm::RenameSession(session)) if accepted => {
                 let name = field
-                    .map(|field| field.text.trim().to_owned())
+                    .map(|field| field.trim().to_owned())
                     .filter(|name| !name.is_empty());
                 self.server.send(&Request::NameSession { session, name });
                 if let Some(picked) = picked
@@ -171,8 +215,7 @@ impl App {
     pub(super) fn pick_swatch(&mut self, index: usize) {
         if let Some(dialog) = &mut self.chrome.dialog {
             dialog.picked = Some(index);
-            self.dirty = true;
-            self.draw();
+            self.changed();
         }
     }
 
@@ -235,20 +278,6 @@ impl App {
         self.confirm(dialog, Confirm::CloseSessions(sessions));
     }
 
-    /// Says what Caret is, which version, and under which licence, offering its website.
-    pub(super) fn about(&mut self) {
-        let body = format!("{}\nGPL-3.0-or-later", gettext("Terminal for Wayland"));
-        let dialog = Dialog {
-            appearance: Appearance::Suggested,
-            ..Dialog::new(
-                concat!("Caret ", env!("CARGO_PKG_VERSION")),
-                &body,
-                [&gettext("Close"), &gettext("Website")],
-            )
-        };
-        self.confirm(dialog, Confirm::About);
-    }
-
     /// Closes a dialog about `terminal`, which has gone.
     pub(super) fn forget_confirming(&mut self, terminal: TerminalId) {
         if let Some(
@@ -263,50 +292,6 @@ impl App {
         {
             self.respond(false);
         }
-    }
-
-    /// Takes a key while a dialog is open, which takes them all: Escape declines, Enter
-    /// presses the focused button or accepts the field's text, Tab moves the focus
-    /// round, and the rest edit the field while it has the keys.
-    pub(super) fn dialog_key(&mut self, event: &KeyEvent) -> bool {
-        let typed = self.typed(event);
-        let modifiers = self.modifiers;
-        let Some(dialog) = &mut self.chrome.dialog else {
-            return false;
-        };
-        let has_field = dialog.field.is_some();
-        match (event.keysym, dialog.focused, &mut dialog.field) {
-            (Keysym::Escape, ..) => self.respond(false),
-            (Keysym::Return | Keysym::KP_Enter, None, _) => self.respond(true),
-            (Keysym::Return | Keysym::KP_Enter | Keysym::space, Some(focused), _) => {
-                self.press_response(focused);
-            }
-            (Keysym::Tab | Keysym::ISO_Left_Tab, ..)
-            | (Keysym::Left | Keysym::Right, Some(_), _) => {
-                let order: Vec<Option<usize>> = has_field
-                    .then_some(None)
-                    .into_iter()
-                    .chain((0..dialog.responses.len()).map(Some))
-                    .collect();
-                let at = order
-                    .iter()
-                    .position(|&focused| focused == dialog.focused)
-                    .unwrap_or(0);
-                let backwards = matches!(event.keysym, Keysym::ISO_Left_Tab | Keysym::Left);
-                let step = if backwards { order.len() - 1 } else { 1 };
-                dialog.focused = order[(at + step) % order.len()];
-                self.dirty = true;
-                self.draw();
-            }
-            (key, None, Some(field)) => {
-                let edit = field.key(key, typed.as_deref(), modifiers);
-                self.field_clipboard(edit);
-                self.dirty = true;
-                self.draw();
-            }
-            _ => {}
-        }
-        true
     }
 
     /// Closes the tab at `index`, asking first if a program runs in one of its panes.

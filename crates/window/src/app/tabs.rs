@@ -10,13 +10,13 @@ use caret_protocol::layout::{MOST_PANES, Node};
 use caret_protocol::{Bytes, Command, Frame, Question, Request, Rgb, SessionId, Size, TerminalId};
 
 use gettextrs::gettext;
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use meridian_toolkit::DragPhase;
 
+use super::view::TabLabel;
 use super::{App, Asked};
-use crate::chrome::{Preview, TabLabel};
 use crate::config::SessionListClick;
 use crate::glide::Glide;
-use crate::grid::{self, Grid, Unresolved};
+use crate::grid::{Grid, Unresolved};
 use crate::i18n::gettext_f;
 use crate::panes::{self, Direction, Placed, Rect};
 
@@ -25,10 +25,6 @@ const PANES: u16 = 2;
 
 /// How long a command runs before its tab is marked, so that quick ones do not flicker.
 const MARKED_AFTER: Duration = Duration::from_secs(1);
-
-/// A tab's preview in blocks across and down, each about a cell's shape.
-const PREVIEW_COLUMNS: i32 = 64;
-const PREVIEW_LINES: i32 = 20;
 
 pub struct Pane {
     /// Its view of the history while it moves by less than a row at a time.
@@ -130,15 +126,13 @@ impl App {
         }
     }
 
-    /// The room the panes of a tab share, in device pixels from the surface's corner.
+    /// The room the panes of a tab share, in device pixels from the terminals' corner.
     pub(super) fn area(&self) -> Option<Rect> {
         let (width, height) = self.size?;
-        let margin = self.chrome.margin();
         let padding = self.device(super::PADDING) as i32;
-        let height = height.saturating_sub(self.chrome.top());
         Some(Rect {
-            x: self.device(margin + super::PADDING) as i32,
-            y: self.device(margin + self.chrome.top() + super::PADDING) as i32,
+            x: padding,
+            y: padding,
             width: (self.device(width) as i32 - 2 * padding).max(1),
             height: (self.device(height) as i32 - 2 * padding).max(1),
         })
@@ -330,7 +324,7 @@ impl App {
         self.sessions.retain(|&shown| shown != session);
         self.session_names.remove(&session);
         if self.sessions.is_empty() {
-            self.exit = true;
+            self.quit();
         }
         self.retitle();
     }
@@ -474,21 +468,59 @@ impl App {
         self.retitle();
     }
 
-    /// Moves `terminal`'s tab to where `x` is in the strip, as it is dragged there.
-    pub(super) fn drag_tab(&mut self, terminal: TerminalId, x: f64) {
-        let (Some(from), Some((width, _))) = (self.tab_of(terminal), self.size) else {
+    /// Shows the tab after or before the shown one, or the session's next or last tab
+    /// while the window shows several, as the wheel turns over the tabs.
+    pub(super) fn turn_tabs(&mut self, turned: f32) {
+        let steps = if turned > 0.0 { 1 } else { -1 };
+        if turned == 0.0 {
             return;
-        };
-        let Some(target) = self
-            .chrome
-            .tab_at(x, width)
-            .filter(|&target| target != from && target < self.tabs.len())
-        else {
-            return;
-        };
-        let session = self.tabs[target].session;
-        let (start, _) = self.group(session);
-        self.move_tab_to(terminal, session, target - start);
+        }
+        match self.shown_session().filter(|_| self.grouped()) {
+            Some(session) => self.step_tab_of(session, steps),
+            None => self.step_tab(steps as isize),
+        }
+    }
+
+    /// Follows the drag of the tab, or the session's tab, at `index` on the toolbar: let
+    /// go of among the others, it goes where it was let go of.
+    pub(super) fn tab_dragged(&mut self, index: usize, phase: DragPhase) {
+        match phase {
+            DragPhase::Began | DragPhase::Moved => {}
+            DragPhase::Refused => self.tab_over = None,
+            DragPhase::Ended => {
+                let Some(over) = self.tab_over.take() else {
+                    return;
+                };
+                // Before the tab at `over`: past the dragged one, it goes one back.
+                let to = if over > index { over - 1 } else { over };
+                if to == index {
+                    return;
+                }
+                if self.grouped() {
+                    if let Some(&session) = self.sessions.get(index) {
+                        self.move_session(session, to);
+                    }
+                } else if let (Some(tab), Some(target)) = (self.tabs.get(index), self.tabs.get(to))
+                {
+                    let (key, session) = (tab.key, target.session);
+                    let (start, _) = self.group(session);
+                    self.move_tab_to(key, session, to - start);
+                }
+            }
+        }
+    }
+
+    /// Gives the tab, or the session's tab, at `index` on the toolbar a window of its own,
+    /// as it is dragged out of the window.
+    pub(super) fn tab_detached(&mut self, index: usize) {
+        self.tab_over = None;
+        if self.grouped() {
+            if let Some(&session) = self.sessions.get(index) {
+                self.session_to_window(session);
+            }
+        } else if let Some(key) = self.tabs.get(index).map(|tab| tab.key) {
+            self.tab_to_window(key);
+        }
     }
 
     /// Puts `terminal`'s tab at `index` of `session`'s tabs, which the window may not
@@ -538,23 +570,17 @@ impl App {
             return;
         };
         pane.command = Some(command);
-        let timer =
-            self.events
-                .insert_source(Timer::from_duration(MARKED_AFTER), move |_, (), app| {
-                    if let Some(pane) = app
-                        .pane_mut(terminal)
-                        .filter(|pane| pane.command == Some(command))
-                    {
-                        pane.busy = true;
-                        app.retitle();
-                        app.dirty = true;
-                        app.draw();
-                    }
-                    TimeoutAction::Drop
-                });
-        if let Err(error) = timer {
-            tracing::warn!("timing a command: {error}");
-        }
+        // Let run once the command ends: its number tells it whether it still runs.
+        self.later(MARKED_AFTER, move |app| {
+            if let Some(pane) = app
+                .pane_mut(terminal)
+                .filter(|pane| pane.command == Some(command))
+            {
+                pane.busy = true;
+                app.retitle();
+            }
+        })
+        .keep();
     }
 
     pub(super) fn command_ended(&mut self, terminal: TerminalId) {
@@ -564,8 +590,6 @@ impl App {
         pane.command = None;
         if std::mem::take(&mut pane.busy) {
             self.retitle();
-            self.dirty = true;
-            self.draw();
         }
     }
 
@@ -598,11 +622,6 @@ impl App {
         if index != self.selected {
             // Its glyphs are looked up when it is shown.
             pane.grid.apply(frame, Unresolved);
-            if self.popup.is_some() && self.config.tab_previews {
-                self.refresh_popup();
-                self.dirty = true;
-                self.draw();
-            }
             return;
         }
         if focused {
@@ -616,9 +635,6 @@ impl App {
         }
         self.renew_full_atlas();
         self.show_link();
-        if self.config.tab_previews {
-            self.refresh_popup();
-        }
         self.rows_came(terminal, offset);
         self.dirty = true;
         self.draw();
@@ -631,73 +647,6 @@ impl App {
             for (terminal, pane) in &mut tab.panes {
                 if *terminal != tab.focused {
                     pane.grid.refill(self.atlas.lookup(&mut self.fonts));
-                }
-            }
-        }
-    }
-
-    /// The tab at `index` seen from afar: each pane's cells averaged into blocks where
-    /// the pane is.
-    pub(super) fn tab_preview(&self, index: usize) -> Preview {
-        let tab = &self.tabs[index];
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: PREVIEW_COLUMNS,
-            height: PREVIEW_LINES,
-        };
-        let placed = if tab.zoomed {
-            vec![(tab.focused, area)]
-        } else {
-            panes::place(&tab.root, area, 0).panes
-        };
-        let columns = PREVIEW_COLUMNS as usize;
-        let background = grid::packed(self.grid.background) << 8 | 0xff;
-        let mut colors = vec![background; columns * PREVIEW_LINES as usize];
-        for (terminal, rect) in placed {
-            let grid = if index == self.selected && terminal == tab.focused {
-                &self.grid
-            } else if let Some(pane) = tab.panes.get(&terminal) {
-                &pane.grid
-            } else {
-                continue;
-            };
-            // The cells under block `at` of `blocks`, one at least.
-            let under = |at: i32, blocks: i32, cells: usize| {
-                let start = at as usize * cells / blocks as usize;
-                start..((at + 1) as usize * cells / blocks as usize).max(start + 1)
-            };
-            for line in 0..rect.height {
-                for column in 0..rect.width {
-                    let at = (rect.y + line) as usize * columns + (rect.x + column) as usize;
-                    if let Some(color) = colors.get_mut(at) {
-                        *color = grid.shade(
-                            under(column, rect.width, grid.columns),
-                            under(line, rect.height, grid.lines),
-                        );
-                    }
-                }
-            }
-        }
-        Preview {
-            columns,
-            rows: PREVIEW_LINES as usize,
-            colors,
-        }
-    }
-
-    /// Asks for the next frame of each pane of `session`'s tabs out of sight, for their
-    /// previews.
-    pub(super) fn ask_session_frames(&mut self, session: SessionId) {
-        let selected = self.selected;
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
-            if index == selected || tab.session != session {
-                continue;
-            }
-            for (&terminal, pane) in &mut tab.panes {
-                if !pane.frame_asked {
-                    self.server.send(&Request::Frame { terminal });
-                    pane.frame_asked = true;
                 }
             }
         }
@@ -963,8 +912,8 @@ impl App {
         }
     }
 
-    /// Shows the shown tab's title on the window, and in the strip every tab's, or
-    /// every session's while the window shows several.
+    /// Shows the shown tab's title on the toolbar, or there every tab's, or every
+    /// session's while the window shows several.
     pub(super) fn retitle(&mut self) {
         let shown = self.tabs.get(self.selected);
         let title = match shown {
@@ -978,8 +927,8 @@ impl App {
             },
         };
         if title != self.chrome.title {
-            self.window.set_title(title.clone());
             self.chrome.title = title;
+            self.changed();
         }
         let (labels, selected) = if self.grouped() {
             let session = self.shown_session();
@@ -1002,11 +951,10 @@ impl App {
                 .collect();
             (labels, self.selected)
         };
-        let strip = self.chrome.tab_bar();
-        self.chrome.tabs = labels;
-        self.chrome.selected = selected;
-        if self.chrome.tab_bar() != strip {
-            self.fit();
+        if (&labels, selected) != (&self.chrome.tabs, self.chrome.selected) {
+            self.chrome.tabs = labels;
+            self.chrome.selected = selected;
+            self.changed();
         }
         self.refresh_popup();
         self.dirty = true;

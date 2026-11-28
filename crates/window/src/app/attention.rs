@@ -6,14 +6,6 @@ use std::time::Duration;
 
 use caret_protocol::TerminalId;
 use gettextrs::gettext;
-use smithay_client_toolkit::reexports::calloop;
-use smithay_client_toolkit::dispatch2::Dispatch2;
-use smithay_client_toolkit::reexports::client::globals::GlobalList;
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
-use smithay_client_toolkit::reexports::protocols::xdg::system_bell::v1::client::xdg_system_bell_v1::{
-    self, XdgSystemBellV1,
-};
-use smithay_client_toolkit::shell::WaylandSurface;
 
 use super::App;
 use crate::notifications::{Clicked, Notice, Notifier};
@@ -21,20 +13,13 @@ use crate::notifications::{Clicked, Notice, Notifier};
 /// A command that ran this long notifies the desktop when it finishes out of sight.
 const NOTIFY_AFTER: Duration = Duration::from_secs(10);
 
-/// The system bell, if the compositor rings one for clients.
-pub fn bind_bell(globals: &GlobalList, qh: &QueueHandle<App>) -> Option<XdgSystemBellV1> {
-    globals.bind(qh, 1..=1, Objects).ok()
-}
-
 impl App {
     pub(super) fn bell(&mut self, terminal: TerminalId) {
         if self.tab_of(terminal).is_none() {
             return;
         }
-        if self.config.audible_bell
-            && let Some(bell) = &self.offered.system_bell
-        {
-            bell.ring(Some(self.window.wl_surface()));
+        if self.config.audible_bell {
+            self.ui.bell();
         }
         self.draw_attention(terminal);
     }
@@ -83,16 +68,16 @@ impl App {
 
     fn notify(&mut self, notice: Notice) {
         if self.notifier.is_none() {
-            let (sender, clicks) = calloop::channel::channel();
-            let followed = self.events.insert_source(clicks, |event, (), app| {
-                if let calloop::channel::Event::Msg(clicked) = event {
-                    app.notification_clicked(clicked);
+            match crate::told::channel() {
+                Ok((sender, clicks)) => {
+                    let me = self.me.clone();
+                    self.follow(clicks, move |clicked| {
+                        super::view::with(&me, |app| app.notification_clicked(clicked));
+                    });
+                    self.notifier = Some(Notifier::start(sender));
                 }
-            });
-            if let Err(error) = followed {
-                tracing::warn!("following notification clicks: {error}");
+                Err(error) => tracing::warn!("following notification clicks: {error}"),
             }
-            self.notifier = Some(Notifier::start(sender));
         }
         if let Some(notifier) = &self.notifier {
             notifier.notify(notice);
@@ -105,23 +90,8 @@ impl App {
             return;
         };
         self.show(index);
-        if let (Some(activation), Some(token)) = (&self.offered.activation, clicked.token) {
-            activation.activate(token, self.window.wl_surface());
+        if let Some(token) = clicked.token {
+            self.ui.activate(token);
         }
-    }
-}
-
-/// What the objects here carry, to be told their events.
-pub struct Objects;
-
-impl Dispatch2<XdgSystemBellV1, App> for Objects {
-    fn event(
-        &self,
-        _: &mut App,
-        _: &XdgSystemBellV1,
-        _: xdg_system_bell_v1::Event,
-        _: &Connection,
-        _: &QueueHandle<App>,
-    ) {
     }
 }

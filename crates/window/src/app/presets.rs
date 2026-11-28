@@ -1,20 +1,17 @@
-//! Split presets in the window: the submenu that lists them, laying a tab out by one, and
+//! Split presets in the window: the menu items that list them, laying a tab out by one, and
 //! saving a tab's layout as one.
 
 use std::collections::HashMap;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use caret_protocol::layout::{Node, Plan};
 use caret_protocol::{Answer, Bytes, Command, Question, TerminalId};
 use gettextrs::gettext;
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
-use super::menus::Choice;
+use super::confirm::Dialog;
+use super::menus::{Choice, Item, item};
 use super::{App, Asked};
-use crate::chrome::{Dialog, Item, Menu, Part};
 use crate::config;
 use crate::i18n::gettext_f;
 use crate::panes::Placed;
@@ -23,9 +20,6 @@ use crate::shortcuts::Action;
 
 /// Since this version of the protocol, a server lays out a tab in one step.
 const ARRANGING: u16 = 4;
-/// How long the submenu stays once the pointer is on another item, so that a line drawn
-/// across other items to reach it does not close it.
-const SUBMENU_LINGERS: Duration = Duration::from_millis(300);
 
 /// What a tab being opened is to become.
 pub struct Arrival {
@@ -45,14 +39,29 @@ pub struct Saving {
 }
 
 impl App {
-    /// The item for the presets' submenu: shown while there is one to list, or a layout to
+    /// The item opening the presets: shown while there is one to list, or a layout to
     /// save as the first.
     pub(super) fn presets_item(&self) -> Option<(Item, Choice)> {
         if self.config.presets.is_empty() && !self.tab_is_split() {
             return None;
         }
-        let mut item = self.item(&gettext("Presets"), Choice::Presets, true);
-        item.0.opens = true;
+        let presets: Vec<(Item, Choice)> = self
+            .config
+            .presets
+            .iter()
+            .enumerate()
+            .map(|(at, preset)| {
+                let mut item = item(&preset.name, Choice::Act(Action::Preset(at)), true);
+                item.0.picture = Some(preset.picture());
+                item
+            })
+            .collect();
+        let save = self
+            .tab_is_split()
+            .then(|| item(&gettext("Save Layout as Preset…"), Choice::SavePreset, true));
+        let sections = vec![presets, save.into_iter().collect()];
+        let mut item = item(&gettext("Presets"), Choice::Title, true);
+        item.0.submenu = Some(sections);
         Some(item)
     }
 
@@ -60,146 +69,6 @@ impl App {
         self.tabs
             .get(self.selected)
             .is_some_and(|tab| matches!(tab.root, Node::Split { .. }))
-    }
-
-    /// Opens the submenu beside the menu's item at `row`, for the keys to move in if `keyed`.
-    pub(super) fn open_submenu(&mut self, row: usize, keyed: bool) {
-        let presets: Vec<(Item, Choice)> = self
-            .config
-            .presets
-            .iter()
-            .enumerate()
-            .map(|(at, preset)| {
-                let mut item = self.item(&preset.name, Choice::Act(Action::Preset(at)), true);
-                item.0.picture = Some(preset.picture());
-                item
-            })
-            .collect();
-        let save = self
-            .tab_is_split()
-            .then(|| self.item(&gettext("Save Layout as Preset…"), Choice::SavePreset, true));
-        self.show_submenu(row, vec![presets, save.into_iter().collect()], keyed);
-    }
-
-    /// Shows `sections` beside the menu's item at `row`, the first focused if `keyed`.
-    pub(super) fn show_submenu(
-        &mut self,
-        row: usize,
-        sections: Vec<Vec<(Item, Choice)>>,
-        keyed: bool,
-    ) {
-        let (sections, choices): (Vec<Vec<Item>>, Vec<Vec<Choice>>) = sections
-            .into_iter()
-            .map(|section| section.into_iter().unzip())
-            .unzip();
-        let Some(place) = self.chrome.menu.as_ref().and_then(|menu| menu.placed) else {
-            return;
-        };
-        let mut submenu = Menu::new(sections, place, false);
-        submenu.submenu = true;
-        if keyed {
-            submenu.step(1);
-        }
-        if let Some(open) = self
-            .chrome
-            .submenu
-            .as_ref()
-            .filter(|_| self.submenu_row == row)
-        {
-            submenu.keep_place(open);
-        }
-        self.submenu_row = row;
-        self.submenu_choices = choices.into_iter().flatten().collect();
-        self.chrome.submenu = Some(submenu);
-        self.dirty = true;
-        self.draw();
-    }
-
-    pub(super) fn close_submenu(&mut self) {
-        if self.chrome.submenu.take().is_some() {
-            self.submenu_choices.clear();
-            self.hover();
-            self.dirty = true;
-            self.draw();
-        }
-    }
-
-    /// Opens the submenu when the pointer reaches its item, and closes it a moment after the
-    /// pointer goes to another.
-    pub(super) fn follow_submenu(&mut self) {
-        if self.over_submenu_opener() {
-            if self.chrome.submenu.is_none()
-                && let Some(Part::MenuItem(row)) = self.chrome.hovered
-            {
-                self.open_submenu(row, false);
-            }
-        } else if self.over_other_item()
-            && self.chrome.submenu.is_some()
-            // A row's context menu stays while the pointer crosses the list to reach it.
-            && !self.row_has_menu(self.submenu_row)
-        {
-            let timer =
-                self.events
-                    .insert_source(Timer::from_duration(SUBMENU_LINGERS), |_, (), app| {
-                        if app.over_other_item() {
-                            app.close_submenu();
-                        }
-                        TimeoutAction::Drop
-                    });
-            if let Err(error) = timer {
-                tracing::warn!("timing a submenu: {error}");
-            }
-        }
-    }
-
-    fn over_submenu_opener(&self) -> bool {
-        matches!(self.chrome.hovered, Some(Part::MenuItem(row))
-            if self.choices.get(row) == Some(&Choice::Presets))
-    }
-
-    fn over_other_item(&self) -> bool {
-        matches!(self.chrome.hovered, Some(Part::MenuItem(row))
-            if self.choices.get(row) != Some(&Choice::Presets))
-    }
-
-    /// Takes a key while the keys are in the submenu: Left or Escape go back to the menu.
-    pub(super) fn submenu_key(&mut self, event: &KeyEvent) -> bool {
-        let row_menu = self.listed_session(self.submenu_row).is_some();
-        let Some(submenu) = &mut self.chrome.submenu else {
-            return false;
-        };
-        if submenu.focused.is_none() {
-            if row_menu && event.keysym == Keysym::Escape {
-                self.close_submenu();
-                return true;
-            }
-            // Open from a hover: Escape closes all, and the arrows stay in the menu.
-            return false;
-        }
-        match event.keysym {
-            Keysym::Escape | Keysym::Left | Keysym::KP_Left => self.close_submenu(),
-            Keysym::Down | Keysym::KP_Down | Keysym::Tab => {
-                submenu.step(1);
-                self.dirty = true;
-                self.draw();
-            }
-            Keysym::Up | Keysym::KP_Up | Keysym::ISO_Left_Tab => {
-                submenu.step(-1);
-                self.dirty = true;
-                self.draw();
-            }
-            Keysym::Return
-            | Keysym::KP_Enter
-            | Keysym::space
-            | Keysym::Right
-            | Keysym::KP_Right => {
-                if let Some(focused) = submenu.focused {
-                    self.choose_in_submenu(focused);
-                }
-            }
-            _ => {}
-        }
-        true
     }
 
     /// Lays out by the preset at `at` of the settings: this tab if it has one pane, else a

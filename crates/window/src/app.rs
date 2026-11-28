@@ -1,94 +1,46 @@
-//! A window and the terminal it shows: the compositor's configures and frame callbacks,
-//! the server's frames, keys, and the loop that waits for all of them.
+//! A window and the terminals it shows: the server's frames, keys, the pointer and
+//! fingers, and the frames drawn on the render thread and put on screen through the
+//! toolkit, which makes the rest of the window.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::num::NonZeroU32;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::ExitCode;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use caret_protocol::encode::{self, Modifiers, Press};
 use caret_protocol::{
-    Answer, Bytes, Command, Message, Options, Question, Request, Rgb, Scroll, Select,
-    SessionId, Size, TerminalId,
+    Answer, Bytes, Command, Message, Options, Question, Request, Rgb, Scroll, Select, SessionId,
+    Size, TerminalId,
 };
 use gettextrs::gettext;
-use smithay_client_toolkit::compositor::{
-    CompositorHandler, CompositorState, Region,
+use meridian_toolkit::{
+    About, AccessHandle, Cursor, CursorHandle, Display, ImeHandle, Keystroke, Modifiers as Held,
+    Program, Sender,
 };
-use smithay_client_toolkit::output::{OutputHandler, OutputState};
-use smithay_client_toolkit::reexports::calloop::generic::Generic;
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay_client_toolkit::reexports::calloop::{
-    self, EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
-};
-use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
-use smithay_client_toolkit::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
-use smithay_client_toolkit::reexports::protocols::xdg::system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1;
-use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
-use smithay_client_toolkit::reexports::client::globals::{BindError, GlobalList, registry_queue_init};
-use smithay_client_toolkit::reexports::client::protocol::{
-    wl_keyboard, wl_output, wl_seat, wl_surface,
-};
-use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
-use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{
-    KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as KeyModifiers, RawModifiers,
-};
-use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
-use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shell::xdg::window::{
-    DecorationMode, Window, WindowConfigure, WindowDecorations, WindowHandler,
-};
-use smithay_client_toolkit::shell::xdg::{XdgShell, XdgSurface};
-use smithay_client_toolkit::shm::Shm;
-use smithay_client_toolkit::shm::slot::SlotPool;
-use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
-
-use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
-use smithay_client_toolkit::primary_selection::PrimarySelectionManagerState;
-use smithay_client_toolkit::seat::pointer::cursor_shape::CursorShapeManager;
 
 use crate::atlas::Atlas;
-use crate::chrome::{self, Chrome, Dialog, WindowButtons};
 use crate::cli::{Attach, Start};
 use crate::config::{self, Config, FontChoice};
 use crate::connection::{self, Received};
 use crate::desktop::{self, Desktop};
-use crate::fonts::{self, FontError, Fonts};
-use crate::gpu::{Gpu, GpuError};
+use crate::fonts::{self, Fonts};
+use crate::gpu::shared::{ARGB8888, SharedGpu};
 use crate::grid::{Grid, packed};
 use crate::i18n::gettext_f;
 use crate::notifications::Notifier;
 use crate::palette::Palette;
 use crate::panes::{Direction, Placed};
 use crate::presets::Preset;
-use crate::render::{RenderThread, Rendered, Scaling, Target};
-use crate::renderer::{CURSOR_FOCUSED, CURSOR_WIDE, Constants, Job, PaneJob};
+use crate::render::{Presenter, Releaser, RenderThread, Rendered, Shown, Target};
+use crate::renderer::{CURSOR_FOCUSED, CURSOR_WIDE, Constants, Job, PaneJob, Quad};
 use crate::shortcuts::{Action, Shortcuts};
 use crate::state::WindowState;
-
-#[derive(Debug, thiserror::Error)]
-pub enum AppError {
-    #[error("connecting to the Wayland compositor: {0}")]
-    Connect(#[from] smithay_client_toolkit::reexports::client::ConnectError),
-    #[error("listing the compositor's globals: {0}")]
-    Globals(#[from] smithay_client_toolkit::reexports::client::globals::GlobalError),
-    #[error("the compositor lacks {0}")]
-    Missing(#[from] BindError),
-    #[error("starting the event loop: {0}")]
-    Loop(#[from] calloop::Error),
-    #[error("Vulkan: {0}")]
-    Gpu(#[from] GpuError),
-    #[error("fonts: {0}")]
-    Font(#[from] FontError),
-    #[error("the terminal server: {0}")]
-    Server(#[from] caret_protocol::client::ConnectError),
-    #[error("starting the render thread: {0}")]
-    Render(std::io::Error),
-}
+use crate::told;
 
 /// The cells a window fits when it opens without a size of its own to open at.
 const DEFAULT_CELLS: (u32, u32) = (80, 24);
@@ -112,8 +64,11 @@ const DARK_DUE: Duration = Duration::from_millis(100);
 /// drawing fails again.
 const RENEWED_RENDER_HOLDS: Duration = Duration::from_mins(1);
 
-/// Logical pixels between the window's edge and the cells.
+/// Logical pixels between the terminals' edge and the cells.
 const PADDING: u32 = 6;
+
+/// Where Caret is made, which About offers to open.
+const WEBSITE: &str = "https://github.com/sachesi/caret";
 
 mod activation;
 mod attention;
@@ -124,9 +79,7 @@ mod control;
 mod gliding;
 mod menus;
 mod pointer;
-mod popup;
 mod presets;
-mod scale;
 mod screen_reader;
 mod scroll_bars;
 mod search;
@@ -136,6 +89,7 @@ mod tabs;
 mod text_input;
 mod toast;
 mod touch;
+mod view;
 
 /// A question the window is waiting for the answer to.
 enum Asked {
@@ -148,11 +102,9 @@ enum Asked {
     TabToSession(TerminalId),
     /// The sessions, to offer in the menu of the tab with this key, at this place.
     TabMenu(TerminalId, (f32, f32)),
-    /// The same for the menu beside the tab's row in a session's list, shown by the keys
-    /// if the bool is set.
-    TabRowMenu(TerminalId, usize, bool),
-    /// The sessions, to offer those the window does not show from its + button.
-    NewMenu,
+    /// The sessions, to offer those the window does not show from the new tab button's
+    /// menu at this place.
+    NewMenu((f32, f32)),
     /// The sessions, to say at the start how many are detached.
     DetachedHint,
     /// How many programs run in these detached sessions, to ask before closing them.
@@ -197,31 +149,23 @@ enum Asked {
     SessionList,
 }
 
-/// Fields drop in order: the device before the surface it draws to, and both before
-/// the connection.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is a separate part of the window's state"
 )]
-struct App {
-    /// Ends first, letting go of the device before the surface goes.
+pub(crate) struct App {
+    /// Ends first, letting go of its device.
     render: RenderThread,
-    window: Window,
-    /// Held so that the display outlives the device.
-    connection: Connection,
-    registry: RegistryState,
-    compositor: CompositorState,
-    shell: XdgShell,
-    shm: Option<Shm>,
-    /// The open menu's surface, and the memory it is painted in.
-    menu_popup: Option<popup::MenuPopup>,
-    popup_pool: Option<SlotPool>,
-    seats: SeatState,
-    /// The seat whose pointer moves and resizes the window.
-    seat: Option<wl_seat::WlSeat>,
-    outputs: OutputState,
-    qh: QueueHandle<Self>,
-    events: LoopHandle<'static, Self>,
+    presenter: Presenter,
+    releaser: Releaser,
+    /// Where a render thread tells the window of its frames.
+    render_told: told::Sender<Rendered>,
+    /// The window itself, for what is left until later to reach it.
+    me: Weak<RefCell<App>>,
+    ui: Sender<view::Message>,
+    display: Display,
+    /// What the loop follows for the window for as long as it is open.
+    sources: Vec<meridian_loop::Source>,
     server: connection::Connection,
     asked: HashMap<u32, Asked>,
     /// The sessions whose tabs the window shows, each one's together in this order: the
@@ -255,9 +199,6 @@ struct App {
     first: Option<Command>,
     /// The preset the window's first tab takes, from the command line.
     first_preset: Option<String>,
-    /// The item of the menu the submenu opened from, and what each of its items does.
-    submenu_row: usize,
-    submenu_choices: Vec<menus::Choice>,
     /// A layout being saved, while its panes are asked about.
     saving: Option<presets::Saving>,
     /// The profile whose settings the window has over the others.
@@ -266,12 +207,6 @@ struct App {
     searches: u32,
     /// What the dialog open asks to confirm.
     confirming: Option<confirm::Confirm>,
-    /// What each item of the menu open does.
-    choices: Vec<menus::Choice>,
-    /// Counts toasts, so that a toast's timer hides only its own; and where threads
-    /// send theirs.
-    toasts: u32,
-    toaster: calloop::channel::Sender<String>,
     /// Counts the commands started, so that a command's timer marks only its own.
     commands: u32,
     /// The window is about to close once its tabs say whether programs run in them.
@@ -283,157 +218,82 @@ struct App {
     atlas: Atlas,
     grid: Grid,
     palette: Palette,
-    chrome: Chrome,
+    chrome: view::Chrome,
     config: Config,
     desktop: Desktop,
-    /// The window's size in logical pixels, as the compositor configures it, without
-    /// the room around it for a shadow; none before the first configure.
+    /// The terminals' size in logical pixels, as the toolkit lays them out; none before
+    /// it has.
     size: Option<(u32, u32)>,
-    /// The size it last had neither maximized nor tiled, to go back to and to keep
+    /// Where the terminals' corner is on the window, in logical pixels.
+    placed: (f32, f32),
+    /// The window's size the last time it was neither maximized nor full screen, to keep
     /// for the next window.
     floating_size: Option<(u32, u32)>,
-    /// Device pixels to the logical one, in 120ths.
-    scale: u32,
-    /// Fractional scaling, where the compositor offers it.
-    fractional: Option<scale::Fractional>,
+    /// Device pixels to the logical one.
+    scale: f32,
     /// The size of the grid the window fits, as last told to the server.
     grid_size: Option<Size>,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
-    /// The layouts of the keyboard's keymap.
-    layouts: Option<crate::keys::Layouts>,
-    offered: Offered,
     /// Sends desktop notifications, from the first on.
     notifier: Option<Notifier>,
-    text_input: Option<text_input::TextInput>,
     modifiers: Modifiers,
-    /// The serial of the last key or button press, which taking a selection needs.
-    serial: u32,
-    /// The serial of the keys' last coming to the window, which a program copying before
-    /// any press there offers its text with.
-    entered_serial: u32,
     blink: blink::Blink,
     pointer: pointer::Pointer,
     touch: touch::Touch,
-    clipboard: clipboard::Clipboard,
+    /// The terminals have the keys.
     focused: bool,
-    /// The keyboard is on the window or its menu.
-    keys_here: bool,
     /// Something changed since the last frame was drawn.
     dirty: bool,
     /// The timer that ends a scroll left between two rows.
-    glide_rest: Option<RegistrationToken>,
+    glide_rest: Option<meridian_loop::Source>,
     /// The frame held back for rows asked for, by its number, until they come or a timer
     /// lets it go.
     rows_due: Option<u32>,
     /// The style the bars take once the focused terminal's colours change from the
     /// background given, so that the two change in one frame.
     dark_due: Option<(bool, Rgb)>,
+    dark_timer: Option<meridian_loop::Source>,
     /// How many frames have been held back, to tell the current hold from an earlier one
     /// whose timer still runs.
     rows_holds: u32,
-    /// A frame is with the render thread, which says when the compositor wants the next.
+    /// A frame is with the render thread, or on screen holding back the next until the
+    /// compositor is done with the one before.
     waiting: bool,
     /// The atlas whose entries the render thread has, and how many of them.
     sent_glyphs: (u64, usize),
-    /// Where a render thread tells the window of its frames.
-    render_told: calloop::channel::Sender<Rendered>,
     /// When drawing last started again on a new device.
     render_renewed: Option<Instant>,
-    exit: bool,
-    /// Tells screen readers what the window shows.
-    reader: accesskit_unix::Adapter,
-    /// A screen reader listens, so is told of what frames show.
-    listened: bool,
     told: screen_reader::Told,
+    /// Where the input method shows what it composes, and the text it composes.
+    ime: ImeHandle,
+    ime_cell: Option<(f32, f32, f32, f32)>,
+    preedit: Option<String>,
+    cursor: CursorHandle,
+    access: AccessHandle,
+    /// The views were asked to be made again, and have not been since.
+    change_sent: bool,
+    /// How the compositor showed the window when the views were last made.
+    window_told: Cell<Option<view::Shown>>,
+    /// The tab, or session, last brought into sight on the toolbar.
+    tab_revealed: Cell<Option<usize>>,
+    /// Where among the tabs on the toolbar the one dragged would go.
+    tab_over: Option<usize>,
 }
 
-/// Protocols the window uses where the compositor offers them.
-struct Offered {
-    cursor_shapes: Option<CursorShapeManager>,
-    text_inputs: Option<ZwpTextInputManagerV3>,
-    system_bell: Option<XdgSystemBellV1>,
-    activation: Option<XdgActivationV1>,
-}
-
-impl Offered {
-    fn bind(globals: &GlobalList, qh: &QueueHandle<App>) -> Self {
-        Self {
-            cursor_shapes: CursorShapeManager::bind(globals, qh).ok(),
-            text_inputs: text_input::TextInput::bind(globals, qh),
-            system_bell: attention::bind_bell(globals, qh),
-            activation: activation::bind(globals, qh),
-        }
-    }
-}
-
-/// The window's toplevel, its frame drawn by the compositor if the settings ask and it
-/// can, maximized if the last window was.
-fn toplevel(
-    compositor: &CompositorState,
-    shell: &XdgShell,
-    qh: &QueueHandle<App>,
-    config: &Config,
-    state: WindowState,
-) -> Window {
-    let decorations = if config.server_side_decorations {
-        WindowDecorations::RequestServer
-    } else {
-        WindowDecorations::RequestClient
-    };
-    let window = shell.create_window(compositor.create_surface(qh), decorations, qh);
-    window.set_title("Caret");
-    window.set_app_id(crate::APP_ID);
-    window.set_min_size(Some((360, 200)));
-    if state.maximized {
-        window.set_maximized();
-    }
-    window
-}
-
-#[expect(
-    unsafe_code,
-    reason = "Vulkan draws to the surface through its raw pointers"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the window's state is set up field by field"
-)]
-pub fn run(start: Start) -> Result<(), AppError> {
-    let connection = Connection::connect_to_env()?;
-    let (globals, queue) = registry_queue_init::<App>(&connection)?;
-    let qh = queue.handle();
-    let compositor = CompositorState::bind(&globals, &qh)?;
-    let shell = XdgShell::bind(&globals, &qh)?;
-    let (mut server, received) = connection::Connection::open(crate::APP_ID)?;
-    let (desktop_changes, desktop_changed) = calloop::channel::channel();
-    let reading = Instant::now();
-    let first_desktop = desktop::follow(desktop_changes);
+/// Runs a window for what `start` asks, until it closes.
+pub fn run(start: Start) -> ExitCode {
     let profile = start.profile.clone();
     let config = Config::load(profile.as_deref());
-
     let window_state = WindowState::load();
-    let window = toplevel(&compositor, &shell, &qh, &config, window_state);
-    let fractional = scale::Fractional::new(&globals, &qh, window.wl_surface());
-    window.commit();
-
-    // Vulkan takes long to start, long enough to find the fonts meanwhile.
-    let finding = std::thread::Builder::new()
-        .name("fonts".to_owned())
-        .spawn(fonts::installed);
-    let display = connection.backend().display_ptr().cast();
-    let surface = window.wl_surface().id().as_ptr().cast();
-    // SAFETY: `App` holds the device, the window and the connection, and drops them in
-    // that order.
-    let gpu = unsafe { Gpu::new(display, surface)? };
-    let (rendered_sender, rendered) = calloop::channel::channel();
-    let render = RenderThread::spawn(
-        gpu,
-        connection.clone(),
-        window.wl_surface().clone(),
-        rendered_sender.clone(),
-    )
-    .map_err(AppError::Render)?;
-
+    let (desktop_changes, desktop_changed) = match told::channel() {
+        Ok(channel) => channel,
+        Err(error) => {
+            eprintln!("caret: following the desktop's preferences: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let reading = Instant::now();
+    let first_desktop = desktop::follow(desktop_changes);
+    let installed = fonts::installed();
     let desktop = match first_desktop.recv_timeout(DESKTOP_WAIT.saturating_sub(reading.elapsed())) {
         Ok(desktop) => desktop,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -445,154 +305,290 @@ pub fn run(start: Start) -> Result<(), AppError> {
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Desktop::default(),
     };
-    let installed = finding
-        .ok()
-        .and_then(|finding| finding.join().ok())
-        .unwrap_or_else(fonts::installed);
-    let fonts = Fonts::new(
+    let fonts = match Fonts::new(
         installed,
         &config.font_for(desktop.monospace.as_deref()),
         1.0,
-    )?;
-    let palette = palette(&config, &desktop);
-    server.send(&look(&config, &palette));
-    let first_preset = start.preset.clone();
-    let (asked, first) = begin(&mut server, start);
-
-    let mut events: EventLoop<App> = EventLoop::try_new()?;
-    let (pastes, pasted) = calloop::channel::channel();
-    let (toaster, toasts) = calloop::channel::channel();
-    let (reader, heard) = screen_reader::adapter();
-    let clipboard = clipboard::Clipboard::new(
-        DataDeviceManagerState::bind(&globals, &qh).ok(),
-        PrimarySelectionManagerState::bind(&globals, &qh).ok(),
-        pastes,
-    );
-    let mut app = App {
-        registry: RegistryState::new(&globals),
-        compositor,
-        shm: Shm::bind(&globals, &qh).ok(),
-        shell,
-        menu_popup: None,
-        popup_pool: None,
-        seats: SeatState::new(&globals, &qh),
-        seat: None,
-        outputs: OutputState::new(&globals, &qh),
-        render,
-        window,
-        connection: connection.clone(),
-        offered: Offered::bind(&globals, &qh),
-        notifier: None,
-        qh,
-        events: events.handle(),
-        server,
-        asked,
-        sessions: Vec::new(),
-        session_names: HashMap::new(),
-        session_colors: HashMap::new(),
-        last_tabs: HashMap::new(),
-        popup: None,
-        arriving: None,
-        tabs: Vec::new(),
-        selected: 0,
-        opened: None,
-        opened_pane: None,
-        moved_pane: None,
-        control: false,
-        closing_tabs: Vec::new(),
-        first: Some(first),
-        first_preset,
-        submenu_row: 0,
-        submenu_choices: Vec::new(),
-        saving: None,
-        profile,
-        searches: 0,
-        confirming: None,
-        choices: Vec::new(),
-        toasts: 0,
-        toaster,
-        commands: 0,
-        closing: None,
-        fonts,
-        zoom: 0,
-        shortcuts: Shortcuts::new(
-            &config.keys,
-            config.presets.iter().map(|preset| preset.shortcut),
-        ),
-        atlas: Atlas::default(),
-        grid: Grid::empty(palette.background),
-        palette,
-        chrome: Chrome {
-            buttons: window_buttons(&desktop),
-            title: "Caret".to_owned(),
-            header_bar: config.title_bar,
-            dark: config.dark(desktop.dark),
-            ..Chrome::default()
-        },
-        config,
-        desktop,
-        size: None,
-        floating_size: window_state.size,
-        scale: scale::WHOLE,
-        fractional,
-        grid_size: None,
-        keyboard: None,
-        layouts: None,
-        text_input: None,
-        modifiers: Modifiers::default(),
-        serial: 0,
-        entered_serial: 0,
-        blink: blink::Blink::default(),
-        pointer: pointer::Pointer::default(),
-        touch: touch::Touch::default(),
-        clipboard,
-        focused: false,
-        keys_here: false,
-        dirty: true,
-        glide_rest: None,
-        rows_due: None,
-        dark_due: None,
-        rows_holds: 0,
-        waiting: false,
-        sent_glyphs: (0, 0),
-        render_told: rendered_sender,
-        render_renewed: None,
-        exit: false,
-        reader,
-        listened: false,
-        told: screen_reader::Told::default(),
-    };
-    app.activate_at_start();
-
-    WaylandSource::new(connection, queue)
-        .insert(events.handle())
-        .map_err(|error| AppError::Loop(error.error))?;
-    listen(&events.handle(), received, pasted, desktop_changed, toasts)?;
-    events
-        .handle()
-        .insert_source(rendered, |event, (), app| {
-            if let calloop::channel::Event::Msg(rendered) = event {
-                app.rendered(rendered);
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    events
-        .handle()
-        .insert_source(heard, |event, (), app| {
-            if let calloop::channel::Event::Msg(heard) = event {
-                app.heard(heard);
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    let signal = events.get_signal();
-    app.tell_wrong_presets();
-    app.tell_unreadable_settings();
-    events.run(None, &mut app, |app| {
-        if app.exit {
-            signal.stop();
+    ) {
+        Ok(fonts) => fonts,
+        Err(error) => {
+            eprintln!("caret: fonts: {error}");
+            return ExitCode::FAILURE;
         }
-    })?;
-    Ok(())
+    };
+    let (width, height) = window_state
+        .size
+        .unwrap_or_else(|| fitting(&fonts, DEFAULT_CELLS));
+    let mut start = Some((start, config, desktop, fonts, desktop_changed, window_state));
+    Program::new(crate::APP_ID)
+        .name("Caret")
+        .size(width, height)
+        .min_size(360, 200)
+        .maximized(window_state.maximized)
+        .about(About {
+            icon: crate::APP_ID.to_owned(),
+            name: "Caret".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            developer: "sachesi".to_owned(),
+            website: Some(WEBSITE.to_owned()),
+            issues: Some(format!("{WEBSITE}/issues")),
+            license: "GPL-3.0-or-later".to_owned(),
+            copyright: String::new(),
+        })
+        .multi_instance()
+        .run_on(move |ui, display| {
+            let (start, config, desktop, fonts, desktop_changed, window_state) =
+                start.take().expect("the window is made once");
+            match App::new(start, config, desktop, fonts, &ui, display, window_state) {
+                Ok(app) => {
+                    App::listen(&app, desktop_changed);
+                    view::Window { app }
+                }
+                Err(error) => {
+                    eprintln!("caret: {error}");
+                    std::process::exit(1);
+                }
+            }
+        })
+}
+
+/// The window's size in logical pixels that fits `columns` by `lines` cells of `fonts`
+/// at a scale of one, under the toolbar.
+fn fitting(fonts: &Fonts, (columns, lines): (u32, u32)) -> (u32, u32) {
+    let cell = fonts.cell();
+    (
+        columns * cell.width.unsigned_abs() + 2 * PADDING,
+        lines * cell.height.unsigned_abs() + 2 * PADDING + meridian_toolkit::TOOLBAR as u32,
+    )
+}
+
+/// What keeps a window from opening.
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("the terminal server: {0}")]
+    Server(#[from] caret_protocol::client::ConnectError),
+    #[error("Vulkan: {0}")]
+    Gpu(#[from] crate::gpu::GpuError),
+    #[error("starting the render thread: {0}")]
+    Render(std::io::Error),
+}
+
+impl App {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the window's state is set up field by field"
+    )]
+    fn new(
+        start: Start,
+        config: Config,
+        desktop: Desktop,
+        fonts: Fonts,
+        ui: &Sender<view::Message>,
+        display: &Display,
+        window_state: WindowState,
+    ) -> Result<Rc<RefCell<Self>>, AppError> {
+        let (mut server, received) = connection::Connection::open(crate::APP_ID)?;
+        let feedback = display.dmabuf_feedback();
+        let modifiers: Vec<u64> = feedback
+            .iter()
+            .flat_map(|feedback| &feedback.tranches)
+            .flat_map(|tranche| &tranche.formats)
+            .filter(|&&(format, _)| format == ARGB8888)
+            .map(|&(_, modifier)| modifier)
+            .collect();
+        let gpu = SharedGpu::new(feedback.map(|feedback| feedback.main_device), &modifiers)?;
+        let (render_told, rendered) = told::channel().map_err(AppError::Render)?;
+        let render = RenderThread::spawn(gpu, render_told.clone(), 0).map_err(AppError::Render)?;
+        let releaser = render.releaser();
+        let palette = palette(&config, &desktop);
+        server.send(&look(&config, &palette));
+        let profile = start.profile.clone();
+        let first_preset = start.preset.clone();
+        let (asked, first) = begin(&mut server, start);
+        let app = Rc::new_cyclic(|me| {
+            RefCell::new(Self {
+                render,
+                presenter: Presenter::new(display.frame_sink()),
+                releaser,
+                render_told,
+                me: me.clone(),
+                ui: ui.clone(),
+                display: display.clone(),
+                sources: Vec::new(),
+                server,
+                asked,
+                sessions: Vec::new(),
+                session_names: HashMap::new(),
+                session_colors: HashMap::new(),
+                last_tabs: HashMap::new(),
+                popup: None,
+                arriving: None,
+                tabs: Vec::new(),
+                selected: 0,
+                opened: None,
+                opened_pane: None,
+                moved_pane: None,
+                control: false,
+                closing_tabs: Vec::new(),
+                first: Some(first),
+                first_preset,
+                saving: None,
+                profile,
+                searches: 0,
+                confirming: None,
+                commands: 0,
+                closing: None,
+                fonts,
+                zoom: 0,
+                shortcuts: Shortcuts::new(
+                    &config.keys,
+                    config.presets.iter().map(|preset| preset.shortcut),
+                ),
+                atlas: Atlas::default(),
+                grid: Grid::empty(palette.background),
+                palette,
+                chrome: view::Chrome {
+                    title: "Caret".to_owned(),
+                    header_bar: config.title_bar,
+                    dark: config.dark(desktop.dark),
+                    ..view::Chrome::default()
+                },
+                config,
+                desktop,
+                size: None,
+                placed: (0.0, 0.0),
+                floating_size: window_state.size,
+                scale: 1.0,
+                grid_size: None,
+                notifier: None,
+                modifiers: Modifiers::default(),
+                blink: blink::Blink::default(),
+                pointer: pointer::Pointer::default(),
+                touch: touch::Touch::default(),
+                focused: false,
+                dirty: true,
+                glide_rest: None,
+                rows_due: None,
+                dark_due: None,
+                dark_timer: None,
+                rows_holds: 0,
+                waiting: false,
+                sent_glyphs: (0, 0),
+                render_renewed: None,
+                told: screen_reader::Told::default(),
+                ime: ImeHandle::new(),
+                ime_cell: None,
+                preedit: None,
+                cursor: CursorHandle::new(Cursor::Text),
+                access: AccessHandle::new(),
+                change_sent: false,
+                window_told: Cell::new(None),
+                tab_revealed: Cell::new(None),
+                tab_over: None,
+            })
+        });
+        {
+            let mut window = app.borrow_mut();
+            let me = window.me.clone();
+            window.follow(rendered, move |rendered| {
+                view::with(&me, |app| app.rendered(rendered));
+            });
+            let me = window.me.clone();
+            window.follow(received, move |received| {
+                view::with(&me, |app| app.received(received));
+            });
+        }
+        Ok(app)
+    }
+
+    /// Hands what comes through `receiver` to `take` for as long as the window is open.
+    fn follow<T: 'static>(&mut self, receiver: told::Receiver<T>, take: impl FnMut(T) + 'static) {
+        match receiver.on(take) {
+            Ok(source) => self.sources.push(source),
+            Err(error) => tracing::warn!("waiting for what the window is told: {error}"),
+        }
+    }
+
+    /// Takes changes to the settings and the desktop's preferences in the loop, and says
+    /// at the start what is wrong with the settings.
+    fn listen(app: &Rc<RefCell<Self>>, desktop_changed: told::Receiver<Desktop>) {
+        let mut window = app.borrow_mut();
+        let me = window.me.clone();
+        window.follow(desktop_changed, move |desktop| {
+            view::with(&me, |app| {
+                let before = app.style();
+                app.desktop = desktop;
+                app.restyle(&before);
+                app.restart_blink();
+            });
+        });
+        match config::watch() {
+            Ok(watch) => match watch.try_clone() {
+                Ok(waited) => {
+                    let me = window.me.clone();
+                    let watched = meridian_loop::readable(waited, move || {
+                        if config::changed(&watch) {
+                            view::with(&me, App::settings_changed);
+                        }
+                        true
+                    });
+                    match watched {
+                        Ok(source) => window.sources.push(source),
+                        Err(error) => tracing::warn!("watching the settings: {error}"),
+                    }
+                }
+                Err(error) => tracing::warn!("watching the settings: {error}"),
+            },
+            Err(error) => tracing::warn!("watching the settings: {error}"),
+        }
+        window.tell_wrong_presets();
+        window.tell_unreadable_settings();
+    }
+
+    /// Calls `then` with the window after `delay`, for as long as the source it gives is
+    /// kept.
+    pub(super) fn later(
+        &self,
+        delay: Duration,
+        then: impl FnOnce(&mut Self) + 'static,
+    ) -> meridian_loop::Source {
+        let me = self.me.clone();
+        meridian_loop::after(delay, move || {
+            view::with(&me, then);
+        })
+    }
+
+    /// Calls `tick` with the window every `period`, for as long as the source it gives is
+    /// kept.
+    pub(super) fn every(
+        &self,
+        period: Duration,
+        mut tick: impl FnMut(&mut Self) + 'static,
+    ) -> meridian_loop::Source {
+        let me = self.me.clone();
+        meridian_loop::every(period, move || {
+            view::with(&me, &mut tick);
+        })
+    }
+
+    /// What hands the window a value later, once the loop is free: for what may answer at
+    /// once, while the window is still busy asking.
+    pub(super) fn deferred<T: 'static>(
+        &self,
+        then: impl FnOnce(&mut Self, T) + 'static,
+    ) -> impl FnOnce(T) + 'static {
+        let me = self.me.clone();
+        move |value| {
+            meridian_loop::idle(move || {
+                view::with(&me, |app| then(app, value));
+            });
+        }
+    }
+
+    /// Closes the window, the program with it.
+    fn quit(&self) {
+        self.ui.close();
+    }
 }
 
 /// Asks the server for a new session, or to show the one `start` names, and what the
@@ -713,15 +709,6 @@ fn palette(config: &Config, desktop: &Desktop) -> Palette {
     }
 }
 
-/// The buttons the desktop's layout asks for on the header bar.
-fn window_buttons(desktop: &Desktop) -> WindowButtons {
-    desktop
-        .button_layout
-        .as_deref()
-        .map(WindowButtons::from_layout)
-        .unwrap_or_default()
-}
-
 /// Tells the server how to show the window's terminals.
 fn look(config: &Config, palette: &Palette) -> Request {
     Request::Look {
@@ -741,77 +728,13 @@ pub(crate) fn options(config: &Config) -> Options {
     }
 }
 
-/// Takes the server's messages, the pastes read from other programs, and changes to the
-/// settings and the desktop's preferences in the loop.
-fn listen(
-    events: &LoopHandle<'static, App>,
-    received: calloop::channel::Channel<Received>,
-    pasted: calloop::channel::Channel<Option<Vec<u8>>>,
-    desktop_changed: calloop::channel::Channel<Desktop>,
-    toasts: calloop::channel::Channel<String>,
-) -> Result<(), AppError> {
-    events
-        .insert_source(toasts, |event, (), app| {
-            if let calloop::channel::Event::Msg(text) = event {
-                app.toast(text);
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    events
-        .insert_source(desktop_changed, |event, (), app| {
-            if let calloop::channel::Event::Msg(desktop) = event {
-                let before = app.style();
-                if desktop.icon_theme != app.desktop.icon_theme {
-                    app.atlas.forget_icons();
-                }
-                app.desktop = desktop;
-                app.restyle(&before);
-                app.restart_blink();
-                app.place_buttons();
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    events
-        .insert_source(received, |event, (), app| {
-            if let calloop::channel::Event::Msg(received) = event {
-                app.received(received);
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    events
-        .insert_source(pasted, |event, (), app| {
-            if let calloop::channel::Event::Msg(pasted) = event {
-                match pasted {
-                    Some(bytes) => app.pasted(&bytes),
-                    None => app.toast(gettext("The text is too long to paste")),
-                }
-            }
-        })
-        .map_err(|error| AppError::Loop(error.error))?;
-    match config::watch() {
-        Ok(watch) => {
-            let source = Generic::new(watch, Interest::READ, Mode::Level);
-            events
-                .insert_source(source, |_, watch, app| {
-                    if config::changed(watch.as_ref()) {
-                        app.settings_changed();
-                    }
-                    Ok(PostAction::Continue)
-                })
-                .map_err(|error| AppError::Loop(error.error))?;
-        }
-        Err(error) => tracing::warn!("watching the settings: {error}"),
-    }
-    Ok(())
-}
-
 impl App {
     fn received(&mut self, received: Received) {
         let message = match received {
             Received::Message(message) => message,
             Received::Lost(reason) => {
                 tracing::error!("lost the terminal server: {reason}");
-                self.exit = true;
+                self.quit();
                 return;
             }
         };
@@ -939,13 +862,12 @@ impl App {
                 Some(asked @ (Asked::Window(_) | Asked::SessionHere | Asked::TabToSession(_))),
                 Answer::Session { session },
             ) => self.session_made(&asked, session),
-            (Some(Asked::NewMenu), Answer::SessionList { sessions }) => self.new_menu(&sessions),
+            (Some(Asked::NewMenu(at)), Answer::SessionList { sessions }) => {
+                self.new_menu(&sessions, at);
+            }
             (Some(Asked::TabMenu(key, at)), Answer::SessionList { sessions }) => {
                 let sections = self.tab_sections(key, &sessions);
-                self.show_menu(sections, at, false);
-            }
-            (Some(Asked::TabRowMenu(key, row, keyed)), Answer::SessionList { sessions }) => {
-                self.tab_row_menu(key, row, keyed, &sessions);
+                self.show_menu(sections, at);
             }
             (Some(Asked::NextCommand(None)), Answer::Command { command }) => {
                 self.open_tab(command);
@@ -992,7 +914,7 @@ impl App {
             }
             (Some(Asked::Link), Answer::Link { uri }) => {
                 if let Some(uri) = uri {
-                    pointer::open(&uri, &self.toaster);
+                    self.ui.open(uri);
                 }
             }
             (Some(Asked::Busy(terminal)), answer) => self.busy(terminal, answer),
@@ -1026,7 +948,7 @@ impl App {
             ) => {}
             (Some(_), answer) => {
                 tracing::error!("the server answered {answer:?}");
-                self.exit = true;
+                self.quit();
             }
         }
     }
@@ -1067,15 +989,6 @@ impl App {
     fn reconfigure(&mut self, config: Config) {
         let before = self.style();
         let old = std::mem::replace(&mut self.config, config);
-        let new = &self.config;
-        if old.server_side_decorations != new.server_side_decorations {
-            self.window
-                .request_decoration_mode(Some(if new.server_side_decorations {
-                    DecorationMode::Server
-                } else {
-                    DecorationMode::Client
-                }));
-        }
         self.chrome.header_bar = self.config.title_bar;
         self.shortcuts = Shortcuts::new(
             &self.config.keys,
@@ -1095,12 +1008,6 @@ impl App {
     }
 
     /// Applies what changed of the window's style since it was `before`.
-    fn place_buttons(&mut self) {
-        self.chrome.buttons = window_buttons(&self.desktop);
-        self.dirty = true;
-        self.draw();
-    }
-
     fn restyle(&mut self, before: &(FontChoice, Request)) {
         if self.config.font_for(self.desktop.monospace.as_deref()) != before.0 {
             // A font named in the settings may have been installed since.
@@ -1124,6 +1031,7 @@ impl App {
             self.chrome.dark = dark;
         }
         self.fit();
+        self.changed();
         self.dirty = true;
         self.draw();
     }
@@ -1132,21 +1040,15 @@ impl App {
     /// palette's colours comes, or a while later.
     fn await_dark(&mut self, dark: bool) {
         if self.dark_due.is_none() {
-            let timer = self
-                .events
-                .insert_source(Timer::from_duration(DARK_DUE), |_, (), app| {
-                    if let Some((dark, _)) = app.dark_due.take() {
-                        app.chrome.dark = dark;
-                        app.dirty = true;
-                        app.draw();
-                    }
-                    TimeoutAction::Drop
-                });
-            if let Err(error) = timer {
-                tracing::warn!("timing the window's change of style: {error}");
-                self.chrome.dark = dark;
-                return;
-            }
+            self.dark_timer = Some(self.later(DARK_DUE, |app| {
+                app.dark_timer = None;
+                if let Some((dark, _)) = app.dark_due.take() {
+                    app.chrome.dark = dark;
+                    app.changed();
+                    app.dirty = true;
+                    app.draw();
+                }
+            }));
         }
         self.dark_due = Some((dark, self.grid.background));
     }
@@ -1158,6 +1060,8 @@ impl App {
         {
             self.chrome.dark = dark;
             self.dark_due = None;
+            self.dark_timer = None;
+            self.changed();
         }
     }
 
@@ -1201,7 +1105,7 @@ impl App {
                 self.server.send(&Request::CloseSession { session });
             }
         }
-        self.exit = true;
+        self.quit();
     }
 
     /// Asks for the window's first tab once there is a session and a size to give it.
@@ -1231,7 +1135,6 @@ impl App {
             let cells = pixels.saturating_sub(2 * padding) / cell.max(1).unsigned_abs();
             u16::try_from(cells.max(1)).unwrap_or(u16::MAX)
         };
-        let height = height.saturating_sub(self.chrome.top());
         let size = Size {
             columns: fit(self.device(width), cell.width),
             lines: fit(self.device(height), cell.height),
@@ -1247,19 +1150,9 @@ impl App {
         }
     }
 
-    /// The size in logical pixels that fits `columns` by `lines` cells.
-    fn fitting(&self, (columns, lines): (u32, u32)) -> (u32, u32) {
-        let cell = self.fonts.cell();
-        let logical = |device: u32| (f64::from(device) / self.factor()).ceil() as u32;
-        (
-            logical(columns * cell.width.unsigned_abs()) + 2 * PADDING,
-            logical(lines * cell.height.unsigned_abs()) + 2 * PADDING + self.chrome.top(),
-        )
-    }
-
     /// Device pixels to the logical one.
     fn factor(&self) -> f64 {
-        f64::from(self.scale) / f64::from(scale::WHOLE)
+        f64::from(self.scale)
     }
 
     /// The device pixels `logical` pixels take.
@@ -1268,7 +1161,7 @@ impl App {
     }
 
     /// Where the focused pane's first cell's top left is, in device pixels from the
-    /// surface's.
+    /// terminals' corner.
     fn origin(&self) -> (i32, i32) {
         let placed = self.placed();
         self.terminal()
@@ -1277,17 +1170,54 @@ impl App {
             .map_or((0, 0), |rect| (rect.x, rect.y))
     }
 
-    /// Takes the scale the compositor prefers, in 120ths, and draws at it.
-    fn set_scale(&mut self, scale: u32) {
-        let scale = scale.max(1);
-        if scale == self.scale {
-            return;
+    /// Takes how the compositor shows the window: at its scale, active or not, maximized
+    /// or full screen, and its size, kept for the next window while it floats.
+    fn window_changed(
+        &mut self,
+        scale: f32,
+        active: bool,
+        maximized: bool,
+        fullscreen: bool,
+        size: Option<(f32, f32)>,
+    ) {
+        let floating = !maximized && !fullscreen;
+        if floating && let Some((width, height)) = size {
+            self.floating_size = Some((width.round() as u32, height.round() as u32));
         }
-        self.scale = scale;
-        self.load_fonts(None);
-        self.fit();
-        self.dirty = true;
-        self.draw();
+        if (self.chrome.maximized, self.chrome.fullscreen) != (maximized, fullscreen) {
+            self.chrome.maximized = maximized;
+            self.chrome.fullscreen = fullscreen;
+            self.changed();
+        }
+        if active != self.chrome.active {
+            self.chrome.active = active;
+            if active {
+                self.attended();
+            }
+        }
+        let scale = scale.max(0.5);
+        if (scale - self.scale).abs() > f32::EPSILON {
+            self.scale = scale;
+            self.load_fonts(None);
+            self.fit();
+            self.dirty = true;
+            self.draw();
+        }
+    }
+
+    /// Takes where the toolkit laid the terminals out, in logical pixels on the window.
+    fn placed_at(&mut self, (x, y): (f32, f32), (width, height): (f32, f32)) {
+        self.placed = (x, y);
+        let size = (
+            width.round().max(1.0) as u32,
+            height.round().max(1.0) as u32,
+        );
+        if self.size != Some(size) {
+            self.size = Some(size);
+            self.fit();
+            self.dirty = true;
+            self.draw();
+        }
     }
 
     /// What `grid`'s pane at `origin` is drawn with in a surface `width` by `height`, its
@@ -1306,12 +1236,7 @@ impl App {
                 if cursor.wide {
                     shape |= CURSOR_WIDE;
                 }
-                let typing_in_bar = self
-                    .chrome
-                    .search
-                    .as_ref()
-                    .is_some_and(|search| search.focused);
-                if focused && self.focused && !typing_in_bar {
+                if focused && self.focused {
                     shape |= CURSOR_FOCUSED;
                 }
                 if shape & CURSOR_FOCUSED != 0 && grid.cursor_blinks && self.blink.hidden {
@@ -1350,30 +1275,51 @@ impl App {
         }
     }
 
-    /// What the render thread says of the frame it was handed.
+    /// What the render thread says of the frames it draws.
     fn rendered(&mut self, rendered: Rendered) {
         match rendered {
-            Rendered::Ready => {
-                self.waiting = false;
-                self.step_glides();
-                self.draw();
-            }
-            Rendered::Failed(error) => {
-                if !self.renew_render(&error) {
-                    tracing::error!("drawing the window: {error}");
-                    self.exit = true;
+            Rendered::Images { generation, images } => {
+                if let Err(error) = self.presenter.take_images(generation, images) {
+                    self.render_failed(&error.to_string());
                 }
             }
+            Rendered::Frame { generation, drawn } => {
+                let shown =
+                    self.presenter
+                        .present(generation, drawn, &self.releaser, &self.render_told);
+                match shown {
+                    Ok(Shown::Ready) => self.frame_done(),
+                    Ok(Shown::Waits) => {}
+                    Err(error) => self.render_failed(&error.to_string()),
+                }
+            }
+            Rendered::Unchanged => self.frame_done(),
+            Rendered::Released { generation, image } => {
+                if self.presenter.released(generation, image) {
+                    self.frame_done();
+                }
+            }
+            Rendered::Failed(error) => self.render_failed(&error),
+        }
+    }
+
+    /// The last frame is on screen and the next can be drawn.
+    fn frame_done(&mut self) {
+        self.waiting = false;
+        self.step_glides();
+        self.draw();
+    }
+
+    fn render_failed(&mut self, error: &str) {
+        if !self.renew_render(error) {
+            tracing::error!("drawing the window: {error}");
+            self.quit();
         }
     }
 
     /// Draws on a new device after drawing failed, as it does once a suspend or a reset of
     /// the GPU loses the device; whether it could. Once in [`RENEWED_RENDER_HOLDS`], so
     /// that a device failing over and over ends the window.
-    #[expect(
-        unsafe_code,
-        reason = "Vulkan draws to the surface through its raw pointers"
-    )]
     fn renew_render(&mut self, error: &str) -> bool {
         if self
             .render_renewed
@@ -1383,23 +1329,23 @@ impl App {
         }
         tracing::warn!("drawing the window: {error}; starting again on a new device");
         self.render.stop();
-        let display = self.connection.backend().display_ptr().cast();
-        let surface = self.window.wl_surface().id().as_ptr().cast();
-        // SAFETY: as for the first device, `App` holds the device, the window and the
-        // connection, and drops them in that order; the last device is gone.
-        let gpu = match unsafe { Gpu::new(display, surface) } {
+        let feedback = self.display.dmabuf_feedback();
+        let modifiers: Vec<u64> = feedback
+            .iter()
+            .flat_map(|feedback| &feedback.tranches)
+            .flat_map(|tranche| &tranche.formats)
+            .filter(|&&(format, _)| format == ARGB8888)
+            .map(|&(_, modifier)| modifier)
+            .collect();
+        let gpu = match SharedGpu::new(feedback.map(|feedback| feedback.main_device), &modifiers) {
             Ok(gpu) => gpu,
             Err(error) => {
                 tracing::error!("starting a new device: {error}");
                 return false;
             }
         };
-        let spawned = RenderThread::spawn(
-            gpu,
-            self.connection.clone(),
-            self.window.wl_surface().clone(),
-            self.render_told.clone(),
-        );
+        let spawned =
+            RenderThread::spawn(gpu, self.render_told.clone(), self.presenter.generation());
         self.render = match spawned {
             Ok(render) => render,
             Err(error) => {
@@ -1407,6 +1353,7 @@ impl App {
                 return false;
             }
         };
+        self.releaser = self.render.releaser();
         self.render_renewed = Some(Instant::now());
         // The new device has none of the glyphs or rows the last one was sent.
         self.atlas = self.atlas.next();
@@ -1419,7 +1366,6 @@ impl App {
 
     /// Hands the render thread a frame if one is due.
     fn draw(&mut self) {
-        self.sync_popup();
         let Some((width, height)) = self.size else {
             return;
         };
@@ -1429,9 +1375,7 @@ impl App {
         self.waiting = true;
         self.dirty = false;
         let started = Instant::now();
-        let margin = 2 * self.chrome.margin();
-        let (surface_width, surface_height) =
-            (self.device(width + margin), self.device(height + margin));
+        let (surface_width, surface_height) = (self.device(width), self.device(height));
         let placed = self.placed();
         let focused = self.terminal();
         let shown = self.shown_panes(&placed, (surface_width, surface_height));
@@ -1439,38 +1383,14 @@ impl App {
             .iter()
             .find(|pane| Some(pane.terminal) == focused)
             .map_or(shown[0].constants, |pane| pane.constants);
-        let background = self.grid.background;
         self.place_text_input();
-        self.place_preedit();
-        let (mut quads, mut under) = self.frame_quads((width, height));
         if self.atlas.full {
             self.renew_full_atlas();
-            (quads, under) = self.frame_quads((width, height));
         }
-        let dividers = self.dividers(&placed);
-        let count = dividers.len();
-        quads.splice(under..under, dividers);
-        under += count;
-        // Over the panes, and under the window's bars and dialogs.
-        let thumbs = self.bar_quads(&placed);
-        quads.splice(under..under, thumbs);
-        if let Some(ring) = self.control_ring(&placed) {
-            quads.insert(under, ring);
-        }
+        let mut quads = self.dividers(&placed);
+        quads.extend(self.bar_quads(&placed));
+        quads.extend(self.control_ring(&placed));
         quads.extend(self.landing_quad(&placed));
-        // Around the window's frame, the surface is clear; without one, it is the
-        // terminal's to its edges.
-        let clear = if self.chrome.framed() {
-            [0.0; 4]
-        } else {
-            let opacity = self.config.opacity;
-            [
-                f32::from(background.r) / 255.0 * opacity,
-                f32::from(background.g) / 255.0 * opacity,
-                f32::from(background.b) / 255.0 * opacity,
-                opacity,
-            ]
-        };
         let panes = pane_jobs(&mut self.grid, self.tabs.get_mut(self.selected), shown);
         let (generation, sent) = self.sent_glyphs;
         let from = if generation == self.atlas.generation {
@@ -1485,76 +1405,20 @@ impl App {
             uploads: std::mem::take(&mut self.atlas.uploads),
             constants,
             quads,
-            under,
-            background: clear,
+            under: 0,
+            // The page under the frame is the terminal's background, at its opacity.
+            background: [0.0; 4],
         };
         self.sent_glyphs = (self.atlas.generation, self.atlas.entries.len());
-        let scaling = match &self.fractional {
-            Some(fractional) => Scaling::Viewport {
-                viewport: fractional.viewport.clone(),
-                width: (width + margin) as i32,
-                height: (height + margin) as i32,
-            },
-            None => Scaling::Buffer((self.scale / scale::WHOLE).max(1) as i32),
-        };
         let target = Target {
             width: surface_width,
             height: surface_height,
-            // Only a viewport can show part of a larger image as the whole window.
-            roomy: self.chrome.resizing && self.fractional.is_some(),
-            scaling,
             built: started.elapsed(),
         };
         self.render.draw(job, target);
         // Drawn, so ready for the next.
         self.ask_frame();
         self.tell_reader();
-    }
-
-    /// The window's frame and bars for a window `size` big, their text and icons put in
-    /// the atlas.
-    fn frame_quads(&mut self, size: (u32, u32)) -> (Vec<chrome::Quad>, usize) {
-        let scale = self.factor() as f32;
-        if let Some(search) = &mut self.chrome.search {
-            search.field.measure(&self.fonts);
-        }
-        if let Some(field) = self
-            .chrome
-            .dialog
-            .as_mut()
-            .and_then(|dialog| dialog.field.as_mut())
-        {
-            field.measure(&self.fonts);
-        }
-        if let Some(dialog) = &mut self.chrome.dialog {
-            let fonts = &self.fonts;
-            let width = Dialog::text_width(size.0 as f32) * scale;
-            dialog.lines =
-                chrome::wrap(&dialog.body, width, |text| fonts.label_advance(text, false));
-            dialog.line = fonts.label_height() as f32 / scale;
-            dialog.label_widths = dialog
-                .responses
-                .iter()
-                .map(|label| fonts.label_advance(label, false) / scale)
-                .collect();
-        }
-        if let Some(list) = &mut self.chrome.shortcut_list {
-            list.line = self.fonts.label_height() as f32 / scale;
-        }
-        let (atlas, fonts) = (&mut self.atlas, &mut self.fonts);
-        let icon_theme = self.desktop.icon_theme.as_deref();
-        let line = fonts.label_height();
-        self.chrome.quads(
-            size,
-            scale,
-            (packed(self.grid.background) << 8) | (self.config.opacity * 255.0).round() as u32,
-            line,
-            |drawing| {
-                let index =
-                    atlas.drawing(drawing, || popup::drawn(fonts, drawing, scale, icon_theme));
-                Some((index, atlas.entry(index)?))
-            },
-        )
     }
 
     /// Each pane shown and what it is drawn with, in a surface `size` big.
@@ -1623,12 +1487,12 @@ impl App {
         }
         self.shown_session()
             .and_then(|session| self.session_color(session))
-            .unwrap_or(chrome::ACCENT)
+            .unwrap_or(view::ACCENT)
     }
 
     /// A line along the middle of each divider between the panes shown, stronger along the
     /// sides of the focused pane. In control mode the ring marks that pane.
-    fn dividers(&self, placed: &Placed) -> Vec<chrome::Quad> {
+    fn dividers(&self, placed: &Placed) -> Vec<Quad> {
         // On whole pixels: across two, a thin line blends to half its colour.
         let line = |vertical: bool, gap: crate::panes::Rect, thickness: f32, color: u32| {
             let (x, y, width, height) = if vertical {
@@ -1638,13 +1502,13 @@ impl App {
                 let middle = gap.y as f32 + ((gap.height as f32 - thickness) / 2.0).floor();
                 (gap.x as f32, middle, gap.width as f32, thickness)
             };
-            chrome::Quad {
+            Quad {
                 x,
                 y,
                 width,
                 height,
                 color,
-                ..chrome::Quad::default()
+                ..Quad::default()
             }
         };
         let thickness = self.pane_line_thickness() as f32;
@@ -1653,7 +1517,7 @@ impl App {
         } else {
             0x0000_0026
         };
-        let mut lines: Vec<chrome::Quad> = placed
+        let mut lines: Vec<Quad> = placed
             .dividers
             .iter()
             .map(|divider| line(divider.vertical, divider.gap, thickness, color))
@@ -1675,46 +1539,39 @@ impl App {
         lines
     }
 
-    /// Tells the compositor where the window is in its surface and where the surface
-    /// takes input: the window and the edges around it that resize it.
-    fn place(&self) {
-        let Some((width, height)) = self.size else {
-            return;
+    /// Takes a key struck while the terminals have the keys, which take them all:
+    /// shortcuts act, and the rest go to the focused pane's program.
+    fn keystroke(&mut self, keystroke: &Keystroke) -> bool {
+        self.held_with(keystroke.modifiers);
+        let press = match (keystroke.pressed, keystroke.repeat) {
+            (false, _) => Press::Up,
+            (true, true) => Press::Repeat,
+            (true, false) => Press::Down,
         };
-        let margin = self.chrome.margin();
-        self.window
-            .set_window_geometry(margin, margin, width, height);
-        let surface = self.window.wl_surface();
-        if margin == 0 {
-            surface.set_input_region(None);
-            return;
-        }
-        match Region::new(&self.compositor) {
-            Ok(region) => {
-                let reach = chrome::EDGE as i32;
-                let (margin, width, height) = (margin as i32, width as i32, height as i32);
-                region.add(
-                    margin - reach,
-                    margin - reach,
-                    width + 2 * reach,
-                    height + 2 * reach,
-                );
-                surface.set_input_region(Some(region.wl_region()));
-            }
-            Err(error) => tracing::warn!("making the window's input region: {error}"),
+        self.key(keystroke, press);
+        true
+    }
+
+    /// Takes the modifiers held, as a key or the pointer tells them.
+    fn held_with(&mut self, held: Held) {
+        let modifiers = Modifiers {
+            shift: held.shift,
+            alt: held.alt,
+            ctrl: held.control,
+        };
+        if modifiers != self.modifiers {
+            self.modifiers = modifiers;
+            self.show_link();
         }
     }
 
-    fn key(&mut self, event: &KeyEvent, press: Press) {
+    fn key(&mut self, event: &Keystroke, press: Press) {
         if press != Press::Up {
             self.restart_blink();
         }
         let latin = self.in_latin(event);
         let event = latin.as_ref().unwrap_or(event);
         if press != Press::Up {
-            if self.dialog_key(event) || self.menu_key(event) || self.shortcut_list_key(event) {
-                return;
-            }
             if self.control {
                 self.control_key(event);
                 return;
@@ -1724,9 +1581,6 @@ impl App {
             {
                 return;
             }
-            if self.search_key(event) {
-                return;
-            }
         }
         let Some(terminal) = self.terminal() else {
             return;
@@ -1734,9 +1588,7 @@ impl App {
         let Modifiers { ctrl, alt, .. } = self.modifiers;
         // Text as the keymap and compose sequences make it, dead keys included; with Ctrl
         // or Alt the key itself counts.
-        let typed = event
-            .utf8
-            .as_deref()
+        let typed = Some(event.text.as_str())
             .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
             .filter(|_| crate::keys::named(event.keysym).is_none());
         let bytes = match crate::keys::key(event.keysym) {
@@ -1765,15 +1617,15 @@ impl App {
     /// `event` as the Latin letter its key types in another layout, where Ctrl is held
     /// and it types a letter of another script: Ctrl+C then interrupts, and shortcuts
     /// work, whatever the layout.
-    fn in_latin(&self, event: &KeyEvent) -> Option<KeyEvent> {
+    fn in_latin(&self, event: &Keystroke) -> Option<Keystroke> {
         let typed = event.keysym.key_char()?;
         if !self.modifiers.ctrl || typed.is_ascii() || typed.is_control() {
             return None;
         }
-        let keysym = self.layouts.as_ref()?.latin(event.raw_code)?;
-        Some(KeyEvent {
+        let keysym = event.latin_keysym?;
+        Some(Keystroke {
             keysym,
-            utf8: keysym.key_char().map(String::from),
+            text: keysym.key_char().map(String::from).unwrap_or_default(),
             ..event.clone()
         })
     }
@@ -1796,13 +1648,7 @@ impl App {
             Action::ZoomIn => self.zoom(Some(1)),
             Action::ZoomOut => self.zoom(Some(-1)),
             Action::ZoomReset => self.zoom(None),
-            Action::Fullscreen => {
-                if self.chrome.fullscreen {
-                    self.window.unset_fullscreen();
-                } else {
-                    self.window.set_fullscreen(None);
-                }
-            }
+            Action::Fullscreen => self.ui.fullscreen(!self.chrome.fullscreen),
             // The file being watched, the window takes the change from there.
             Action::TitleBar => config::write("title-bar", !self.config.title_bar),
             Action::NewTab => self.new_tab(),
@@ -1860,6 +1706,7 @@ impl App {
             return false;
         };
         self.stop_glide(terminal);
+        self.linger_bar(terminal);
         self.server.send(&Request::Scroll { terminal, scroll });
         true
     }
@@ -1877,10 +1724,6 @@ impl App {
 
     fn set_focus(&mut self, focused: bool) {
         self.focused = focused;
-        self.reader.update_window_focus_state(focused);
-        if !focused {
-            self.close_menu();
-        }
         self.restart_blink();
         if let Some(terminal) = self.terminal() {
             self.server.send(&Request::Focus { terminal, focused });
@@ -1889,305 +1732,6 @@ impl App {
         self.draw();
     }
 }
-
-impl CompositorHandler for App {
-    fn scale_factor_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        factor: i32,
-    ) {
-        // A fractional scale, where there is one, is the finer.
-        if self.fractional.is_none() {
-            self.set_scale(factor.unsigned_abs() * scale::WHOLE);
-        }
-    }
-
-    fn transform_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: wl_output::Transform,
-    ) {
-    }
-
-    /// Frame callbacks go to the render thread's queue.
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-
-    fn surface_enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
-
-    fn surface_leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
-}
-
-impl WindowHandler for App {
-    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
-        self.close();
-    }
-
-    fn configure(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &Window,
-        configure: WindowConfigure,
-        _: u32,
-    ) {
-        self.chrome.drawn = configure.decoration_mode == DecorationMode::Client;
-        self.chrome.fullscreen = configure.is_fullscreen();
-        self.chrome.floating =
-            !(configure.is_maximized() || configure.is_fullscreen() || configure.is_tiled());
-        self.chrome.maximized = configure.is_maximized();
-        self.chrome.active = configure.is_activated();
-        self.chrome.resizing = configure.is_resizing();
-        if self.chrome.active {
-            self.attended();
-        }
-        let (width, height) = configure.new_size;
-        let earlier = if self.chrome.floating {
-            self.floating_size.or(self.size)
-        } else {
-            self.size
-        };
-        let (old_width, old_height) = earlier.unwrap_or_else(|| self.fitting(DEFAULT_CELLS));
-        self.size = Some((
-            width.map_or(old_width, NonZeroU32::get),
-            height.map_or(old_height, NonZeroU32::get),
-        ));
-        if self.chrome.floating {
-            self.floating_size = self.size;
-        }
-        self.place();
-        self.fit();
-        self.dirty = true;
-        // A configure is answered by a frame of the new size, even while one is pending.
-        self.waiting = false;
-        self.draw();
-    }
-}
-
-impl KeyboardHandler for App {
-    fn enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: &wl_surface::WlSurface,
-        serial: u32,
-        _: &[u32],
-        _: &[Keysym],
-    ) {
-        self.entered_serial = serial;
-        self.keys_here = true;
-        if !self.focused {
-            self.set_focus(true);
-        }
-    }
-
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        surface: &wl_surface::WlSurface,
-        _: u32,
-    ) {
-        self.keys_here = false;
-        // The window keeps looking focused while a menu it opened has the keys, and programs
-        // do not hear of the keys coming back from it: an enter comes with the leave.
-        if self.menu_popup.is_none() || self.is_popup(surface) {
-            self.events.insert_idle(|app| {
-                if !app.keys_here {
-                    app.set_focus(false);
-                }
-            });
-        }
-    }
-
-    fn update_keymap(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        keymap: Keymap<'_>,
-    ) {
-        self.layouts = crate::keys::Layouts::new(keymap.as_string());
-    }
-
-    fn press_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        serial: u32,
-        event: KeyEvent,
-    ) {
-        self.serial = serial;
-        self.key(&event, Press::Down);
-    }
-
-    fn repeat_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        self.key(&event, Press::Repeat);
-    }
-
-    fn release_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        self.key(&event, Press::Up);
-    }
-
-    fn update_modifiers(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        modifiers: KeyModifiers,
-        _: RawModifiers,
-        _: u32,
-    ) {
-        self.modifiers = Modifiers {
-            shift: modifiers.shift,
-            alt: modifiers.alt,
-            ctrl: modifiers.ctrl,
-        };
-        self.show_link();
-    }
-}
-
-impl OutputHandler for App {
-    fn output_state(&mut self) -> &mut OutputState {
-        &mut self.outputs
-    }
-
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-}
-
-impl SeatHandler for App {
-    fn seat_state(&mut self) -> &mut SeatState {
-        &mut self.seats
-    }
-
-    fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
-        self.clipboard.add_seat(qh, &seat);
-    }
-
-    fn new_capability(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        seat: wl_seat::WlSeat,
-        capability: Capability,
-    ) {
-        self.clipboard.add_seat(qh, &seat);
-        if capability == Capability::Pointer && self.pointer.proxy.is_none() {
-            self.seat = Some(seat.clone());
-            match self.seats.get_pointer(qh, &seat) {
-                Ok(pointer) => {
-                    self.pointer.shape = self
-                        .offered
-                        .cursor_shapes
-                        .as_ref()
-                        .map(|shapes| shapes.get_shape_device(&pointer, qh));
-                    self.pointer.proxy = Some(pointer);
-                }
-                Err(error) => tracing::warn!("taking the pointer: {error}"),
-            }
-        }
-        if capability == Capability::Touch && self.touch.proxy.is_none() {
-            self.seat = Some(seat.clone());
-            match self.seats.get_touch(qh, &seat) {
-                Ok(touch) => self.touch.proxy = Some(touch),
-                Err(error) => tracing::warn!("taking the touchscreen: {error}"),
-            }
-        }
-        if capability == Capability::Keyboard && self.keyboard.is_none() {
-            self.text_input =
-                text_input::TextInput::new(self.offered.text_inputs.as_ref(), &seat, qh);
-            let keyboard = self.seats.get_keyboard_with_repeat(
-                qh,
-                &seat,
-                None,
-                self.events.clone(),
-                Box::new(|app, _, event| app.key(&event, Press::Repeat)),
-            );
-            match keyboard {
-                Ok(keyboard) => self.keyboard = Some(keyboard),
-                Err(error) => tracing::warn!("taking the keyboard: {error}"),
-            }
-        }
-    }
-
-    fn remove_capability(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
-        capability: Capability,
-    ) {
-        if capability == Capability::Keyboard
-            && let Some(keyboard) = self.keyboard.take()
-        {
-            keyboard.release();
-        }
-        if capability == Capability::Touch
-            && let Some(touch) = self.touch.proxy.take()
-        {
-            touch.release();
-        }
-        if capability == Capability::Pointer {
-            if let Some(shape) = self.pointer.shape.take() {
-                shape.destroy();
-            }
-            if let Some(pointer) = self.pointer.proxy.take() {
-                pointer.release();
-            }
-        }
-    }
-
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-}
-
-impl ProvidesRegistryState for App {
-    fn registry(&mut self) -> &mut RegistryState {
-        &mut self.registry
-    }
-    registry_handlers![OutputState, SeatState];
-}
-
-delegate_registry!(App);
-delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {

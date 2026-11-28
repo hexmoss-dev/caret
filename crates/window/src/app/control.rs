@@ -1,15 +1,15 @@
-//! Control mode: the keys move, resize, zoom and close panes until it is left, a bar
+//! Control mode: the keys move, resize, zoom and close panes until it is left, a pill
 //! naming them over the bottom of the window.
 
 use caret_protocol::encode::Modifiers;
 use caret_protocol::layout::Side;
 use caret_protocol::{Request, TerminalId};
 use gettextrs::gettext;
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
+use meridian_toolkit::{Keystroke, Keysym};
 
 use super::App;
-use crate::chrome::{self, Quad};
 use crate::panes::{self, Direction, Placed, Rect};
+use crate::renderer::{ALL_CORNERS, Quad};
 
 /// The radius of the corners inside the ring around the focused pane, in logical pixels.
 const PANE_RING_RADIUS: u32 = 8;
@@ -20,6 +20,7 @@ impl App {
         self.chrome.hints = Some(gettext(
             "Arrows focus · Shift swap · Ctrl resize · V S split · X close · Z zoom · T tab · D detach",
         ));
+        self.changed();
         self.dirty = true;
         self.draw();
     }
@@ -27,12 +28,13 @@ impl App {
     fn leave_control(&mut self) {
         self.control = false;
         self.chrome.hints = None;
+        self.changed();
         self.dirty = true;
         self.draw();
     }
 
     /// Does what a key pressed in control mode says; any other key leaves the mode.
-    pub(super) fn control_key(&mut self, event: &KeyEvent) {
+    pub(super) fn control_key(&mut self, event: &Keystroke) {
         let key = event.keysym;
         if key.is_modifier_key() {
             return;
@@ -98,7 +100,7 @@ impl App {
             height: height + 2.0 * ring,
             color,
             radius: radius + ring,
-            corners: chrome::ALL_CORNERS,
+            corners: ALL_CORNERS,
             cut: [x, y, width, height],
             cut_radius: radius,
             ..Quad::default()
@@ -217,7 +219,7 @@ impl App {
             y,
             width,
             height,
-            color: chrome::ACCENT & !0xff | 0x40,
+            color: super::view::ACCENT & !0xff | 0x40,
             ..Quad::default()
         })
     }

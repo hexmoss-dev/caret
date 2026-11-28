@@ -25,8 +25,15 @@ impl ScrollBar {
     }
 
     /// The bar of a view of `lines` rows that is `up` rows above the bottom of `history`
-    /// rows, the thumb being at least `shortest` long; none with no history to scroll.
-    pub fn new(track: Rect, shortest: i32, history: u32, lines: usize, up: f64) -> Option<Self> {
+    /// rows, the thumb between `shortest` and `longest` long; none with no history to
+    /// scroll.
+    pub fn new(
+        track: Rect,
+        (shortest, longest): (i32, i32),
+        history: u32,
+        lines: usize,
+        up: f64,
+    ) -> Option<Self> {
         if history == 0 || track.height <= 0 {
             return None;
         }
@@ -34,7 +41,7 @@ impl ScrollBar {
         let lines = lines as f64;
         let height = (f64::from(track.height) * lines / (history + lines))
             .round()
-            .max(f64::from(shortest))
+            .clamp(f64::from(shortest), f64::from(longest.max(shortest)))
             .min(f64::from(track.height)) as i32;
         let free = f64::from(track.height - height);
         let top = track.y + (free * (1.0 - (up / history).clamp(0.0, 1.0))).round() as i32;
@@ -65,7 +72,7 @@ mod tests {
     };
 
     fn bar(history: u32, lines: usize, up: f64) -> ScrollBar {
-        ScrollBar::new(TRACK, 40, history, lines, up).unwrap()
+        ScrollBar::new(TRACK, (40, i32::MAX), history, lines, up).unwrap()
     }
 
     #[test]
@@ -88,7 +95,7 @@ mod tests {
 
     #[test]
     fn no_history_leaves_nothing_to_scroll() {
-        assert_eq!(ScrollBar::new(TRACK, 40, 0, 24, 0.0), None);
+        assert_eq!(ScrollBar::new(TRACK, (40, i32::MAX), 0, 24, 0.0), None);
     }
 
     #[test]
@@ -103,6 +110,13 @@ mod tests {
     fn a_long_history_keeps_the_thumb_big_enough_to_hold() {
         let thumb = bar(1_000_000, 24, 0.0);
         assert_eq!(thumb.height, 40);
+        assert_eq!(thumb.top + thumb.height, 500);
+    }
+
+    #[test]
+    fn a_short_history_keeps_the_thumb_no_longer_than_its_longest() {
+        let thumb = ScrollBar::new(TRACK, (32, 64), 10, 24, 0.0).unwrap();
+        assert_eq!(thumb.height, 64);
         assert_eq!(thumb.top + thumb.height, 500);
     }
 

@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,16 +47,6 @@ const FALLBACKS: &[&str] = &[
     "Noto Sans",
 ];
 
-/// How tall a line of the window's own text is, against its ascent.
-const LINE_TO_ASCENT: f32 = 1.25;
-
-/// Families tried in order for the window's own text, before any sans-serif face.
-const LABEL_FAMILIES: &[&str] = &["Adwaita Sans", "Cantarell", "Noto Sans", "DejaVu Sans"];
-
-/// The size of the window's own text, and of a heading against the rest.
-const LABEL_POINTS: f32 = 11.0;
-pub const HEADING: f32 = 1.36;
-
 /// How far a face without italics is slanted to stand in for one, as a tangent.
 const SLANT: f32 = 0.2;
 
@@ -67,9 +56,6 @@ const LONGEST_LIGATURE: usize = 12;
 
 /// Runs remembered before the table is emptied.
 const LIGATURE_RUNS: usize = 4096;
-
-/// Label advances kept, before they are measured anew.
-const LABEL_ADVANCES: usize = 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FontError {
@@ -113,9 +99,6 @@ struct Shaped {
     pen: f32,
     advance: f32,
 }
-
-/// Part of a line of text, shaped in the face that draws it.
-type FaceRun = (Face, Vec<Shaped>);
 
 #[derive(Clone)]
 struct Face {
@@ -184,15 +167,6 @@ pub struct Fonts {
     divided: [HashMap<Box<str>, Rc<[u8]>, RandomState>; 4],
     /// What shaping takes from each face, at each weight it is drawn at.
     shapings: RefCell<HashMap<(u64, Option<u32>), Shaping>>,
-    /// How far texts move the pen in the window's own face, regular and bold, as the
-    /// window measures its menus and dialogs again for every frame.
-    advances: RefCell<[HashMap<Box<str>, f32>; 2]>,
-    /// The sans-serif faces of the window's own text, regular and bold, their size in
-    /// pixels to the em, and their line's ascent and height.
-    labels: [Option<Face>; 2],
-    label_size: f32,
-    label_ascent: i32,
-    label_height: i32,
 }
 
 /// Where a character a face lacks is drawn from, among all the fonts installed.
@@ -314,19 +288,6 @@ impl Fonts {
         // CSS pixels: 96 to the inch, 72 points.
         let size = choice.points * 96.0 / 72.0 * scale;
         let cell = measure(&regular, size).ok_or(FontError::NoFont)?;
-        let label_size = LABEL_POINTS * 96.0 / 72.0 * scale;
-        let labels = [
-            label_face(&mut database, fontdb::Weight::NORMAL),
-            label_face(&mut database, fontdb::Weight::BOLD),
-        ];
-        let (label_ascent, label_height) = labels[1]
-            .as_ref()
-            .and_then(|face| {
-                let metrics = face.font()?.metrics(&[]).scale(label_size);
-                let ascent = metrics.ascent.ceil() as i32;
-                Some((ascent, ascent + metrics.descent.ceil() as i32))
-            })
-            .unwrap_or_default();
         Ok(Self {
             styles: [regular, bold, italic, bold_italic],
             size,
@@ -344,11 +305,6 @@ impl Fonts {
             ligatures: choice.ligatures,
             divided: Default::default(),
             shapings: RefCell::default(),
-            advances: RefCell::default(),
-            labels,
-            label_size,
-            label_ascent,
-            label_height,
         })
     }
 
@@ -363,151 +319,6 @@ impl Fonts {
 
     pub fn cell(&self) -> CellMetrics {
         self.cell
-    }
-
-    /// The height of a line of the window's own text, in pixels.
-    pub fn label_height(&self) -> i32 {
-        self.label_height
-    }
-
-    /// How far `text` moves the pen in the window's own face, bold or not, in pixels.
-    pub fn label_advance(&self, text: &str, bold: bool) -> f32 {
-        let known = self.advances.borrow()[usize::from(bold)].get(text).copied();
-        if let Some(advance) = known {
-            return advance;
-        }
-        let advance = self.labels[usize::from(bold)]
-            .as_ref()
-            .and_then(|face| self.shape_line(face, bold, text, self.label_size))
-            .map_or(0.0, |(_, advance)| advance);
-        let advances = &mut self.advances.borrow_mut()[usize::from(bold)];
-        if advances.len() >= LABEL_ADVANCES {
-            advances.clear();
-        }
-        advances.insert(text.into(), advance);
-        advance
-    }
-
-    /// `text` in the window's own face, bold or not, from the top of its line, cut short
-    /// with an ellipsis to fit `width` pixels; none if nothing in it draws.
-    pub fn label(&mut self, text: &str, width: u32, bold: bool) -> Option<Raster> {
-        let face = self.labels[usize::from(bold)].clone()?;
-        self.line(&face, bold, text, width, self.label_size, self.label_ascent)
-    }
-
-    /// `text` as a heading: a bold label [`HEADING`] times as large.
-    pub fn heading(&mut self, text: &str, width: u32) -> Option<Raster> {
-        let face = self.labels[1].clone()?;
-        let ascent = (self.label_ascent as f32 * HEADING).ceil() as i32;
-        self.line(&face, true, text, width, self.label_size * HEADING, ascent)
-    }
-
-    fn line(
-        &mut self,
-        face: &Face,
-        bold: bool,
-        text: &str,
-        width: u32,
-        size: f32,
-        ascent: i32,
-    ) -> Option<Raster> {
-        let (mut runs, advance) = self.shape_line(face, bold, text, size)?;
-        if advance > width as f32 {
-            let (dots, dots_advance) = self.shape(face, "\u{2026}", size, false)?;
-            let room = width as f32 - dots_advance;
-            for (_, glyphs) in &mut runs {
-                let kept = glyphs
-                    .iter()
-                    .position(|glyph| glyph.pen + glyph.advance > room)
-                    .unwrap_or(glyphs.len());
-                glyphs.truncate(kept);
-            }
-            let pen = runs
-                .iter()
-                .flat_map(|(_, glyphs)| glyphs)
-                .next_back()
-                .map_or(0.0, |glyph| glyph.pen + glyph.advance);
-            runs.push((face.clone(), moved(dots, pen, 0)));
-        }
-        let height = (ascent as f32 * LINE_TO_ASCENT).ceil() as u32;
-        let mut placed = Vec::new();
-        for (face, glyphs) in runs {
-            let (ours, theirs): (Vec<_>, Vec<_>) = glyphs
-                .into_iter()
-                .partition(|glyph| glyph.id == 0 && missing_drawn(text, glyph).is_some());
-            placed.extend(
-                ours.iter()
-                    .filter_map(|glyph| drawn_in_line(text, glyph, height)),
-            );
-            placed.extend(
-                self.render(&face, size, &theirs, ascent)
-                    .into_iter()
-                    .map(|glyph| plain(glyph, size, ascent)),
-            );
-        }
-        compose(&placed)
-    }
-
-    /// `text` shaped in `face`, with what `face` lacks in faces that have it, each
-    /// stretch placed after the one before; and how far it all moves the pen.
-    fn shape_line(
-        &self,
-        face: &Face,
-        bold: bool,
-        text: &str,
-        size: f32,
-    ) -> Option<(Vec<FaceRun>, f32)> {
-        let mut runs = Vec::new();
-        let mut pen = 0.0;
-        for (face, range) in self.stretches(face, bold, text) {
-            let start = range.start;
-            let (glyphs, advance) = self.shape(&face, &text[range], size, false)?;
-            runs.push((face, moved(glyphs, pen, start)));
-            pen += advance;
-        }
-        Some((runs, pen))
-    }
-
-    /// The parts of `text` that each take one face: `face` for all it has, and for what
-    /// no font has, whose box at least shows something is there.
-    fn stretches(&self, face: &Face, bold: bool, text: &str) -> Vec<(Face, Range<usize>)> {
-        let mut parts: Vec<(Face, Range<usize>)> = Vec::new();
-        for (at, c) in text.char_indices() {
-            let end = at + c.len_utf8();
-            let last = parts.last_mut();
-            // These change how the character before them looks, in that character's face.
-            if matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}')
-                && let Some((_, range)) = last
-            {
-                range.end = end;
-                continue;
-            }
-            let wanted = if face.has(c) {
-                face.clone()
-            } else if let Some((known, _)) = last.filter(|(known, _)| known.has(c)) {
-                known.clone()
-            } else {
-                self.label_fallback(c, bold).unwrap_or_else(|| face.clone())
-            };
-            match parts.last_mut() {
-                Some((known, range)) if known.key == wanted.key => range.end = end,
-                _ => parts.push((wanted, at..end)),
-            }
-        }
-        parts
-    }
-
-    /// A face for `c`, which the window's own face lacks: one that draws it in the text's
-    /// colour where there is one, as a label is of one colour.
-    fn label_fallback(&self, c: char, bold: bool) -> Option<Face> {
-        let mut fallbacks = self.fallbacks.borrow_mut();
-        let mut face = fallbacks
-            .face(c, true)
-            .or_else(|| fallbacks.face(c, false))?;
-        if bold {
-            face.weigh(fontdb::Weight::BOLD);
-        }
-        Some(face)
     }
 
     /// The pixels of `glyph`, or none for one that draws nothing, such as a space.
@@ -824,28 +635,6 @@ fn divide(joined: &[bool]) -> Vec<u8> {
     parts
 }
 
-/// The face at `weight` of the first of [`LABEL_FAMILIES`] installed, else of the
-/// sans-serif family.
-fn label_face(database: &mut fontdb::Database, weight: fontdb::Weight) -> Option<Face> {
-    let mut families: Vec<fontdb::Family> = LABEL_FAMILIES
-        .iter()
-        .map(|&name| fontdb::Family::Name(name))
-        .collect();
-    families.push(fontdb::Family::SansSerif);
-    let id = database.query(&fontdb::Query {
-        families: &families,
-        weight,
-        style: fontdb::Style::Normal,
-        stretch: fontdb::Stretch::Normal,
-    })?;
-    let light = database.face(id)?.weight < fontdb::Weight::SEMIBOLD;
-    let mut face = shared(database, id)?;
-    if light && weight >= fontdb::Weight::SEMIBOLD {
-        face.weigh(weight);
-    }
-    Some(face)
-}
-
 /// The family to use: the one asked for if it is installed, else the first of
 /// [`FAMILIES`] that is, else the first monospaced one.
 fn choose_family(database: &fontdb::Database, wanted: Option<&str>) -> Option<String> {
@@ -1017,63 +806,6 @@ fn colored(data: &[u8], index: u32) -> bool {
     })
 }
 
-/// `glyphs` of a part of a text that begins at byte `start`, placed `pen` pixels further
-/// along.
-fn moved(glyphs: Vec<Shaped>, pen: f32, start: usize) -> Vec<Shaped> {
-    glyphs
-        .into_iter()
-        .map(|glyph| Shaped {
-            cluster: glyph.cluster + start,
-            x: glyph.x + pen,
-            pen: glyph.pen + pen,
-            ..glyph
-        })
-        .collect()
-}
-
-/// The character of `text` at `glyph` if no font has it and it can be drawn without one.
-fn missing_drawn(text: &str, glyph: &Shaped) -> Option<char> {
-    let c = text.get(glyph.cluster..)?.chars().next()?;
-    crate::box_drawing::coverage(c, 1, 1, 1).map(|_| c)
-}
-
-/// What [`missing_drawn`] found for `glyph`, in the room the glyph took, `height` tall.
-fn drawn_in_line(text: &str, glyph: &Shaped, height: u32) -> Option<(i32, i32, Image)> {
-    let c = missing_drawn(text, glyph)?;
-    let width = glyph.advance.round().max(1.0) as u32;
-    let mut image = Image::new();
-    image.placement.width = width;
-    image.placement.height = height;
-    image.data = crate::box_drawing::coverage(c, width, height, 1)?;
-    Some((glyph.pen.round() as i32, 0, image))
-}
-
-/// A glyph of a label as a mask for the label's one colour, no higher than `size`:
-/// a colour bitmap comes at the size it was drawn at.
-fn plain(glyph: (i32, i32, Image), size: f32, ascent: i32) -> (i32, i32, Image) {
-    if !matches!(glyph.2.content, Content::Color) {
-        return glyph;
-    }
-    let Some(mut raster) = compose(std::slice::from_ref(&glyph)) else {
-        return glyph;
-    };
-    if raster.height as f32 > size {
-        raster = shrink(&raster, size / raster.height as f32);
-        raster.top = ascent - (raster.height * 4 / 5) as i32;
-    }
-    let mut image = Image::new();
-    image.placement.width = raster.width;
-    image.placement.height = raster.height;
-    image.data = raster
-        .pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|pixel| pixel[3])
-        .collect();
-    (raster.left, raster.top, image)
-}
-
 /// Premultiplied `source` drawn over `target`.
 fn over(target: &mut [u8], source: [u8; 4]) {
     let keep = 255 - u16::from(source[3]);
@@ -1147,56 +879,6 @@ mod tests {
             pen: 0.0,
             advance: 8.0,
         }
-    }
-
-    #[test]
-    fn a_label_draws_what_its_face_lacks_from_another_and_the_rest_from_its_own() {
-        let Ok(fonts) = Fonts::new(installed(), &choice(None, true), 1.0) else {
-            return;
-        };
-        let Some(face) = fonts.labels[1].clone() else {
-            return;
-        };
-        let star = '\u{2733}';
-        if face.has(star) || fonts.label_fallback(star, true).is_none() {
-            return;
-        }
-        let parts = fonts.stretches(&face, true, "\u{2733} Vulkan");
-        let ranges: Vec<_> = parts.iter().map(|(_, range)| range.clone()).collect();
-        assert_eq!(ranges, [0..3, 3..10]);
-        assert_ne!(parts[0].0.key, face.key);
-        assert_eq!(parts[1].0.key, face.key);
-    }
-
-    #[test]
-    fn a_label_draws_a_braille_spinner_no_font_may_have() {
-        let Ok(mut fonts) = Fonts::new(installed(), &choice(None, true), 1.0) else {
-            return;
-        };
-        let lit = |raster: &Raster| {
-            raster
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|p| p[3] > 0)
-                .count()
-        };
-        let one = fonts.label("\u{2801}", 400, true).expect("drawn");
-        let all = fonts.label("\u{28ff}", 400, true).expect("drawn");
-        assert_eq!(lit(&all), 8 * lit(&one));
-    }
-
-    #[test]
-    fn a_label_with_an_emoji_stays_of_one_colour_and_of_its_line_height() {
-        let Ok(mut fonts) = Fonts::new(installed(), &choice(None, true), 1.0) else {
-            return;
-        };
-        let Some(raster) = fonts.label("\u{1F600} done", 400, false) else {
-            return;
-        };
-        assert!(!raster.color);
-        assert!(raster.height as f32 <= fonts.label_height() as f32 * 1.5);
     }
 
     #[test]
