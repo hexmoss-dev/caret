@@ -402,11 +402,7 @@ impl Server {
                 });
             }
             Request::CloseSession { session } => {
-                if self
-                    .sessions
-                    .get(&session)
-                    .is_some_and(|state| state.tabs.iter().any(|tab| tab.protected))
-                {
+                if self.session_is_protected(session) {
                     return;
                 }
                 let keys: Vec<TerminalId> = self
@@ -420,24 +416,14 @@ impl Server {
                 self.drop_session(session);
             }
             Request::CloseTab { terminal } => {
-                if self
-                    .find_tab(terminal)
-                    .and_then(|place| self.tab_state(place))
-                    .is_some_and(|tab| tab.protected)
-                {
-                    return;
+                if !self.tab_is_protected(terminal) {
+                    self.close_tab(terminal);
                 }
-                self.close_tab(terminal);
             }
             Request::ClosePane { terminal } => {
-                if self
-                    .find_tab(terminal)
-                    .and_then(|place| self.tab_state(place))
-                    .is_some_and(|tab| tab.protected)
-                {
-                    return;
+                if !self.tab_is_protected(terminal) {
+                    self.close(terminal);
                 }
-                self.close(terminal);
             }
             Request::Divide { terminal, share } => {
                 let Some(place) = self.find_tab(terminal) else {
@@ -551,29 +537,7 @@ impl Server {
             Request::ProtectTab {
                 terminal,
                 protected,
-            } => {
-                let Some(place) = self.find_tab(terminal) else {
-                    return;
-                };
-                let Some(tab) = self
-                    .sessions
-                    .get_mut(&place.0)
-                    .and_then(|session| session.tabs.get_mut(place.1))
-                else {
-                    return;
-                };
-                if tab.protected == protected {
-                    return;
-                }
-                tab.protected = protected;
-                let key = tab.key;
-                self.broadcast_versions(place.0, None, |version| {
-                    (version >= PROTECT_TABS).then_some(Message::TabProtected {
-                        terminal: key,
-                        protected,
-                    })
-                });
-            }
+            } => self.protect_tab(terminal, protected),
             Request::Frame { terminal } => {
                 if let Some(running) = self.running(terminal) {
                     running.want_frame(client);
@@ -667,6 +631,52 @@ impl Server {
             .filter_map(|terminal| self.running(terminal)?.foreground_program())
             .collect();
         Answer::ProgramNames { programs }
+    }
+
+    fn tab_is_protected(&self, terminal: TerminalId) -> bool {
+        self.find_tab(terminal)
+            .and_then(|place| self.tab_state(place))
+            .is_some_and(|tab| tab.protected)
+    }
+
+    fn session_is_protected(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|state| state.tabs.iter().any(|tab| tab.protected))
+    }
+
+    fn protect_tab(&mut self, terminal: TerminalId, protected: bool) {
+        let Some(place) = self.find_tab(terminal) else {
+            return;
+        };
+        let Some(tab) = self
+            .sessions
+            .get_mut(&place.0)
+            .and_then(|session| session.tabs.get_mut(place.1))
+        else {
+            return;
+        };
+        if tab.protected == protected {
+            return;
+        }
+        tab.protected = protected;
+        let key = tab.key;
+        self.broadcast_tab_protected(place.0, None, key, protected);
+    }
+
+    fn broadcast_tab_protected(
+        &self,
+        session: SessionId,
+        skip: Option<ClientId>,
+        terminal: TerminalId,
+        protected: bool,
+    ) {
+        self.broadcast_versions(session, skip, |version| {
+            (version >= PROTECT_TABS).then_some(Message::TabProtected {
+                terminal,
+                protected,
+            })
+        });
     }
 
     fn protected_tabs(&self) -> Answer {
@@ -1532,18 +1542,8 @@ impl Server {
             (version >= PANES).then(|| layout.clone())
         });
         if moved_protection {
-            self.broadcast_versions(session_id, None, |version| {
-                (version >= PROTECT_TABS).then_some(Message::TabProtected {
-                    terminal,
-                    protected: false,
-                })
-            });
-            self.broadcast_versions(session_id, None, |version| {
-                (version >= PROTECT_TABS).then_some(Message::TabProtected {
-                    terminal: key,
-                    protected: true,
-                })
-            });
+            self.broadcast_tab_protected(session_id, None, terminal, false);
+            self.broadcast_tab_protected(session_id, None, key, true);
         }
         // Clients start the new tab's panes again, so they see them whole.
         let clients: Vec<ClientId> = self
@@ -1714,12 +1714,7 @@ impl Server {
             });
         }
         if protected {
-            self.broadcast_versions(session_id, keeps.then_some(client), |version| {
-                (version >= PROTECT_TABS).then_some(Message::TabProtected {
-                    terminal: tab_key,
-                    protected: true,
-                })
-            });
+            self.broadcast_tab_protected(session_id, keeps.then_some(client), tab_key, true);
         }
         for viewer in new_clients {
             let shown = self
