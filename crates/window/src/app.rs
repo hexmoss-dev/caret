@@ -1916,7 +1916,6 @@ impl App {
             Action::ZoomOut => self.zoom(Some(-1)),
             Action::ZoomReset => self.zoom(None),
             Action::Fullscreen => self.ui.fullscreen(!self.chrome.fullscreen),
-            // The file being watched, the window takes the change from there.
             Action::TitleBar => self.set_title_bar(!self.config.title_bar),
             Action::NewTab => self.new_tab(),
             Action::NewSession => self.new_session(),
