@@ -1,0 +1,1537 @@
+//! Headless unit and `AppDriver` UI tests for Caret's window, multiplexer state,
+//! menus, dialogs, find bar, scaling, input routing, and rendered frame jobs.
+//!
+//! Runs with no Wayland compositor, no Vulkan device, and no physical display.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc;
+
+use caret_protocol::encode::Modifiers;
+use caret_protocol::layout::Node;
+use caret_protocol::{
+    Answer, Cell as WireCell, CellFlags, Cursor as WireCursor, CursorShape, Frame, Glyph,
+    GlyphText, Message, Mode, NEWEST, Point, Question, Request, Rgb, Row as WireRow, Scroll,
+    Select, SessionEntry, SessionId, SessionInfo, Size, Tab as WireTab, TerminalId,
+};
+use meridian_toolkit::style::{Choices, Scheme};
+use meridian_toolkit::testing::AppDriver;
+use meridian_toolkit::{
+    AccessHandle, App as ToolkitApp, Cursor, CursorHandle, ImeHandle, Keystroke, Keysym,
+    Modifiers as Held, Role, WindowGeometry, WindowState as ToolkitWindowState,
+};
+
+use super::view::{self, Chrome, Window};
+use super::{App, Backend, HeadlessBackend, on_disk, palette};
+use crate::atlas::Atlas;
+use crate::config::{Config, ScrollBars};
+use crate::connection::{Connection, Received};
+use crate::desktop::Desktop;
+use crate::fonts::{self, Fonts};
+use crate::grid::Grid;
+use crate::shortcuts::{Action, Shortcuts};
+
+/// A headless Caret window paired with the channel of encoded `Request`s it sends.
+struct Harness {
+    driver: AppDriver<Window>,
+    sent: mpsc::Receiver<Vec<u8>>,
+}
+
+impl Harness {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "constructs full headless App test harness"
+    )]
+    fn new(config: Config) -> Self {
+        let (writer, sent) = mpsc::channel();
+        let driver = AppDriver::new(move |ui| {
+            let desktop = Desktop::default();
+            let fonts = Fonts::new(
+                fonts::installed(),
+                &config.font_for(desktop.monospace.as_deref()),
+                1.0,
+            )
+            .expect("monospace font installed");
+            let palette = palette(&config, &desktop);
+            let shortcuts = Shortcuts::new(
+                &config.keys,
+                config.presets.iter().map(|preset| preset.shortcut),
+            );
+            let server = Connection::from_channels(writer, NEWEST);
+            let app = Rc::new_cyclic(|me| {
+                RefCell::new(App {
+                    backend: Backend::Headless(HeadlessBackend::default()),
+                    me: me.clone(),
+                    ui,
+                    sources: Vec::new(),
+                    server,
+                    asked: HashMap::new(),
+                    sessions: Vec::new(),
+                    session_names: HashMap::new(),
+                    session_colors: HashMap::new(),
+                    session_counts: HashMap::new(),
+                    last_tabs: HashMap::new(),
+                    popup: None,
+                    arriving: None,
+                    tabs: Vec::new(),
+                    selected: 0,
+                    opened: None,
+                    opened_pane: None,
+                    moved_pane: None,
+                    control: false,
+                    closing_tabs: Vec::new(),
+                    first: None,
+                    first_preset: None,
+                    saving: None,
+                    profile: None,
+                    searches: 0,
+                    confirming: None,
+                    return_to_sessions: false,
+                    return_to_preferences: false,
+                    commands: 0,
+                    closing: None,
+                    fonts,
+                    zoom: 0,
+                    shortcuts,
+                    atlas: Atlas::default(),
+                    grid: Grid::empty(palette.background),
+                    palette,
+                    chrome: Chrome {
+                        title: "Caret".to_owned(),
+                        header_bar: config.title_bar,
+                        dark: config.dark(desktop.dark),
+                        ..Chrome::default()
+                    },
+                    config,
+                    desktop,
+                    size: None,
+                    placed: (0.0, 0.0),
+                    floating_size: None,
+                    scale: 1.0,
+                    grid_size: None,
+                    notifier: None,
+                    modifiers: Modifiers::default(),
+                    blink: super::blink::Blink::default(),
+                    pointer: super::pointer::Pointer::default(),
+                    touch: super::touch::Touch::default(),
+                    focused: true,
+                    suspended: false,
+                    accent: view::ACCENT,
+                    dirty: true,
+                    glide_rest: None,
+                    rows_due: None,
+                    dark_due: None,
+                    dark_timer: None,
+                    rows_holds: 0,
+                    waiting: false,
+                    sent_glyphs: (0, 0),
+                    render_renewed: None,
+                    told: super::screen_reader::Told::default(),
+                    ime: ImeHandle::new(),
+                    ime_cell: None,
+                    preedit: None,
+                    cursor: CursorHandle::new(Cursor::Text),
+                    access: AccessHandle::new(),
+                    change_sent: false,
+                    scale_told: Cell::new(None),
+                    accent_told: Cell::new(None),
+                    scheme_told: Cell::new(None),
+                    drawn_scheme: Cell::new(None),
+                    tab_revealed: Cell::new(None),
+                    tab_over: None,
+                })
+            });
+            Window { app }
+        });
+        Self { driver, sent }
+    }
+
+    fn with_app<R>(&self, f: impl FnOnce(&App) -> R) -> R {
+        self.driver.with(|window| f(&window.app.borrow()))
+    }
+
+    fn with_app_mut<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
+        let out = self.driver.with(|window| f(&mut window.app.borrow_mut()));
+        self.driver.settle();
+        out
+    }
+
+    fn deliver(&mut self, message: Message) {
+        self.with_app_mut(|app| app.received(Received::Message(message)));
+    }
+
+    fn attach_single_tab(&mut self, session: SessionId, terminal: TerminalId, title: &str) {
+        self.deliver(Message::Attached {
+            session,
+            tabs: vec![WireTab {
+                terminal,
+                title: title.to_owned(),
+                name: None,
+            }],
+        });
+        let _ = self.drain_requests();
+    }
+
+    fn drain_requests(&self) -> Vec<Request> {
+        let mut requests = Vec::new();
+        while let Ok(bytes) = self.sent.try_recv() {
+            if let Ok(Some(req)) = caret_protocol::receive::<Request>(&mut bytes.as_slice()) {
+                requests.push(req);
+            }
+        }
+        requests
+    }
+
+    fn last_ask_id(&self) -> Option<(u32, Question)> {
+        self.drain_requests().into_iter().rev().find_map(|req| {
+            if let Request::Ask { id, question } = req {
+                Some((id, question))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn frames_count(&self) -> usize {
+        self.with_app(|app| match &app.backend {
+            Backend::Headless(headless) => headless.frames.len(),
+            Backend::Live(_) => 0,
+        })
+    }
+
+    fn take_frames(&mut self) -> Vec<(crate::renderer::Job, crate::render::Target)> {
+        self.driver.with(|window| {
+            let mut app = window.app.borrow_mut();
+            match &mut app.backend {
+                Backend::Headless(headless) => std::mem::take(&mut headless.frames),
+                Backend::Live(_) => Vec::new(),
+            }
+        })
+    }
+}
+
+fn wire_frame(
+    lines: &[&str],
+    cursor: Option<(u16, u16)>,
+    history: u32,
+    offset: u32,
+    mode: Mode,
+) -> Frame {
+    let columns = lines
+        .iter()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(10) as u16;
+    let rows = lines
+        .iter()
+        .enumerate()
+        .map(|(line, text)| WireRow {
+            line: line as u16,
+            cells: text
+                .chars()
+                .enumerate()
+                .filter(|&(_, c)| c != ' ')
+                .map(|(column, c)| WireCell {
+                    column: column as u16,
+                    glyph: Some(Glyph {
+                        text: GlyphText::Char(c),
+                        style: 0,
+                        wide: false,
+                    }),
+                    fg: Rgb::from_u32(0xffffff),
+                    bg: Rgb::from_u32(0x1d1d20),
+                    underline: Rgb::from_u32(0xffffff),
+                    flags: CellFlags::empty(),
+                })
+                .collect(),
+        })
+        .collect();
+    Frame {
+        columns,
+        lines: lines.len().max(1) as u16,
+        background: Rgb::from_u32(0x1d1d20),
+        rows,
+        cursor: cursor.map(|(line, column)| WireCursor {
+            point: Point { line, column },
+            shape: CursorShape::Block,
+            wide: false,
+        }),
+        cursor_color: Rgb::from_u32(0xffffff),
+        cursor_blinks: false,
+        mode,
+        history,
+        offset,
+        hovered: None,
+        selection: None,
+    }
+}
+
+#[test]
+fn a_program_an_update_replaced_is_started_from_its_path() {
+    assert_eq!(
+        on_disk(PathBuf::from("/usr/bin/caret (deleted)")),
+        PathBuf::from("/usr/bin/caret")
+    );
+    assert_eq!(
+        on_disk(PathBuf::from("/usr/bin/caret")),
+        PathBuf::from("/usr/bin/caret")
+    );
+}
+
+#[test]
+fn view_message_stays_compact_for_deep_trees() {
+    assert!(
+        std::mem::size_of::<view::Message>() <= 64,
+        "view::Message grew to {} bytes",
+        std::mem::size_of::<view::Message>()
+    );
+}
+
+#[test]
+fn single_tab_toolbar_uses_dynamic_window_title_and_named_session_subtitle() {
+    let mut h = Harness::new(Config::default());
+    // Before any tab arrives, the window title is Caret and no redundant page title is set.
+    assert_eq!(h.driver.window_title(), Some("Caret"));
+    assert!(h.with_app(|app| app.chrome.page_title.is_none()));
+
+    h.attach_single_tab(SessionId(1), TerminalId(10), "fish ~/src");
+    assert_eq!(h.driver.window_title(), Some("fish ~/src"));
+    assert!(h.driver.shows("fish ~/src"));
+    assert!(h.driver.shows("New Tab"));
+
+    // Naming the session shows the tab title as page title and session name as subtitle.
+    h.deliver(Message::SessionNamed {
+        session: SessionId(1),
+        name: Some("work".to_owned()),
+    });
+    assert_eq!(h.driver.window_title(), Some("work — fish ~/src"));
+    assert_eq!(
+        h.with_app(|app| app.chrome.page_title.as_deref().map(str::to_owned)),
+        Some("fish ~/src".to_owned())
+    );
+    assert_eq!(
+        h.with_app(|app| app.chrome.page_subtitle.as_deref().map(str::to_owned)),
+        Some("work".to_owned())
+    );
+    assert!(h.driver.shows("work"));
+
+    // Pressing the single-tab New Tab button asks the server for the next command.
+    h.driver.press("New Tab");
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Ask {
+            question: Question::NextCommand {
+                terminal: TerminalId(10)
+            },
+            ..
+        }
+    )));
+}
+
+#[test]
+fn multi_tab_bar_switching_wheel_attention_and_closing() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "shell-1");
+    h.deliver(Message::TabOpened {
+        session: SessionId(1),
+        index: 1,
+        tab: WireTab {
+            terminal: TerminalId(2),
+            title: "editor-2".to_owned(),
+            name: None,
+        },
+    });
+    assert!(h.driver.shows("shell-1"));
+    assert!(h.driver.shows("editor-2"));
+    assert_eq!(h.with_app(|app| app.selected), 0);
+
+    // Bell in background tab marks it for attention.
+    h.deliver(Message::Bell {
+        terminal: TerminalId(2),
+    });
+    assert!(h.with_app(|app| app.tabs[1].attention));
+
+    // Wheel over tab bar switches to tab 2 and clears its attention mark.
+    h.driver.send(view::Message::TabWheel(1.0));
+    assert_eq!(h.with_app(|app| app.selected), 1);
+    assert!(!h.with_app(|app| app.tabs[1].attention));
+    assert_eq!(h.driver.window_title(), Some("editor-2"));
+
+    // Clicking tab 1 switches back.
+    h.driver.press_as(Role::Tab, "shell-1");
+    assert_eq!(h.with_app(|app| app.selected), 0);
+    assert_eq!(h.driver.window_title(), Some("shell-1"));
+
+    // Closing a busy tab asks confirmation; accepting sends Request::CloseTab.
+    h.driver.send(view::Message::CloseTab(0));
+    let (ask_id, question) = h.last_ask_id().expect("busy check asked");
+    assert_eq!(
+        question,
+        Question::Busy {
+            terminal: TerminalId(1)
+        }
+    );
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Busy {
+            program: Some("vim".to_owned()),
+        },
+    });
+    assert!(h.driver.shows("Close Tab?"));
+    assert!(h.driver.shows("Cancel"));
+    assert!(h.driver.shows("Close Tab"));
+    assert!(!h.driver.shows("Close"));
+    h.driver.send(view::Message::Respond(1));
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::CloseTab {
+            terminal: TerminalId(1)
+        }
+    )));
+}
+
+fn session_entry(
+    session: u32,
+    name: Option<&str>,
+    color: Option<u8>,
+    clients: u32,
+    tab_id: u32,
+    title: &str,
+) -> SessionEntry {
+    SessionEntry {
+        session: SessionId(session),
+        name: name.map(str::to_owned),
+        color,
+        clients,
+        panes: 1,
+        tabs: vec![WireTab {
+            terminal: TerminalId(tab_id),
+            title: title.to_owned(),
+            name: None,
+        }],
+    }
+}
+
+#[test]
+fn multi_session_grouping_sessions_menu_and_accessible_rename_swatches() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "tab-a");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "tab-b".to_owned(),
+            name: None,
+        }],
+    });
+    assert!(h.with_app(App::grouped));
+    assert_eq!(h.with_app(|app| app.chrome.tabs.len()), 2);
+
+    // Open Sessions dialog and verify live running/idle badges, direct switching, and idle cleanup.
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, question) = h.last_ask_id().expect("SessionList asked");
+    assert_eq!(question, Question::SessionList);
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(2), 1, 1, "tab-a"),
+                session_entry(2, Some("beta"), Some(4), 1, 2, "tab-b"),
+                session_entry(3, None, None, 0, 3, "bg-idle"),
+                session_entry(4, None, None, 0, 4, "bg-busy"),
+            ],
+        },
+    });
+    assert!(h.driver.shows("In This Window"));
+    assert!(h.driver.shows("Detached"));
+    assert!(h.driver.shows("Active"));
+    assert!(h.driver.shows("Detached Session Actions"));
+    assert_eq!(h.with_app(|app| app.chrome.detached), 2);
+
+    // Answer per-session ProgramNames queries: session 3 is idle, session 4 runs nvim.
+    let prog_asks: Vec<(u32, SessionId)> = h
+        .drain_requests()
+        .into_iter()
+        .filter_map(|req| match req {
+            Request::Ask {
+                id,
+                question: Question::ProgramNames { session },
+            } => Some((id, session)),
+            _ => None,
+        })
+        .collect();
+    for (id, session) in prog_asks {
+        let programs = if session == SessionId(4) {
+            vec!["nvim".to_owned()]
+        } else {
+            Vec::new()
+        };
+        h.deliver(Message::Answer {
+            id,
+            answer: Answer::ProgramNames { programs },
+        });
+    }
+    assert!(h.driver.shows("Idle"));
+    assert!(h.driver.shows("nvim"));
+    assert!(h.driver.shows("Close 1 Idle"));
+
+    // One-click idle cleanup closes only the unnamed idle detached session (3), sparing busy (4),
+    // and keeps the Sessions dialog open with the remaining sessions.
+    h.driver.press("Close 1 Idle");
+    let requests = h.drain_requests();
+    assert!(requests.contains(&Request::CloseSession {
+        session: SessionId(3)
+    }));
+    assert!(!requests.contains(&Request::CloseSession {
+        session: SessionId(4)
+    }));
+    assert!(h.with_app(|app| app.chrome.sessions.is_some()));
+    assert_eq!(h.with_app(|app| app.chrome.detached), 1);
+
+    // Rename Session dialog exposes accessible named colour swatches.
+    h.with_app_mut(|app| app.rename_session(SessionId(2)));
+    assert!(h.driver.shows("Rename Session"));
+    assert!(h.driver.shows("Blue"));
+    assert!(h.driver.shows("Green"));
+    h.driver.press_as(Role::RadioButton, "Green");
+    h.driver.press("Rename");
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::ColorSession {
+            session: SessionId(2),
+            color: Some(2)
+        }
+    )));
+}
+
+#[test]
+fn accidental_close_guards_protect_multitab_split_and_named_sessions() {
+    // 1. Multi-tab idle window prompts with Cancel / Detach / Close instead of closing silently.
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "tab-1");
+    h.deliver(Message::TabOpened {
+        session: SessionId(1),
+        index: 1,
+        tab: WireTab {
+            terminal: TerminalId(2),
+            title: "tab-2".to_owned(),
+            name: None,
+        },
+    });
+    let _ = h.drain_requests();
+    h.driver.send(view::Message::Close);
+    for req in h.drain_requests() {
+        match req {
+            Request::Ask {
+                id,
+                question: Question::Busy { .. },
+            } => h.deliver(Message::Answer {
+                id,
+                answer: Answer::Busy { program: None },
+            }),
+            Request::Ask {
+                id,
+                question: Question::Sessions,
+            } => h.deliver(Message::Answer {
+                id,
+                answer: Answer::Sessions {
+                    sessions: vec![SessionInfo {
+                        session: SessionId(1),
+                        tabs: Vec::new(),
+                        clients: 1,
+                    }],
+                },
+            }),
+            _ => {}
+        }
+    }
+    assert!(h.driver.shows("Close Window?"));
+    assert!(h.driver.shows("2 tabs in this window will be closed."));
+    assert!(h.driver.shows("Detach"));
+    h.driver.press("Cancel");
+    assert!(h.with_app(|app| app.chrome.dialog.is_none()));
+
+    // 2. Closing the last idle tab of a named session asks with a Detach escape.
+    let mut named = Harness::new(Config::default());
+    named.attach_single_tab(SessionId(1), TerminalId(1), "shell");
+    named.deliver(Message::SessionNamed {
+        session: SessionId(1),
+        name: Some("prod".to_owned()),
+    });
+    let _ = named.drain_requests();
+    named.driver.send(view::Message::CloseTab(0));
+    let (busy_id, _) = named.last_ask_id().expect("Busy asked");
+    named.deliver(Message::Answer {
+        id: busy_id,
+        answer: Answer::Busy { program: None },
+    });
+    assert!(named.driver.shows("Close Session?"));
+    assert!(named.driver.shows("Detach"));
+    named.driver.press("Detach");
+    let requests = named.drain_requests();
+    assert!(requests.contains(&Request::Detach {
+        session: SessionId(1)
+    }));
+    assert!(!requests.contains(&Request::CloseTab {
+        terminal: TerminalId(1)
+    }));
+
+    // 3. Close Session dialog queries running programs and offers Detach when attached.
+    let mut session_close = Harness::new(Config::default());
+    session_close.attach_single_tab(SessionId(1), TerminalId(1), "work");
+    let _ = session_close.drain_requests();
+    session_close.with_app_mut(|app| app.close_session(SessionId(1)));
+    let (prog_id, question) = session_close.last_ask_id().expect("ProgramNames asked");
+    assert_eq!(
+        question,
+        Question::ProgramNames {
+            session: SessionId(1)
+        }
+    );
+    session_close.deliver(Message::Answer {
+        id: prog_id,
+        answer: Answer::ProgramNames {
+            programs: vec!["cargo".to_owned()],
+        },
+    });
+    assert!(session_close.driver.shows("Close “Session 1”?"));
+    assert!(session_close.driver.shows("Detach"));
+    assert!(session_close.with_app(|app| {
+        app.chrome
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.body.contains("cargo"))
+    }));
+}
+
+#[test]
+fn split_panes_control_mode_focus_navigation_and_rendered_quads() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "left");
+    let _ = h.take_frames();
+
+    // Split into two panes side by side.
+    let split = Node::Split {
+        vertical: true,
+        share: caret_protocol::layout::WHOLE / 2,
+        first: Box::new(Node::Pane {
+            terminal: TerminalId(1),
+        }),
+        second: Box::new(Node::Pane {
+            terminal: TerminalId(2),
+        }),
+    };
+    h.deliver(Message::Layout {
+        session: SessionId(1),
+        tab: TerminalId(1),
+        root: split,
+    });
+    let frames = h.take_frames();
+    assert!(!frames.is_empty(), "split layout triggers a rendered frame");
+    let (job, target) = frames.last().unwrap();
+    assert_eq!(job.panes.len(), 2);
+    assert!(target.width > 0 && target.height > 0);
+    // Divider line + active pane highlight edges are emitted as quads.
+    assert!(job.quads.len() >= 2);
+
+    // Directional focus moves to the right pane and returns false when none lies further.
+    assert!(h.with_app_mut(|app| app.act(Action::FocusRight)));
+    assert_eq!(h.with_app(App::terminal), Some(TerminalId(2)));
+    assert!(!h.with_app_mut(|app| app.act(Action::FocusRight)));
+    assert!(h.with_app_mut(|app| app.act(Action::FocusLeft)));
+    assert_eq!(h.with_app(App::terminal), Some(TerminalId(1)));
+
+    // Control mode shows hints pill, emits control ring quad, and toggles pane zoom.
+    let _ = h.take_frames();
+    h.driver.send(view::Message::Act(Action::ControlMode));
+    assert!(h.with_app(|app| app.control && app.chrome.hints.is_some()));
+    let frames = h.take_frames();
+    assert!(
+        frames
+            .last()
+            .unwrap()
+            .0
+            .quads
+            .iter()
+            .any(|quad| quad.cut[2] > 0.0 && quad.cut[3] > 0.0),
+        "control mode renders the hollow ring quad around the focused pane"
+    );
+
+    // Pressing 'z' in control mode zooms the focused pane to fill the tab.
+    let z = Keystroke {
+        keysym: Keysym::z,
+        plain: Keysym::z,
+        latin_keysym: Some(Keysym::z),
+        keycode: 0,
+        text: "z".to_owned(),
+        modifiers: Held::default(),
+        pressed: true,
+        repeat: false,
+    };
+    h.with_app_mut(|app| {
+        app.keystroke(&z);
+    });
+    assert!(h.with_app(|app| app.tabs[0].zoomed));
+    let frames = h.take_frames();
+    assert_eq!(frames.last().unwrap().0.panes.len(), 1);
+
+    // Escape leaves control mode and clears hints.
+    let esc = Keystroke {
+        keysym: Keysym::Escape,
+        plain: Keysym::Escape,
+        latin_keysym: Some(Keysym::Escape),
+        keycode: 0,
+        text: String::new(),
+        modifiers: Held::default(),
+        pressed: true,
+        repeat: false,
+    };
+    h.with_app_mut(|app| {
+        app.keystroke(&esc);
+    });
+    assert!(h.with_app(|app| !app.control && app.chrome.hints.is_none()));
+}
+
+#[test]
+fn find_bar_search_flow_error_state_and_close_button() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    // Toolbar Find button opens the bar; pressing it again toggles the bar closed.
+    h.driver.press("Find");
+    assert!(h.with_app(|app| app.chrome.search.is_some()));
+    h.driver.press("Find");
+    assert!(h.with_app(|app| app.chrome.search.is_none()));
+
+    // Action::Find (Ctrl+Shift+F) opens the bar and keeps it open when triggered again.
+    h.driver.send(view::Message::Act(Action::Find));
+    h.driver.send(view::Message::Act(Action::Find));
+    assert!(h.with_app(|app| app.chrome.search.is_some()));
+    assert!(h.driver.shows("Find"));
+    assert!(h.driver.shows("Find Previous"));
+    assert!(h.driver.shows("Find Next"));
+    assert!(h.driver.shows("Close Find"));
+
+    // Typing search text sends Question::Find.
+    h.driver.type_into("Find", "needle");
+    let (ask_id, question) = h.last_ask_id().expect("Find asked");
+    assert_eq!(
+        question,
+        Question::Find {
+            terminal: TerminalId(1),
+            text: "needle".to_owned(),
+            upwards: true,
+        }
+    );
+
+    // Negative answer sets error state; positive answer clears it.
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Found { found: false },
+    });
+    assert!(h.with_app(|app| app.chrome.search.as_ref().is_some_and(|s| !s.found)));
+
+    h.driver.press("Find Next");
+    let (ask_id, question) = h.last_ask_id().expect("Find Next asked");
+    assert_eq!(
+        question,
+        Question::Find {
+            terminal: TerminalId(1),
+            text: "needle".to_owned(),
+            upwards: false,
+        }
+    );
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Found { found: true },
+    });
+    assert!(h.with_app(|app| app.chrome.search.as_ref().is_some_and(|s| s.found)));
+
+    // Pressing the inline Close Find button closes the bar and clears selection.
+    h.driver.press("Close Find");
+    assert!(h.with_app(|app| app.chrome.search.is_none()));
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Select {
+            terminal: TerminalId(1),
+            select: Select::Clear
+        }
+    )));
+}
+
+#[test]
+fn save_preset_dialog_requires_non_empty_name_before_confirming() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    let split = Node::Split {
+        vertical: true,
+        share: caret_protocol::layout::WHOLE / 2,
+        first: Box::new(Node::Pane {
+            terminal: TerminalId(1),
+        }),
+        second: Box::new(Node::Pane {
+            terminal: TerminalId(2),
+        }),
+    };
+    h.deliver(Message::Layout {
+        session: SessionId(1),
+        tab: TerminalId(1),
+        root: split,
+    });
+    let _ = h.drain_requests();
+
+    h.with_app_mut(App::ask_preset_name);
+    assert!(h.driver.shows("Save Layout as Preset"));
+    assert!(h.with_app(|app| app.chrome.dialog.as_ref().is_some_and(|d| d.require_field)));
+
+    // Enter a name and confirm: triggers Directory + Foreground queries for both panes.
+    h.driver
+        .send(view::Message::DialogText("workspace".to_owned()));
+    h.driver.press("Save");
+    let requests = h.drain_requests();
+    let asks = requests
+        .iter()
+        .filter(|req| {
+            matches!(
+                req,
+                Request::Ask {
+                    question: Question::Directory { .. } | Question::Foreground { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(asks, 4);
+}
+
+#[test]
+fn close_window_alert_offers_detach_and_cancel() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    h.driver.send(view::Message::Close);
+    let requests = h.drain_requests();
+    let mut busy_id = None;
+    let mut sessions_id = None;
+    for req in requests {
+        if let Request::Ask { id, question } = req {
+            match question {
+                Question::Busy { .. } => busy_id = Some(id),
+                Question::Sessions => sessions_id = Some(id),
+                _ => {}
+            }
+        }
+    }
+    h.deliver(Message::Answer {
+        id: busy_id.unwrap(),
+        answer: Answer::Busy {
+            program: Some("htop".to_owned()),
+        },
+    });
+    h.deliver(Message::Answer {
+        id: sessions_id.unwrap(),
+        answer: Answer::Sessions {
+            sessions: Vec::new(),
+        },
+    });
+    assert!(h.driver.shows("Close Window?"));
+    assert!(h.driver.shows("Cancel"));
+    assert!(h.driver.shows("Detach"));
+    assert!(h.driver.shows("Close Window"));
+
+    // Cancel dismisses the dialog without detaching or closing.
+    h.driver.press("Cancel");
+    assert!(h.with_app(|app| app.chrome.dialog.is_none()));
+    assert!(!h.driver.closed());
+
+    // Ask again and choose Detach.
+    h.driver.send(view::Message::Close);
+    let requests = h.drain_requests();
+    for req in requests {
+        if let Request::Ask { id, question } = req {
+            let answer = match question {
+                Question::Busy { .. } => Answer::Busy {
+                    program: Some("htop".to_owned()),
+                },
+                Question::Sessions => Answer::Sessions {
+                    sessions: Vec::new(),
+                },
+                _ => continue,
+            };
+            h.deliver(Message::Answer { id, answer });
+        }
+    }
+    h.driver.press("Detach");
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Detach {
+            session: SessionId(1)
+        }
+    )));
+}
+
+#[test]
+fn paste_multiline_confirms_without_bracketed_paste_and_sends_directly_with_it() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    h.driver.set_clipboard_text(Some("echo one\necho two\n"));
+
+    // Without BRACKETED_PASTE, multiline paste opens confirmation alert.
+    h.driver.send(view::Message::Act(Action::Paste));
+    assert!(h.driver.shows("Paste Several Lines?"));
+    h.driver.press("Paste");
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Input {
+            terminal: TerminalId(1),
+            bytes,
+            ..
+        } if bytes.0 == b"echo one\recho two\r"
+    )));
+
+    // With BRACKETED_PASTE active, multiline paste goes straight to the terminal.
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["$ "], Some((0, 2)), 0, 0, Mode::BRACKETED_PASTE),
+    });
+    let _ = h.drain_requests();
+    h.driver.send(view::Message::Act(Action::Paste));
+    assert!(h.with_app(|app| app.chrome.dialog.is_none()));
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Input {
+            terminal: TerminalId(1),
+            bytes,
+            ..
+        } if bytes.0.starts_with(b"\x1b[200~") && bytes.0.ends_with(b"\x1b[201~")
+    )));
+}
+
+#[test]
+fn scaling_resize_narrow_toolbar_hidden_and_scheme_choices() {
+    let config = Config {
+        scroll_bars: ScrollBars::Visible,
+        ..Config::default()
+    };
+    let mut h = Harness::new(config);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    let wide_size = h.with_app(|app| app.grid_size).expect("initial grid size");
+    // Resize to narrow phone width (360x640): columns decrease and Request::Resize fires.
+    h.driver.resize(360.0, 640.0);
+    let narrow_size = h.with_app(|app| app.grid_size).expect("narrow grid size");
+    assert!(narrow_size.columns < wide_size.columns);
+    assert!(h.drain_requests().iter().any(|req| matches!(
+        req,
+        Request::Resize {
+            terminal: TerminalId(1),
+            size
+        } if *size == narrow_size
+    )));
+
+    // Fractional scale 1.5x updates render target pixel dimensions and font cell size.
+    let _ = h.take_frames();
+    h.driver.send(view::Message::Scale(1.5));
+    let frames = h.take_frames();
+    let (_, target) = frames.last().expect("scaled frame drawn");
+    assert_eq!(target.width, (360.0_f64 * 1.5).round() as u32);
+    let cell_15 = h.with_app(|app| app.fonts.cell());
+    h.driver.send(view::Message::Scale(2.0));
+    let cell_20 = h.with_app(|app| app.fonts.cell());
+    assert!(cell_20.width >= cell_15.width && cell_20.height >= cell_15.height);
+
+    // Suspended state stops blinking; fullscreen hides toolbar and exposes hidden-bar menu.
+    h.driver
+        .send(view::Message::Geometry(Box::new(WindowGeometry {
+            width: 800.0,
+            height: 600.0,
+            state: ToolkitWindowState {
+                active: true,
+                maximized: false,
+                fullscreen: true,
+                suspended: true,
+                ..ToolkitWindowState::default()
+            },
+            output: None,
+        })));
+    assert!(h.with_app(|app| app.chrome.fullscreen && app.suspended));
+    h.with_app_mut(|app| app.terminal_menu((20.0, 20.0), None));
+    assert!(h.driver.shows("Show Title Bar"));
+    assert!(h.driver.shows("Main Menu"));
+    assert!(h.driver.shows("Quit"));
+
+    // System color-scheme preserves the session scheme; explicit light/dark overrides it.
+    let dark_session = Choices {
+        scheme: Scheme::Dark,
+        ..Choices::default()
+    };
+    let light_session = Choices {
+        scheme: Scheme::Light,
+        ..Choices::default()
+    };
+    assert_eq!(
+        h.driver.with(|w| w.choices(dark_session)).scheme,
+        Scheme::Dark
+    );
+    assert_eq!(
+        h.driver.with(|w| w.choices(light_session)).scheme,
+        Scheme::Light
+    );
+    h.driver.send(view::Message::Scheme(true));
+    assert!(h.with_app(|app| app.chrome.dark));
+    h.driver.send(view::Message::Scheme(false));
+    assert!(!h.with_app(|app| app.chrome.dark));
+
+    h.with_app_mut(|app| {
+        let before = app.style();
+        app.config.color_scheme = crate::config::ColorScheme::Dark;
+        app.restyle(&before);
+    });
+    h.driver.send(view::Message::Changed);
+    assert_eq!(
+        h.driver.with(|w| w.choices(light_session)).scheme,
+        Scheme::Dark
+    );
+    assert_eq!(h.with_app(|app| app.drawn_scheme.get()), Some(Scheme::Dark));
+
+    h.with_app_mut(|app| {
+        let before = app.style();
+        app.config.color_scheme = crate::config::ColorScheme::Light;
+        app.restyle(&before);
+    });
+    h.driver.send(view::Message::Changed);
+    assert_eq!(
+        h.driver.with(|w| w.choices(dark_session)).scheme,
+        Scheme::Light
+    );
+    assert_eq!(
+        h.with_app(|app| app.drawn_scheme.get()),
+        Some(Scheme::Light)
+    );
+}
+
+#[test]
+fn shortcut_list_uses_ranges_and_keeps_terminal_keys_off_window_root() {
+    let h = Harness::new(Config::default());
+    let sections = h.with_app(App::shortcut_sections);
+    let all_keys: Vec<(&str, &[String])> = sections
+        .iter()
+        .flat_map(|s| {
+            s.shortcuts
+                .iter()
+                .map(|(label, keys)| (label.as_str(), keys.as_slice()))
+        })
+        .collect();
+    assert!(
+        all_keys
+            .iter()
+            .any(|(label, keys)| { *label == "Switch to Tab 1 to 9" && *keys == ["<Alt>1..9"] })
+    );
+    assert!(all_keys.iter().any(|(label, keys)| {
+        *label == "Switch to Session 1 to 9" && *keys == ["<Control><Alt>1..9"]
+    }));
+
+    // Terminal-only editing/focus/scroll actions stay out of Body::shortcut.
+    let window_actions: Vec<Action> = h
+        .with_app(App::window_shortcuts)
+        .into_iter()
+        .map(|(_, action)| action)
+        .collect();
+    for terminal_only in [
+        Action::Copy,
+        Action::Paste,
+        Action::SelectAll,
+        Action::Deselect,
+        Action::FocusLeft,
+        Action::FocusRight,
+        Action::PageUp,
+        Action::PageDown,
+    ] {
+        assert!(
+            !window_actions.contains(&terminal_only),
+            "{terminal_only:?} should not be bound on window root"
+        );
+    }
+}
+
+#[test]
+fn input_routing_non_latin_ctrl_and_file_drop_and_accessible_terminal() {
+    let config = Config {
+        scroll_bars: ScrollBars::Visible,
+        ..Config::default()
+    };
+    let mut h = Harness::new(config);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    // Cyrillic 'с' with Ctrl held maps to Latin 'c' -> Ctrl+C (0x03).
+    let cyrillic_c = Keystroke {
+        keysym: Keysym::Cyrillic_es,
+        plain: Keysym::Cyrillic_es,
+        latin_keysym: Some(Keysym::c),
+        keycode: 0,
+        text: "с".to_owned(),
+        modifiers: Held {
+            control: true,
+            ..Held::default()
+        },
+        pressed: true,
+        repeat: false,
+    };
+    h.with_app_mut(|app| {
+        assert!(app.keystroke(&cyrillic_c));
+    });
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Input {
+            terminal: TerminalId(1),
+            bytes,
+            ..
+        } if bytes.0 == [0x03]
+    )));
+
+    // Dropping files quotes paths with spaces for the shell.
+    h.driver.send(view::Message::Dropped(Box::new(
+        meridian_toolkit::DropData::Files(vec![
+            "file:///tmp/my%20file.txt".to_owned(),
+            "file:///tmp/plain.rs".to_owned(),
+        ]),
+    )));
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Input {
+            terminal: TerminalId(1),
+            bytes,
+            ..
+        } if bytes.0 == b"'/tmp/my file.txt' /tmp/plain.rs"
+    )));
+
+    // Feeding a frame with scrollback renders scrollbar quad and populates AT-SPI runs.
+    let _ = h.take_frames();
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["$ echo hi", "hi"], Some((1, 2)), 120, 5, Mode::empty()),
+    });
+    assert!(h.frames_count() >= 1);
+    let frames = h.take_frames();
+    assert!(
+        !frames.last().unwrap().0.quads.is_empty(),
+        "visible scrollbar quad is drawn when history > 0"
+    );
+    let described = h.with_app(App::described);
+    assert_eq!(described.name.as_deref(), Some("zsh"));
+    assert_eq!(described.runs[0].text, "$ echo hi\n");
+    assert_eq!(described.runs[1].text, "hi ");
+    let (_, focus) = described
+        .selection
+        .expect("caret reported to screen reader");
+    assert_eq!((focus.run_index, focus.character_index), (1, 2));
+}
+
+#[test]
+fn size_and_scroll_requests_follow_grid_and_resize_bounds() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["line 1", "line 2"], Some((1, 6)), 50, 0, Mode::empty()),
+    });
+    let _ = h.drain_requests();
+
+    assert!(h.with_app_mut(|app| app.act(Action::PageUp)));
+    assert!(h.with_app_mut(|app| app.act(Action::PreviousPrompt)));
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Scroll {
+            terminal: TerminalId(1),
+            scroll: Scroll::Page { up: true }
+        }
+    )));
+    assert!(requests.iter().any(|req| matches!(
+        req,
+        Request::Scroll {
+            terminal: TerminalId(1),
+            scroll: Scroll::Prompt { up: true }
+        }
+    )));
+}
+
+#[test]
+fn size_of_default_grid_and_zero_size_clamp() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    // Degenerate zero-sized layout clamps safely to at least 1x1 without panic.
+    h.driver.send(view::Message::Placed(0.0, 0.0, 0.0, 0.0));
+    let size = h.with_app(|app| app.grid_size).unwrap();
+    assert!(size.columns >= 1 && size.lines >= 1);
+    assert!(size.cell_width >= 1 && size.cell_height >= 1);
+}
+
+#[test]
+fn resize_preserves_multiplexer_tabs_across_sessions() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "one");
+    h.deliver(Message::TabOpened {
+        session: SessionId(1),
+        index: 1,
+        tab: WireTab {
+            terminal: TerminalId(2),
+            title: "two".to_owned(),
+            name: None,
+        },
+    });
+    let _ = h.drain_requests();
+    h.driver.resize(1000.0, 700.0);
+    let resized: Vec<TerminalId> = h
+        .drain_requests()
+        .into_iter()
+        .filter_map(|req| match req {
+            Request::Resize { terminal, .. } => Some(terminal),
+            _ => None,
+        })
+        .collect();
+    assert!(resized.contains(&TerminalId(1)));
+    assert!(resized.contains(&TerminalId(2)));
+    assert!(h.with_app(|app| app.grid_size.is_some_and(|s| s.columns > 0 && s.lines > 0)));
+    assert!(Size::default().columns == 0);
+}
+
+#[test]
+fn sessions_selection_mode_context_menu_and_bulk_actions() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "beta".to_owned(),
+            name: None,
+        }],
+    });
+    let _ = h.drain_requests();
+
+    // Open Sessions dialog with 2 attached + 1 detached sessions.
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, _) = h.last_ask_id().expect("SessionList asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(1), 1, 1, "tab-a"),
+                session_entry(2, Some("beta"), Some(2), 1, 2, "tab-b"),
+                session_entry(3, None, None, 0, 3, "bg-idle"),
+            ],
+        },
+    });
+    let _ = h.drain_requests();
+
+    // Row shows inline Rename / Detach / Close buttons alongside the 3-dot overflow menu.
+    assert!(h.driver.shows("Rename beta"));
+    assert!(h.driver.shows("Detach beta"));
+    assert!(h.driver.shows("Close beta"));
+    assert!(h.driver.shows("More Actions for beta"));
+
+    // 3-dot overflow menu offers Open in New Window and Select / Select All without duplicating
+    // inline Rename / Detach / Close.
+    h.driver.press("More Actions for beta");
+    assert!(h.driver.shows("Open in New Window"));
+    assert!(h.driver.shows("Select"));
+    assert!(h.driver.shows("Select All"));
+    assert!(!h.driver.shows("Rename Session"));
+    assert!(!h.driver.shows("Detach Session"));
+    assert!(!h.driver.shows("Close Session"));
+    h.driver.press_as(Role::MenuItem, "Select");
+    assert!(h.with_app(|app| app.chrome.sessions.is_some()));
+    assert!(h.driver.shows("1 Selected"));
+    assert!(h.driver.shows("Select All"));
+    assert!(h.driver.shows("Deselect All"));
+    assert!(h.driver.shows("Close Selected (1)"));
+
+    // Select All selects all three rows; clicking a row toggles it off; Deselect All clears;
+    // Done exits selection mode.
+    h.driver.press("Select All");
+    assert!(h.driver.shows("3 Selected"));
+    assert!(h.driver.shows("Close Selected (3)"));
+    h.driver.press("alpha");
+    assert!(h.driver.shows("2 Selected"));
+    h.driver.press("Deselect All");
+    assert!(h.driver.shows("Select Sessions"));
+    assert!(h.driver.shows("Close Selected"));
+    h.driver.press("Done");
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| !s.selecting)));
+
+    // Bulk detach selected attached session works cleanly and keeps Sessions refreshed.
+    h.driver.press("Select");
+    h.driver.press("beta");
+    assert!(h.driver.shows("Detach"));
+    h.driver.press("Detach");
+    assert!(h.with_app(|app| app.sessions == [SessionId(1)]));
+
+    // Re-open Sessions dialog and bulk close two selected sessions with confirmation.
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, _) = h.last_ask_id().expect("SessionList asked again");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(1), 1, 1, "tab-a"),
+                session_entry(2, Some("beta"), Some(2), 0, 2, "tab-b"),
+                session_entry(3, None, None, 0, 3, "bg-idle"),
+            ],
+        },
+    });
+    let _ = h.drain_requests();
+    h.driver.press("Select");
+    h.driver.press("beta");
+    h.driver.press("Session 3");
+    assert!(h.driver.shows("2 Selected"));
+    h.driver.press("Close Selected (2)");
+    let (ask_id, question) = h
+        .last_ask_id()
+        .expect("Programs asked for selected sessions");
+    assert_eq!(
+        question,
+        Question::Programs {
+            sessions: vec![SessionId(2), SessionId(3)]
+        }
+    );
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Programs { count: 1 },
+    });
+    assert!(h.driver.shows("Close Selected Sessions?"));
+    h.driver.press("Close Selected");
+    let requests = h.drain_requests();
+    assert!(requests.contains(&Request::CloseSession {
+        session: SessionId(2)
+    }));
+    assert!(requests.contains(&Request::CloseSession {
+        session: SessionId(3)
+    }));
+}
+
+#[test]
+fn window_menu_has_quit_and_hidden_bar_menu_has_about_and_quit() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    // Window menu button opens popover containing Preferences and trailing Quit.
+    h.driver.press("Window Menu");
+    assert!(h.driver.shows("Preferences"));
+    assert!(h.driver.shows("Quit"));
+
+    // Hidden-toolbar main menu exposes Keyboard Shortcuts, About Caret, and Quit.
+    h.with_app_mut(|app| app.open_main_menu((12.0, 12.0)));
+    assert!(h.driver.shows("Keyboard Shortcuts"));
+    assert!(h.driver.shows("About Caret"));
+    assert!(h.driver.shows("Quit"));
+    h.driver.press_as(Role::MenuItem, "About Caret");
+    assert!(h.with_app(|app| app.chrome.about));
+    h.driver.send(view::Message::CloseAbout);
+    assert!(h.with_app(|app| !app.chrome.about));
+}
+
+#[test]
+fn sessions_escape_in_selection_active_programs_and_return_on_cancel() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, _) = h.last_ask_id().expect("SessionList asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(0), 1, 1, "tab-a"),
+                session_entry(2, None, None, 0, 2, "bg-1"),
+                session_entry(3, None, None, 0, 3, "bg-2"),
+            ],
+        },
+    });
+    for req in h.drain_requests() {
+        if let Request::Ask {
+            id,
+            question: Question::ProgramNames { session },
+        } = req
+        {
+            let programs = if session == SessionId(1) {
+                vec!["cargo".to_owned()]
+            } else {
+                Vec::new()
+            };
+            h.deliver(Message::Answer {
+                id,
+                answer: Answer::ProgramNames { programs },
+            });
+        }
+    }
+    // Active session still displays its running program badge alongside Active.
+    assert!(h.driver.shows("Active"));
+    assert!(h.driver.shows("cargo"));
+
+    // Exiting selection mode leaves Sessions open; Done button exits selection mode.
+    h.driver.press("Select");
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| s.selecting)));
+    h.driver.press("Done");
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| !s.selecting)));
+
+    // Filter narrows rows by running program and shows an empty state with Clear Filter on miss.
+    h.driver
+        .send(view::Message::SessionFilter("cargo".to_owned()));
+    assert!(h.driver.shows("alpha"));
+    assert!(!h.driver.shows("Session 2"));
+    h.driver
+        .send(view::Message::SessionFilter("nomatch".to_owned()));
+    assert!(h.driver.shows("No Matching Sessions"));
+    h.driver.press("Clear Filter");
+    assert!(h.driver.shows("Session 2"));
+
+    // Detached row overflow menu offers Replace Current Session (since default is Add);
+    // inline Rename opens Rename Session and Cancel returns to Sessions.
+    h.driver.press("More Actions for Session 2");
+    assert!(h.driver.shows("Replace Current Session"));
+    h.driver.press("Rename Session 2");
+    assert!(h.driver.shows("Rename Session"));
+    h.driver.press("Cancel");
+    assert!(h.drain_requests().iter().any(|req| matches!(
+        req,
+        Request::Ask {
+            question: Question::SessionList,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn form_dialogs_inline_validation_and_rename_tab_empty_custom_name() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "fish ~/src");
+    // Unnamed tab opens Rename Tab with empty draft and live title as placeholder.
+    h.with_app_mut(|app| app.rename_tab(TerminalId(1)));
+    assert!(h.with_app(|app| {
+        let d = app.chrome.dialog.as_ref().expect("rename dialog open");
+        d.field.as_deref() == Some("") && d.placeholder == "fish ~/src"
+    }));
+    h.driver.press("Cancel");
+
+    // Save Layout as Preset validates invalid names live and keeps Save disabled.
+    h.with_app_mut(App::ask_preset_name);
+    h.driver
+        .send(view::Message::DialogText(".hidden".to_owned()));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.field_error.is_some())
+    }));
+    assert!(
+        h.driver
+            .shows("A preset name cannot start with a dot or contain a slash")
+    );
+    h.driver.send(view::Message::DialogText("valid".to_owned()));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.field_error.is_none())
+    }));
+}
+
+#[test]
+fn preferences_dialog_live_updates_search_validation_and_reset() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    // Open Preferences via Action::Preferences.
+    h.driver.send(view::Message::Act(Action::Preferences));
+    assert!(h.with_app(|app| app.chrome.preferences.is_some()));
+    assert!(h.driver.shows("Preferences"));
+    assert!(h.driver.shows("Appearance"));
+    assert!(h.driver.shows("Terminal"));
+    assert!(h.driver.shows("Sessions"));
+    assert!(h.driver.shows("Palette Preview"));
+    assert!(h.driver.shows("Preview"));
+
+    // Pinning Colour Scheme to Light disables Dark Palette while keeping Light Palette active.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::ColorScheme(1),
+    )));
+    assert_eq!(
+        h.with_app(|app| app.config.color_scheme),
+        crate::config::ColorScheme::Light
+    );
+
+    // Toggle Ligatures live updates Config immediately.
+    assert!(h.with_app(|app| app.config.ligatures));
+    h.driver.press("Ligatures");
+    assert!(h.with_app(|app| !app.config.ligatures));
+
+    // Invalid OpenType features shows inline error without corrupting config.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::FontFeatures("zero, =".to_owned()),
+    )));
+    assert!(
+        h.driver
+            .shows("Use OpenType tags such as zero, ss01, calt=0")
+    );
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::FontFeatures("zero, ss01".to_owned()),
+    )));
+    assert_eq!(h.with_app(|app| app.config.font_features.len()), 2);
+
+    // Invalid Custom Command quoting shows inline error without persisting broken command.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::CustomCommand("fish -c 'unclosed".to_owned()),
+    )));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.custom_command_error.is_some())
+            && app.config.custom_command.is_empty()
+    }));
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::CustomCommand("fish -l".to_owned()),
+    )));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.custom_command_error.is_none())
+            && app.config.custom_command == "fish -l"
+    }));
+
+    // Search filters sections across pages (e.g. "Smooth Scrolling" from Terminal page).
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::Search("smooth".to_owned()),
+    )));
+    assert!(h.driver.shows("Smooth Scrolling"));
+    h.driver.press("Smooth Scrolling");
+    assert!(h.with_app(|app| app.config.smooth_scroll));
+
+    // Reset Settings asks for confirmation and resets settings while returning to Preferences.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::ResetSettings,
+    )));
+    assert!(h.driver.shows("Reset Settings?"));
+    h.driver.press("Reset");
+    assert!(h.with_app(|app| app.config.ligatures && !app.config.smooth_scroll));
+    assert!(h.with_app(|app| app.chrome.preferences.is_some()));
+
+    // Closing Preferences returns cleanly.
+    h.driver.send(view::Message::ClosePreferences);
+    assert!(h.with_app(|app| app.chrome.preferences.is_none()));
+}

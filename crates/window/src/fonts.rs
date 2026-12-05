@@ -321,6 +321,21 @@ impl Fonts {
         self.cell
     }
 
+    /// Sorted unique monospaced font families installed in the loaded font database.
+    pub fn monospace_families(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .fallbacks
+            .borrow()
+            .database
+            .faces()
+            .filter(|info| info.monospaced && info.style == fontdb::Style::Normal)
+            .filter_map(|info| info.families.first().map(|(name, _)| name.clone()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// The pixels of `glyph`, or none for one that draws nothing, such as a space.
     pub fn raster(&mut self, glyph: &Glyph) -> Option<Raster> {
         let text = match &glyph.text {

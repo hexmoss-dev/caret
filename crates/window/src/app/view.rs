@@ -4,15 +4,21 @@
 //! window without a view being made again.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::{Rc, Weak};
 
+use caret_protocol::SessionId;
 use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::style::{Choices, Scheme};
+use meridian_toolkit::{Side, about_dialog};
 
-use super::App;
 use super::confirm::{Appearance, Dialog};
 use super::menus::{Choice, Item, Menu};
+use super::preferences::{PrefMsg, PreferencesState};
+use super::{App, about_info, sessions};
+use crate::config::SessionListClick;
+use crate::i18n::{gettext_f, ngettext_f};
 use crate::shortcuts::Action;
 
 pub use super::sessions::ACCENT;
@@ -24,10 +30,22 @@ fn rgba(color: u32) -> meridian_toolkit::style::Color {
     [channel(red), channel(green), channel(blue), channel(alpha)]
 }
 
+/// Packs a toolkit RGBA colour back into `#rrggbbaa` for Vulkan quads.
+fn pack_rgba(color: meridian_toolkit::style::Color) -> u32 {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    u32::from_be_bytes([
+        channel(color[0]),
+        channel(color[1]),
+        channel(color[2]),
+        channel(color[3]),
+    ])
+}
+
 /// A tab as the toolbar shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabLabel {
     pub title: String,
+    pub tooltip: String,
     /// Something happened in the tab while it was out of sight.
     pub attention: bool,
     /// A command has run in it for a while.
@@ -52,6 +70,37 @@ pub struct Search {
     pub found: bool,
 }
 
+/// Where a session shown in the Sessions dialog currently lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPlacement {
+    Here,
+    Elsewhere,
+    Detached,
+}
+
+/// A row shown in the Sessions switcher dialog.
+#[derive(Debug, Clone)]
+pub struct SessionRow {
+    pub session: SessionId,
+    pub title: String,
+    pub subtitle: String,
+    pub color: Option<u32>,
+    pub current: bool,
+    pub placement: SessionPlacement,
+    pub named: bool,
+    pub programs: Option<Vec<String>>,
+}
+
+/// The Sessions switcher dialog state.
+#[derive(Debug, Clone)]
+pub struct SessionsSheet {
+    pub rows: Vec<SessionRow>,
+    pub filter: String,
+    pub selecting: bool,
+    pub selected: BTreeSet<SessionId>,
+    pub list_click: SessionListClick,
+}
+
 /// The window's state as its views show it.
 #[derive(Default)]
 #[expect(
@@ -66,7 +115,12 @@ pub struct Chrome {
     pub fullscreen: bool,
     /// The toolbar is shown; hidden, the window keeps its other parts.
     pub header_bar: bool,
+    /// Full window title for `xdg_toplevel::set_title` and screen readers.
     pub title: String,
+    /// Single-tab toolbar title pill (omitted before any tab opens).
+    pub page_title: Option<String>,
+    /// Single-tab toolbar subtitle (shown when a single tab is in a named session).
+    pub page_subtitle: Option<String>,
     /// The tabs as the toolbar shows them, and which one is shown.
     pub tabs: Vec<TabLabel>,
     pub selected: usize,
@@ -76,36 +130,40 @@ pub struct Chrome {
     pub link: Option<String>,
     /// A dialog over the window.
     pub dialog: Option<Dialog>,
+    /// The Sessions switcher dialog, while it is open.
+    pub sessions: Option<SessionsSheet>,
+    /// The Preferences dialog, while it is open.
+    pub preferences: Option<PreferencesState>,
     /// A menu over the window.
     pub menu: Option<Menu>,
     /// The list of shortcuts is open.
     pub shortcut_list: bool,
+    /// The About Caret dialog is open (from the hidden-toolbar menu).
+    pub about: bool,
+    /// Known detached sessions on the server, for the toolbar Sessions indicator.
+    pub detached: u32,
     /// The keys of a mode the window is in.
     pub hints: Option<String>,
 }
 
-/// How the compositor shows the window: its scale, whether it is active, maximized and
-/// full screen, and its size.
-pub type Shown = (f32, bool, bool, bool, Option<(f32, f32)>);
-
-/// What the views tell the window.
+/// What the views tell the window. Kept compact (<= 64 bytes) so deep view trees stay
+/// small on the stack.
 #[derive(Clone)]
 pub enum Message {
     /// What the views show changed.
     Changed,
     /// Where the terminals' frame is laid out on the window, in logical pixels.
     Placed(f32, f32, f32, f32),
-    /// How the compositor shows the window: its scale, whether it is active,
-    /// maximized and full screen, and its size.
-    Window {
-        scale: f32,
-        active: bool,
-        maximized: bool,
-        fullscreen: bool,
-        size: Option<(f32, f32)>,
-    },
+    /// The window's logical size, compositor state, or active output changed.
+    Geometry(Box<WindowGeometry>),
+    /// Display scale factor changed.
+    Scale(f32),
+    /// Session accent colour changed.
+    Accent(u32),
+    /// Session dark/light scheme changed.
+    Scheme(bool),
     Act(Action),
-    Chose(Choice),
+    Chose(Box<Choice>),
     MenuClosed,
     ShowTab(usize),
     CloseTab(usize),
@@ -123,10 +181,23 @@ pub enum Message {
         upwards: bool,
     },
     CloseSearch,
+    CloseSessions,
+    SessionFilter(String),
+    SessionFilterSubmit,
+    SessionSelectStart,
+    SessionToggle(SessionId),
+    SessionSelectAll,
+    SessionDeselectAll,
+    SessionSelectCancel,
     CloseShortcutList,
+    CloseAbout,
+    OpenUri(String),
+    Pref(Box<PrefMsg>),
+    ClosePreferences,
     Focused(bool),
     DropOver,
-    Dropped(DropData),
+    Dropped(Box<DropData>),
+    Pasted(Option<String>),
     Close,
 }
 
@@ -154,11 +225,18 @@ impl meridian_toolkit::App for Window {
     }
 
     fn choices(&self, session: Choices) -> Choices {
-        let dark = self.app.borrow().chrome.dark;
-        Choices {
-            scheme: if dark { Scheme::Dark } else { Scheme::Light },
-            ..session
-        }
+        let app = self.app.borrow();
+        let scheme = match app.config.color_scheme {
+            crate::config::ColorScheme::System => session.scheme,
+            crate::config::ColorScheme::Light | crate::config::ColorScheme::Dark => {
+                if app.chrome.dark {
+                    Scheme::Dark
+                } else {
+                    Scheme::Light
+                }
+            }
+        };
+        Choices { scheme, ..session }
     }
 }
 
@@ -166,32 +244,21 @@ impl App {
     pub(super) fn update(&mut self, message: Message) {
         self.change_sent = false;
         match message {
-            Message::Changed | Message::DropOver => {}
+            Message::Changed | Message::DropOver | Message::Pasted(None) => {}
             Message::Placed(x, y, width, height) => self.placed_at((x, y), (width, height)),
-            Message::Window {
-                scale,
-                active,
-                maximized,
-                fullscreen,
-                size,
-            } => self.window_changed(scale, active, maximized, fullscreen, size),
-            Message::Act(action) => {
-                self.act(action);
-                if matches!(action, Action::NewTab | Action::NewSession) {
-                    self.ui.focus("terminal");
-                }
-            }
-            Message::Chose(choice) => self.choose(choice),
+            Message::Geometry(geometry) => self.geometry_changed(&geometry),
+            Message::Scale(scale) => self.scale_changed(scale),
+            Message::Accent(accent) => self.accent_changed(accent),
+            Message::Scheme(dark) => self.scheme_changed(dark),
+            Message::Act(action) => self.act_and_focus(action),
+            Message::Chose(choice) => self.choose(*choice),
             Message::MenuClosed => self.close_menu(),
-            // Pressing a tab or the new-tab button gives it the keyboard; typing goes on
-            // into the terminal.
             Message::ShowTab(index) => {
                 if self.grouped() {
                     self.session_clicked(index);
                 } else {
                     self.show(index);
                 }
-                self.ui.focus("terminal");
             }
             Message::CloseTab(index) => {
                 if !self.grouped() {
@@ -201,7 +268,6 @@ impl App {
                 {
                     self.detach_session(session);
                 }
-                self.ui.focus("terminal");
             }
             Message::TabMenu(index, x, y) => {
                 if self.grouped() {
@@ -218,23 +284,39 @@ impl App {
             Message::TabOver(index) => self.tab_over = Some(index),
             Message::TabDetached(index) => self.tab_detached(index),
             Message::Respond(index) => self.press_response(index),
-            Message::DialogText(text) => {
-                if let Some(dialog) = &mut self.chrome.dialog {
-                    dialog.field = Some(text);
-                }
-            }
+            Message::DialogText(text) => self.dialog_text_changed(text),
             Message::Swatch(index) => self.pick_swatch(index),
             Message::SearchText(text) => self.search_typed(text),
             Message::Find { upwards } => self.find(upwards),
             Message::CloseSearch => self.close_search(),
+            Message::CloseSessions => self.close_sessions_dialog(),
+            Message::SessionFilter(query) => self.session_filter_changed(query),
+            Message::SessionFilterSubmit => self.session_filter_submit(),
+            Message::SessionSelectStart => self.start_session_selection(),
+            Message::SessionToggle(session) => self.toggle_session_selection(session),
+            Message::SessionSelectAll => self.select_all_sessions(),
+            Message::SessionDeselectAll => self.deselect_all_sessions(),
+            Message::SessionSelectCancel => self.exit_session_selection(),
             Message::CloseShortcutList => self.close_shortcut_list(),
+            Message::CloseAbout => self.close_about(),
+            Message::OpenUri(uri) => self.ui.open(uri),
+            Message::Pref(msg) => self.handle_pref(*msg),
+            Message::ClosePreferences => self.close_preferences(),
             Message::Focused(focused) => {
                 if focused != self.focused {
                     self.set_focus(focused);
                 }
             }
-            Message::Dropped(data) => self.dropped(data),
+            Message::Dropped(data) => self.dropped(*data),
+            Message::Pasted(Some(text)) => self.pasted(text.as_bytes()),
             Message::Close => self.close(),
+        }
+    }
+
+    fn act_and_focus(&mut self, action: Action) {
+        self.act(action);
+        if matches!(action, Action::NewTab | Action::NewSession) {
+            self.ui.focus("terminal");
         }
     }
 
@@ -247,7 +329,7 @@ impl App {
     }
 
     pub(super) fn body(&self, cx: &Context) -> Body<Message> {
-        self.follow_window(cx);
+        self.follow_style(cx);
         let terminal = self.terminal_view();
         let search = self.chrome.search.as_ref().map(find_bar);
         let content = column(vec![
@@ -256,6 +338,37 @@ impl App {
         ]);
         let background = self.grid.background;
         let opacity = self.config.opacity;
+        let sessions_tooltip = if self.chrome.detached > 0 {
+            ngettext_f(
+                "Sessions ({count} detached)",
+                "Sessions ({count} detached)",
+                self.chrome.detached,
+                &[("count", &self.chrome.detached.to_string())],
+            )
+        } else {
+            gettext("Sessions")
+        };
+        let sessions_button = icon_button("focus-windows-symbolic", sessions_tooltip)
+            .focusable(false)
+            .on_press(Message::Act(Action::Sessions));
+        let new_tab_button = icon_button("list-add-symbolic", gettext("New Tab"))
+            .focusable(false)
+            .on_press(Message::Act(Action::NewTab))
+            .on_secondary_press(Message::NewTabMenu);
+        let search_open = self.chrome.search.is_some();
+        let mut find_button = icon_button("system-search-symbolic", gettext("Find"))
+            .focusable(false)
+            .toggled(search_open)
+            .on_press(if search_open {
+                Message::CloseSearch
+            } else {
+                Message::Act(Action::Find)
+            });
+        if search_open {
+            find_button = find_button
+                .background(paint::ACCENT_SOFT)
+                .foreground(paint::ACCENT);
+        }
         let mut page = Page::new(content)
             .background([
                 f32::from(background.r) / 255.0,
@@ -264,30 +377,57 @@ impl App {
                 opacity,
             ])
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen);
+        page = if self.chrome.detached > 0 {
+            let dot: View<Message> = empty()
+                .background(paint::ACCENT)
+                .min_size(6.0, 6.0)
+                .max_width(6.0)
+                .max_height(6.0)
+                .radius(3.0)
+                .inert()
+                .align(Align::End, Align::Start)
+                .margin(Insets::all(3.0));
+            page.leading(overlay(vec![sessions_button.flat().small().into(), dot]))
+        } else {
+            page.leading(sessions_button)
+        };
+        page = page.leading(new_tab_button).action(find_button);
         if self.chrome.tabs.len() > 1 {
             page = page.middle(self.tab_bar());
-            // The strip does not follow the tab shown; one past its edge is scrolled to.
+            // Keep the active tab in sight when tabs overflow horizontally.
             if self.tab_revealed.get() != Some(self.chrome.selected) {
                 self.tab_revealed.set(Some(self.chrome.selected));
                 self.ui.reveal(self.chrome.selected);
             }
         } else {
             self.tab_revealed.set(None);
-            page = page.title(self.chrome.title.clone()).action(
-                icon_button("tab-new-symbolic", gettext("New Tab"))
-                    .on_press(Message::Act(Action::NewTab)),
-            );
+            if let Some(title) = &self.chrome.page_title {
+                page = page.title(title.clone());
+            }
+            if let Some(subtitle) = &self.chrome.page_subtitle {
+                page = page.subtitle(subtitle.clone());
+            }
         }
         let mut body = Body::page(page)
+            .window_title(self.chrome.title.clone())
             .default_shortcuts(false)
             .menu(menu_items(&self.main_sections()))
+            .menu_footer(vec![MenuItem::new(gettext("Quit"), Message::Close)])
+            .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
             .on_close(Message::Close);
-        for (section, label, accelerator, action) in self.documented_shortcuts() {
-            body = body.shortcut_in(section, label, &accelerator, Message::Act(action));
+        for (accelerator, action) in self.window_shortcuts() {
+            body = body.shortcut(&accelerator, Message::Act(action));
         }
+        body.over(self.overlays())
+    }
+
+    fn overlays(&self) -> Vec<View<Message>> {
         let mut over: Vec<View<Message>> = Vec::new();
-        if let Some(menu) = &self.chrome.menu {
-            over.push(menu_view(menu));
+        if let Some(prefs) = &self.chrome.preferences {
+            over.push(self.preferences_view(prefs));
+        }
+        if let Some(sessions) = &self.chrome.sessions {
+            over.push(sessions_dialog(sessions));
         }
         if let Some(dialog) = &self.chrome.dialog {
             over.push(dialog_view(dialog));
@@ -298,29 +438,41 @@ impl App {
                 Message::CloseShortcutList,
             ));
         }
-        body.over(over)
+        if self.chrome.about {
+            over.push(about_dialog(
+                &about_info(),
+                Message::CloseAbout,
+                Message::OpenUri,
+            ));
+        }
+        if let Some(menu) = &self.chrome.menu {
+            over.push(menu_view(menu));
+        }
+        over
     }
 
-    /// Tells the window of what changed in how the compositor shows it, once for each
-    /// change: a view is made from it, and the window then changes.
-    fn follow_window(&self, cx: &Context) {
-        let state = cx.window_state();
-        let seen = (
-            cx.scale(),
-            state.active,
-            state.maximized,
-            state.fullscreen,
-            cx.size(),
-        );
-        if self.window_told.get() != Some(seen) {
-            self.window_told.set(Some(seen));
-            self.ui.send(Message::Window {
-                scale: seen.0,
-                active: seen.1,
-                maximized: seen.2,
-                fullscreen: seen.3,
-                size: seen.4,
-            });
+    /// Syncs display scale and session accent from `cx` once per change.
+    fn follow_style(&self, cx: &Context) {
+        let scale = cx.scale();
+        if self.scale_told.get() != Some(scale) {
+            self.scale_told.set(Some(scale));
+            self.ui.send(Message::Scale(scale));
+        }
+        let accent = pack_rgba(cx.style().accent.background);
+        if self.accent_told.get() != Some(accent) {
+            self.accent_told.set(Some(accent));
+            self.ui.send(Message::Accent(accent));
+        }
+        #[cfg(test)]
+        self.drawn_scheme.set(Some(cx.style().scheme));
+        if self.config.color_scheme == crate::config::ColorScheme::System {
+            let session_dark = cx.style().scheme == Scheme::Dark;
+            if self.scheme_told.get() != Some(session_dark) {
+                self.scheme_told.set(Some(session_dark));
+                self.ui.send(Message::Scheme(session_dark));
+            }
+        } else {
+            self.scheme_told.set(None);
         }
     }
 
@@ -334,7 +486,11 @@ impl App {
         let rested = me.clone();
         let touched = me.clone();
         let described = me.clone();
-        let frame = frame_sink_exact(&self.presenter.sink)
+        let surface = match self.frame_sink() {
+            Some(sink) => frame_sink_exact(sink),
+            None => empty(),
+        };
+        let frame = surface
             .expand()
             .key("terminal")
             .focusable(true)
@@ -362,7 +518,7 @@ impl App {
             .on_drop(|event| match event.phase {
                 DropPhase::Over => Some(Message::DropOver),
                 DropPhase::Left => None,
-                DropPhase::Dropped(data) => Some(Message::Dropped(data)),
+                DropPhase::Dropped(data) => Some(Message::Dropped(Box::new(data))),
             })
             .on_placed(|placed| Message::Placed(placed.x, placed.y, placed.width, placed.height))
             .dynamic_cursor(self.cursor.clone())
@@ -394,17 +550,23 @@ impl App {
         let (x, y, _, height) = self.cursor_cell()?;
         let color = self.palette.foreground;
         let background = self.grid.background;
+        let max_left = self
+            .size
+            .map_or(x, |(width, _)| (width as f32 - 32.0).max(0.0));
+        let left = x.clamp(0.0, max_left);
         Some(
             label(text)
                 .font(Font::MONOSPACE)
                 .color(rgba(crate::grid::packed(color) << 8 | 0xff))
                 .min_height(height)
                 .background(rgba(crate::grid::packed(background) << 8 | 0xff))
+                .border(1.0, paint::ACCENT)
+                .radius(2.0)
                 .inert()
                 .align(Align::Start, Align::Start)
                 .margin(Insets {
-                    left: x,
-                    top: y,
+                    left,
+                    top: y.max(0.0),
                     ..Insets::default()
                 })
                 .key("preedit")
@@ -414,54 +576,87 @@ impl App {
 
     /// The tabs, or the sessions while the window shows several, on the toolbar.
     fn tab_bar(&self) -> View<Message> {
-        let grouped = self.grouped();
         let items = self.chrome.tabs.iter().map(|tab| {
-            let mut item = TabItem::new(tab.title.clone());
+            let mut item = TabItem::new(tab.title.clone()).tooltip(tab.tooltip.clone());
             if let Some(session) = &tab.session {
                 item = item.closable(false);
                 if let Some(color) = session.color {
                     item = item.accent(rgba(color));
                 }
-                if let Some(badge) = count_badge(u32::try_from(session.tabs).unwrap_or(u32::MAX)) {
-                    item = item.leading(badge);
+                if session.tabs > 1 {
+                    let count = u32::try_from(session.tabs).unwrap_or(u32::MAX);
+                    if tab.attention {
+                        item = item.leading(badge(count.to_string(), BadgeKind::Accent));
+                    } else if let Some(badge) = count_badge(count) {
+                        item = item.leading(badge);
+                    }
+                } else if tab.attention {
+                    item = item.leading(
+                        empty()
+                            .background(paint::ACCENT)
+                            .min_size(8.0, 8.0)
+                            .max_width(8.0)
+                            .max_height(8.0)
+                            .radius(4.0),
+                    );
                 }
             } else if tab.busy {
                 item = item.leading(spinner().min_size(12.0, 12.0));
             } else if tab.attention {
-                item = item.leading(swatch(rgba(ACCENT)).min_size(8.0, 8.0).radius(4.0));
+                item = item.leading(
+                    empty()
+                        .background(paint::ACCENT)
+                        .min_size(8.0, 8.0)
+                        .max_width(8.0)
+                        .max_height(8.0)
+                        .radius(4.0),
+                );
             }
             item
         });
-        let bar = tab_bar_items(
+        tab_bar_items(
             items,
             self.chrome.selected,
             Message::ShowTab,
             Message::CloseTab,
         )
+        .focusable(false)
+        .on_wheel(|_, dy| Message::TabWheel(dy))
         .menu(Message::TabMenu)
-        .new_tab(Message::Act(if grouped {
-            Action::NewSession
-        } else {
-            Action::NewTab
-        }))
-        .new_tab_menu(Message::NewTabMenu)
         .movable(Message::TabDragged, Message::TabOver)
-        .detach(Message::TabDetached);
-        // The toolbar gives its middle the room the middle measures, and the tabs scroll
-        // in a view measured as wide as nothing: asking for the window's width has the
-        // middle take all the toolbar's ends leave it.
-        let width = self.size.map_or(0.0, |(width, _)| width as f32);
-        // The tabs scroll in a view of the bar's own, which would take the wheel over them:
-        // laid over them, a view taking only the wheel turns from tab to tab instead,
-        // and presses go on to the tabs under it.
-        let wheel = empty().expand().on_wheel(|_, dy| Message::TabWheel(dy));
-        overlay(vec![bar.into(), wheel]).min_width(width).into()
+        .detach(Message::TabDetached)
+        .into()
     }
 }
 
-/// The find bar: its field, with buttons to find upwards and downwards.
+/// The find bar: a search pill with inline previous, next, and close controls.
 fn find_bar(search: &Search) -> View<Message> {
-    let mut field = search_entry(&search.text, gettext("Find"), Message::SearchText)
+    let has_text = !search.text.is_empty();
+    let not_found = has_text && !search.found;
+    let prev = icon_button("go-up-symbolic", gettext("Find Previous"))
+        .flat()
+        .small()
+        .enabled(has_text)
+        .on_press(Message::Find { upwards: true });
+    let next = icon_button("go-down-symbolic", gettext("Find Next"))
+        .flat()
+        .small()
+        .enabled(has_text)
+        .on_press(Message::Find { upwards: false });
+    let close = icon_button("window-close-symbolic", gettext("Close Find"))
+        .flat()
+        .small()
+        .on_press(Message::CloseSearch);
+    let mut field = search_entry(&search.text, gettext("Find"), Message::SearchText).autofocus();
+    if not_found {
+        field = field
+            .suffix(badge(gettext("No matches"), BadgeKind::Error))
+            .accessible_description(gettext("No matches"));
+    }
+    field
+        .suffix(prev)
+        .suffix(next)
+        .suffix(close)
         .key("find")
         .on_key(|keystroke| {
             if !keystroke.pressed {
@@ -474,21 +669,9 @@ fn find_bar(search: &Search) -> View<Message> {
                 }),
                 _ => None,
             }
-        });
-    if !search.found {
-        field = field.border(1.0, rgba(0xe01b_24ff));
-    }
-    row(vec![
-        field.expand_width(),
-        icon_button("go-up-symbolic", gettext("Find Previous"))
-            .on_press(Message::Find { upwards: true })
-            .into(),
-        icon_button("go-down-symbolic", gettext("Find Next"))
-            .on_press(Message::Find { upwards: false })
-            .into(),
-    ])
-    .spacing(6.0)
-    .into()
+        })
+        .expand_width()
+        .into()
 }
 
 /// `sections` as the toolkit's menu items.
@@ -506,13 +689,20 @@ pub(super) fn menu_items(sections: &[Vec<(Item, Choice)>]) -> Vec<Vec<MenuItem<M
 }
 
 fn menu_item(item: &Item, choice: &Choice) -> MenuItem<Message> {
-    if let Some(sections) = &item.submenu {
-        return MenuItem::submenu(item.label.clone(), menu_items(sections)).enabled(item.enabled);
+    if item.title {
+        return MenuItem::heading(item.label.clone());
     }
-    let mut made = MenuItem::new(item.label.clone(), Message::Chose(choice.clone()))
-        .enabled(item.enabled && !item.title);
+    let mut made = if let Some(sections) = &item.submenu {
+        MenuItem::submenu(item.label.clone(), menu_items(sections)).enabled(item.enabled)
+    } else {
+        MenuItem::new(item.label.clone(), Message::Chose(Box::new(choice.clone())))
+            .enabled(item.enabled)
+    };
     if item.checked {
         made = made.checked(true);
+    }
+    if item.destructive {
+        made = made.destructive();
     }
     if let Some(dot) = item.dot {
         made = made.swatch(rgba(dot));
@@ -587,39 +777,88 @@ fn menu_view(menu: &Menu) -> View<Message> {
 fn dialog_view(dialog: &Dialog) -> View<Message> {
     let last = dialog.responses.len().saturating_sub(1);
     if let Some(text) = &dialog.field {
+        let can_accept =
+            (!dialog.require_field || !text.trim().is_empty()) && dialog.field_error.is_none();
         let mut content: Vec<View<Message>> = Vec::new();
         if !dialog.body.is_empty() {
-            content.push(label(dialog.body.clone()).wrap().into());
+            content.push(
+                label(dialog.body.clone())
+                    .wrap()
+                    .opacity(meridian_toolkit::style::DIM)
+                    .into(),
+            );
         }
-        content.push(
-            entry(text)
-                .on_input(Message::DialogText)
-                .on_submit(Message::Respond(last))
-                .key("dialog-field")
-                .focus_on_show()
-                .into(),
-        );
+        let mut field = entry(text)
+            .on_input(Message::DialogText)
+            .key("dialog-field")
+            .focus_on_show();
+        if !dialog.placeholder.is_empty() {
+            field = field.placeholder(dialog.placeholder.clone());
+        }
+        if can_accept {
+            field = field.on_submit(Message::Respond(last));
+        }
+        let field_label = if dialog.field_label.is_empty() {
+            gettext("Name")
+        } else {
+            dialog.field_label.clone()
+        };
+        let mut row_view = entry_row(field_label, field);
+        if let Some(error) = &dialog.field_error {
+            row_view = row_view.error(error.clone());
+        }
+        content.push(section("").rows([row_view]).into());
         if !dialog.swatches.is_empty() {
             let swatches = dialog.swatches.iter().enumerate().map(|(index, &color)| {
                 let picked = dialog.picked == Some(index);
-                swatch(rgba(color))
-                    .min_size(24.0, 24.0)
-                    .max_width(24.0)
-                    .max_height(24.0)
-                    .radius(12.0)
-                    .border(if picked { 3.0 } else { 0.0 }, paint::ON_WINDOW)
+                let name = sessions::color_name(index);
+                let tick = picked.then(|| {
+                    icon("object-select-symbolic", 16.0)
+                        .foreground([1.0, 1.0, 1.0, 1.0])
+                        .align(Align::Center, Align::Center)
+                });
+                overlay(tick)
+                    .min_size(32.0, 32.0)
+                    .max_width(32.0)
+                    .max_height(32.0)
+                    .radius(16.0)
+                    .background(rgba(color))
+                    .border(1.0, Paint::Foreground(0.15))
+                    .press_scale()
+                    .role(Role::RadioButton)
+                    .selected(picked)
+                    .toggled(picked)
+                    .accessible_name(name.clone())
+                    .tooltip(name)
+                    .focusable(true)
                     .on_press(Message::Swatch(index))
             });
-            content.push(row(swatches.collect::<Vec<_>>()).spacing(8.0).into());
+            content.push(
+                section(gettext("Colour"))
+                    .content(
+                        row(swatches.collect::<Vec<_>>())
+                            .spacing(8.0)
+                            .align(Align::Center, Align::Center)
+                            .role(Role::RadioGroup),
+                    )
+                    .into(),
+            );
         }
-        let form = form_dialog(dialog.heading.clone(), column(content).spacing(12.0))
-            .cancel(dialog.responses[0].clone(), Message::Respond(0));
+        let form = form_dialog(
+            dialog.heading.clone(),
+            column(content).spacing(16.0).margin(Insets {
+                top: 4.0,
+                right: 24.0,
+                bottom: 20.0,
+                left: 24.0,
+            }),
+        )
+        .cancel(dialog.responses[0].clone(), Message::Respond(0));
         let accept = dialog.responses[last].clone();
+        let confirmed = can_accept.then_some(Message::Respond(last));
         return match dialog.appearance {
-            Appearance::Destructive => {
-                form.destructive_confirm(accept, Some(Message::Respond(last)))
-            }
-            Appearance::Suggested => form.confirm(accept, Some(Message::Respond(last))),
+            Appearance::Destructive => form.destructive_confirm(accept, confirmed),
+            Appearance::Suggested => form.confirm(accept, confirmed),
         }
         .into();
     }
@@ -634,6 +873,502 @@ fn dialog_view(dialog: &Dialog) -> View<Message> {
     alert(dialog.heading.clone())
         .body(dialog.body.clone())
         .answers(answers.collect::<Vec<_>>())
-        .shortcut("Escape", Message::Respond(0))
+        .escape(Message::Respond(0))
         .into()
+}
+
+/// Whether `row` matches the Sessions dialog search `query` (case-insensitive across
+/// session title, subtitle, and running program names).
+pub(super) fn session_row_matches(row: &SessionRow, query: &str) -> bool {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    row.title.to_lowercase().contains(&needle)
+        || row.subtitle.to_lowercase().contains(&needle)
+        || row
+            .programs
+            .as_deref()
+            .is_some_and(|programs| programs.iter().any(|p| p.to_lowercase().contains(&needle)))
+}
+
+fn sessions_dialog(sheet: &SessionsSheet) -> View<Message> {
+    let mut here = Vec::new();
+    let mut elsewhere = Vec::new();
+    let mut detached = Vec::new();
+    let mut detached_ids = Vec::new();
+    let mut idle_detached_ids = Vec::new();
+    let filtering = !sheet.selecting && !sheet.filter.trim().is_empty();
+    for row_data in &sheet.rows {
+        if filtering && !session_row_matches(row_data, &sheet.filter) {
+            continue;
+        }
+        let selection = sheet
+            .selecting
+            .then(|| sheet.selected.contains(&row_data.session));
+        let built = session_dialog_row(row_data, selection, sheet.list_click);
+        match row_data.placement {
+            SessionPlacement::Here => here.push(built),
+            SessionPlacement::Elsewhere => elsewhere.push(built),
+            SessionPlacement::Detached => {
+                detached.push(built);
+                detached_ids.push(row_data.session);
+                if !row_data.named && row_data.programs.as_deref() == Some(&[]) {
+                    idle_detached_ids.push(row_data.session);
+                }
+            }
+        }
+    }
+    let mut groups: Vec<View<Message>> = Vec::new();
+    if !here.is_empty() {
+        groups.push(section(gettext("In This Window")).rows(here).into());
+    }
+    if !elsewhere.is_empty() {
+        groups.push(section(gettext("In Other Windows")).rows(elsewhere).into());
+    }
+    if !detached.is_empty() {
+        let mut group = section(gettext("Detached")).rows(detached);
+        if !sheet.selecting
+            && !filtering
+            && let Some(suffix) = detached_section_suffix(idle_detached_ids, detached_ids)
+        {
+            group = group.suffix(suffix);
+        }
+        groups.push(group.into());
+    }
+    if groups.is_empty() {
+        groups.push(sessions_empty_state(filtering));
+    }
+    let mut body: Vec<View<Message>> = Vec::new();
+    if sheet.selecting {
+        body.push(sessions_selection_bar(sheet));
+    } else if !sheet.rows.is_empty() {
+        body.push(
+            search_entry(
+                &sheet.filter,
+                gettext("Filter sessions"),
+                Message::SessionFilter,
+            )
+            .on_submit(Message::SessionFilterSubmit)
+            .key("sessions-filter")
+            .margin(Insets {
+                top: 0.0,
+                right: 24.0,
+                bottom: 8.0,
+                left: 24.0,
+            })
+            .into(),
+        );
+    }
+    let list = scroll(
+        Axis::Down,
+        column(groups).spacing(16.0).margin(Insets {
+            top: 4.0,
+            right: 24.0,
+            bottom: 12.0,
+            left: 24.0,
+        }),
+    )
+    .max_content_size(400.0);
+    body.push(list.into());
+    body.push(sessions_footer(sheet));
+    let mut content: View<Message> = column(body).into();
+    if sheet.selecting {
+        content = content.shortcut("Escape", Message::SessionSelectCancel);
+    }
+    dialog(gettext("Sessions"), Message::CloseSessions, content)
+        .width(540.0)
+        .dismiss_on_scrim()
+        .shortcut("<Control>a", Message::SessionSelectAll)
+        .into()
+}
+
+fn sessions_empty_state(filtering: bool) -> View<Message> {
+    let view = if filtering {
+        empty_state("system-search-symbolic", gettext("No Matching Sessions"))
+            .description(gettext(
+                "Try a different session name, tab title, or running program.",
+            ))
+            .action(
+                gettext("Clear Filter"),
+                Message::SessionFilter(String::new()),
+            )
+    } else {
+        empty_state("focus-windows-symbolic", gettext("No Active Sessions")).description(gettext(
+            "Start a new session to run programs in the background.",
+        ))
+    };
+    view.min_size(0.0, 180.0).into()
+}
+
+fn detached_section_suffix(
+    idle_detached_ids: Vec<SessionId>,
+    detached_ids: Vec<SessionId>,
+) -> Option<View<Message>> {
+    let mut actions: Vec<View<Message>> = Vec::new();
+    if !idle_detached_ids.is_empty() {
+        let count = u32::try_from(idle_detached_ids.len()).unwrap_or(u32::MAX);
+        let text = ngettext_f(
+            "Close {count} Idle",
+            "Close {count} Idle",
+            count,
+            &[("count", &count.to_string())],
+        );
+        actions.push(
+            button(text)
+                .flat()
+                .small()
+                .on_press(Message::Chose(Box::new(Choice::CloseIdleDetached(
+                    idle_detached_ids,
+                ))))
+                .into(),
+        );
+    }
+    if detached_ids.len() > 1 {
+        let open_ids = detached_ids.clone();
+        let close_ids = detached_ids;
+        actions.push(
+            icon_button(
+                "view-more-horizontal-symbolic",
+                gettext("Detached Session Actions"),
+            )
+            .flat()
+            .small()
+            .popover_on_press_lazy(
+                Side::Bottom,
+                move || {
+                    meridian_toolkit::menu(vec![
+                        vec![MenuItem::new(
+                            gettext("Open All Detached"),
+                            Message::Chose(Box::new(Choice::OpenDetached(open_ids.clone()))),
+                        )],
+                        vec![
+                            MenuItem::new(
+                                gettext("Close All Detached"),
+                                Message::Chose(Box::new(Choice::CloseDetached(close_ids.clone()))),
+                            )
+                            .destructive(),
+                        ],
+                    ])
+                },
+                None,
+            )
+            .popover_align(Align::End)
+            .into(),
+        );
+    }
+    (!actions.is_empty()).then(|| row(actions).spacing(4.0).into())
+}
+
+fn sessions_selection_bar(sheet: &SessionsSheet) -> View<Message> {
+    let count = u32::try_from(sheet.selected.len()).unwrap_or(u32::MAX);
+    let status = if count == 0 {
+        gettext("Select Sessions")
+    } else {
+        ngettext_f(
+            "{count} Selected",
+            "{count} Selected",
+            count,
+            &[("count", &count.to_string())],
+        )
+    };
+    let mut controls: Vec<View<Message>> = vec![
+        label(status)
+            .font(Font::HEADING)
+            .align(Align::Start, Align::Center)
+            .into(),
+        empty().expand_width(),
+    ];
+    if sheet.selected.len() < sheet.rows.len() {
+        controls.push(
+            button(gettext("Select All"))
+                .flat()
+                .small()
+                .on_press(Message::SessionSelectAll)
+                .into(),
+        );
+    }
+    if !sheet.selected.is_empty() {
+        controls.push(
+            button(gettext("Deselect All"))
+                .flat()
+                .small()
+                .on_press(Message::SessionDeselectAll)
+                .into(),
+        );
+    }
+    controls.push(
+        button(gettext("Done"))
+            .flat()
+            .small()
+            .on_press(Message::SessionSelectCancel)
+            .into(),
+    );
+    row(controls)
+        .spacing(6.0)
+        .margin(Insets {
+            top: 0.0,
+            right: 24.0,
+            bottom: 8.0,
+            left: 24.0,
+        })
+        .into()
+}
+
+fn sessions_footer(sheet: &SessionsSheet) -> View<Message> {
+    let mut footer: Vec<View<Message>> = Vec::new();
+    if sheet.selecting {
+        let selected_ids: Vec<SessionId> = sheet
+            .rows
+            .iter()
+            .filter(|row| sheet.selected.contains(&row.session))
+            .map(|row| row.session)
+            .collect();
+        let selected_here: Vec<SessionId> = sheet
+            .rows
+            .iter()
+            .filter(|row| {
+                row.placement == SessionPlacement::Here && sheet.selected.contains(&row.session)
+            })
+            .map(|row| row.session)
+            .collect();
+        let mut detach_button = button(gettext("Detach"));
+        if selected_here.is_empty() {
+            detach_button = detach_button.enabled(false);
+        } else {
+            detach_button = detach_button.on_press(Message::Chose(Box::new(
+                Choice::DetachSelectedSessions(selected_here),
+            )));
+        }
+        footer.push(detach_button.into());
+        footer.push(empty().expand_width());
+        let close_label = if selected_ids.is_empty() {
+            gettext("Close Selected")
+        } else {
+            gettext_f(
+                "Close Selected ({count})",
+                &[("count", &selected_ids.len().to_string())],
+            )
+        };
+        let close_button = if selected_ids.is_empty() {
+            button(close_label).enabled(false)
+        } else {
+            button(close_label)
+                .destructive()
+                .on_press(Message::Chose(Box::new(Choice::CloseSelectedSessions(
+                    selected_ids,
+                ))))
+        };
+        footer.push(close_button.into());
+    } else {
+        if !sheet.rows.is_empty() {
+            footer.push(
+                button(gettext("Select"))
+                    .on_press(Message::SessionSelectStart)
+                    .into(),
+            );
+        }
+        footer.push(empty().expand_width());
+        footer.push(
+            button(gettext("New Session"))
+                .suggested()
+                .on_press(Message::Chose(Box::new(Choice::Act(Action::NewSession))))
+                .into(),
+        );
+    }
+    row(footer)
+        .spacing(8.0)
+        .margin(Insets {
+            top: 8.0,
+            right: 24.0,
+            bottom: 20.0,
+            left: 24.0,
+        })
+        .into()
+}
+
+fn session_dialog_row(
+    data: &SessionRow,
+    selection: Option<bool>,
+    list_click: SessionListClick,
+) -> View<Message> {
+    let session = data.session;
+    let mut item = list_row(data.title.clone())
+        .subtitle(data.subtitle.clone())
+        .ellipsize();
+    let is_selected = selection == Some(true);
+    if let Some(selected) = selection {
+        item = item.prefix(check(selected));
+    }
+    if let Some(color) = data.color {
+        item = item.prefix(
+            swatch(rgba(color))
+                .min_size(10.0, 10.0)
+                .max_width(10.0)
+                .max_height(10.0)
+                .radius(5.0)
+                .align(Align::Center, Align::Center),
+        );
+    }
+    if let Some(programs) = &data.programs {
+        if !programs.is_empty() {
+            let text = if programs.len() == 1 {
+                programs[0].clone()
+            } else {
+                let count = u32::try_from(programs.len()).unwrap_or(u32::MAX);
+                ngettext_f(
+                    "{count} running",
+                    "{count} running",
+                    count,
+                    &[("count", &count.to_string())],
+                )
+            };
+            item = item.suffix(badge(text, BadgeKind::Warning));
+        } else if !data.current && data.placement == SessionPlacement::Detached {
+            item = item.suffix(badge(gettext("Idle"), BadgeKind::Neutral));
+        }
+    }
+    if data.current {
+        item = item.suffix(badge(gettext("Active"), BadgeKind::Accent));
+    }
+    if selection.is_none() {
+        item = item.suffix(session_row_actions(data, list_click));
+    }
+    let press = if selection.is_some() {
+        Message::SessionToggle(session)
+    } else {
+        Message::Chose(Box::new(Choice::ListedSession(session)))
+    };
+    let mut row_view: View<Message> = item.on_press(press).into();
+    if selection.is_none() {
+        row_view =
+            row_view.on_middle_press(Message::Chose(Box::new(Choice::SessionWindow(session))));
+    }
+    if is_selected {
+        row_view = row_view.background(paint::ACCENT_SOFT);
+    }
+    row_view
+}
+
+fn session_row_actions(data: &SessionRow, list_click: SessionListClick) -> View<Message> {
+    let session = data.session;
+    let mut buttons: Vec<View<Message>> = vec![
+        icon_button(
+            "document-edit-symbolic",
+            gettext_f("Rename {session}", &[("session", &data.title)]),
+        )
+        .flat()
+        .small()
+        .on_press(Message::Chose(Box::new(Choice::RenameSession(session))))
+        .into(),
+    ];
+    if data.placement == SessionPlacement::Here {
+        buttons.push(
+            icon_button(
+                "media-eject-symbolic",
+                gettext_f("Detach {session}", &[("session", &data.title)]),
+            )
+            .flat()
+            .small()
+            .on_press(Message::Chose(Box::new(Choice::DetachSession(session))))
+            .into(),
+        );
+    }
+    buttons.push(
+        icon_button(
+            "window-close-symbolic",
+            gettext_f("Close {session}", &[("session", &data.title)]),
+        )
+        .flat()
+        .small()
+        .on_press(Message::Chose(Box::new(Choice::CloseSession(session))))
+        .into(),
+    );
+    let menu_title = data.title.clone();
+    let menu_color = data.color;
+    let menu_placement = data.placement;
+    let more_tip = gettext_f("More Actions for {session}", &[("session", &data.title)]);
+    buttons.push(
+        icon_button("view-more-horizontal-symbolic", more_tip)
+            .flat()
+            .small()
+            .popover_on_press_lazy(
+                Side::Bottom,
+                move || {
+                    session_row_overflow_menu(
+                        session,
+                        &menu_title,
+                        menu_color,
+                        menu_placement,
+                        list_click,
+                    )
+                },
+                None,
+            )
+            .popover_align(Align::End)
+            .into(),
+    );
+    row(buttons).spacing(2.0).into()
+}
+
+fn menu_header(title: &str, color: Option<u32>) -> View<Message> {
+    let mut head: Vec<View<Message>> = Vec::new();
+    if let Some(color) = color {
+        head.push(
+            swatch(rgba(color))
+                .min_size(10.0, 10.0)
+                .max_width(10.0)
+                .max_height(10.0)
+                .radius(5.0)
+                .align(Align::Center, Align::Center),
+        );
+    }
+    head.push(
+        label(title.to_owned())
+            .font(Font::HEADING)
+            .ellipsize()
+            .into(),
+    );
+    row(head).spacing(8.0).margin(Insets::xy(12.0, 6.0)).into()
+}
+
+fn session_row_overflow_menu(
+    session: SessionId,
+    title: &str,
+    color: Option<u32>,
+    placement: SessionPlacement,
+    list_click: SessionListClick,
+) -> View<Message> {
+    let mut open_actions = Vec::new();
+    if placement != SessionPlacement::Here {
+        let alt = match list_click {
+            SessionListClick::Add => MenuItem::new(
+                gettext("Replace Current Session"),
+                Message::Chose(Box::new(Choice::ReplaceSession(session))),
+            ),
+            SessionListClick::Replace => MenuItem::new(
+                gettext("Add to This Window"),
+                Message::Chose(Box::new(Choice::ShowSession(session))),
+            ),
+        };
+        open_actions.push(alt);
+    }
+    open_actions.push(MenuItem::new(
+        gettext("Open in New Window"),
+        Message::Chose(Box::new(Choice::SessionWindow(session))),
+    ));
+    let sections = vec![
+        open_actions,
+        vec![
+            MenuItem::new(
+                gettext("Select"),
+                Message::Chose(Box::new(Choice::SelectSession(session))),
+            ),
+            MenuItem::new(
+                gettext("Select All"),
+                Message::Chose(Box::new(Choice::SelectAllSessions)),
+            ),
+        ],
+    ];
+    headed_menu(menu_header(title, color), sections)
 }

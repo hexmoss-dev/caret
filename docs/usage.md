@@ -112,13 +112,14 @@ another window or `caret session attach` also shows, which goes on there. A wind
 program running, with several sessions or with a named one asks first, and offers to detach
 instead.
 
-Sessions… in the main menu (Ctrl+Shift+S) lists them by where they are: in this window, in
-others, or detached, with New Session last. A click or Enter adds a session to the window
-and shows it; `session-list-click = "replace"` has it take the place of the shown session,
-which keeps running. Right-clicking a row, Right arrow, the Menu key or a long press offers
-the rest: open it in a new window, replace or add, rename, detach and close, and with
-`middle-click-detach` a middle click detaches one this window shows. With several
-detached, the list can open them all or close them all. A new window says when sessions are
+Sessions in the main menu (Ctrl+Shift+S) lists them by where they are: in this window, in
+others, or detached, with a filter field at the top and New Session at the bottom. A click
+or Enter adds a session to the window and shows it; `session-list-click = "replace"` has it
+take the place of the shown session, which keeps running. Middle-clicking a row opens that
+session in a new window. Each row provides inline Rename, Detach (when attached here), and
+Close buttons alongside a menu button for Open in New Window, the alternate Replace or Add
+action, and selection mode. With several detached, the Detached section can close idle
+sessions or open or close all detached sessions. A new window says when sessions are
 detached, with a button to list them, unless `detached-hint` is off. Right-clicking the +
 button offers a new session and the sessions this window does not show.
 `caret session` prints the same list, and `caret session attach` with a session's number

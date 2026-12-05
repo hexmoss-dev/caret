@@ -1,9 +1,10 @@
 # Settings
 
 Settings are in `~/.config/caret/config.toml` (under `$XDG_CONFIG_HOME` where that is
-set). Preferences in the main menu, or Ctrl+,, opens the file with the program the
-desktop has for it; where there is none yet, it writes one first with every setting at
-its default and commented out. Open windows follow the file as it is saved; a value that
+set). Preferences in the main menu, or Ctrl+,, opens the settings dialog where every
+setting below can be changed live and saved back to `config.toml`; Terminal -> Open
+Configuration File opens the file directly in your editor (writing a commented starter
+file if none exists yet). Open windows follow the file as it is saved; a value that
 cannot be read is skipped with a warning on stderr, and the rest still apply.
 
 A file that is not valid TOML cannot be used at all, a key written twice for one, and a

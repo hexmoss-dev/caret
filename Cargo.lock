@@ -1353,7 +1353,7 @@ dependencies = [
 [[package]]
 name = "meridian-accent"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "meridian-config",
 ]
@@ -1361,7 +1361,7 @@ dependencies = [
 [[package]]
 name = "meridian-canvas"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "foldhash",
  "meridian-motion",
@@ -1371,9 +1371,11 @@ dependencies = [
 [[package]]
 name = "meridian-config"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "meridian-config-derive",
+ "meridian-dirs",
+ "meridian-files",
  "rustix",
  "serde",
  "thiserror",
@@ -1385,7 +1387,7 @@ dependencies = [
 [[package]]
 name = "meridian-config-derive"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1396,8 +1398,11 @@ dependencies = [
 [[package]]
 name = "meridian-desktop"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
+ "libc",
+ "meridian-dirs",
+ "meridian-files",
  "rustix",
  "serde",
  "thiserror",
@@ -1408,7 +1413,7 @@ dependencies = [
 [[package]]
 name = "meridian-device"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "meridian-config",
  "tracing",
@@ -1416,14 +1421,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-dirs"
+version = "0.1.0"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
+
+[[package]]
 name = "meridian-files"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "async-io",
  "jiff",
  "md-5",
+ "meridian-dirs",
  "rustix",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -1431,9 +1443,10 @@ dependencies = [
 [[package]]
 name = "meridian-i18n"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "fluent-bundle",
+ "meridian-dirs",
  "tracing",
  "unic-langid",
 ]
@@ -1441,19 +1454,24 @@ dependencies = [
 [[package]]
 name = "meridian-icons"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
+dependencies = [
+ "meridian-dirs",
+]
 
 [[package]]
 name = "meridian-loop"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "async-channel",
+ "async-io",
  "blocking",
  "calloop",
  "futures-util",
  "libc",
  "meridian-config",
+ "ordered-stream",
  "rustix",
  "serde",
  "tracing",
@@ -1463,16 +1481,16 @@ dependencies = [
 [[package]]
 name = "meridian-motion"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 
 [[package]]
 name = "meridian-picture"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "async-channel",
  "async-process",
- "blocking",
+ "meridian-loop",
  "rustix",
  "thiserror",
 ]
@@ -1480,7 +1498,7 @@ dependencies = [
 [[package]]
 name = "meridian-protocols"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "bitflags",
  "wayland-client",
@@ -1492,7 +1510,7 @@ dependencies = [
 [[package]]
 name = "meridian-renderer"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "drm-fourcc",
  "foldhash",
@@ -1514,11 +1532,12 @@ dependencies = [
 [[package]]
 name = "meridian-style"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "futures-util",
  "meridian-accent",
  "meridian-config",
+ "meridian-dirs",
  "meridian-loop",
  "zbus",
 ]
@@ -1526,7 +1545,7 @@ dependencies = [
 [[package]]
 name = "meridian-text"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "parley",
  "skrifa 0.49.0",
@@ -1535,12 +1554,11 @@ dependencies = [
 [[package]]
 name = "meridian-toolkit"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "accesskit",
  "accesskit_unix",
  "async-channel",
- "blocking",
  "drm-ffi",
  "drm-fourcc",
  "futures-util",
@@ -1549,6 +1567,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-files",
  "meridian-i18n",
  "meridian-loop",
@@ -1575,7 +1594,7 @@ dependencies = [
 [[package]]
 name = "meridian-vulkan"
 version = "0.1.0"
-source = "git+file:///mnt/data-0/projects/meridian?rev=9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb#9a0b7faca36f341a7b3ce7e90bdd7ef1be04cdeb"
+source = "git+file:///mnt/data-0/projects/meridian?rev=33fcaadb548fdafa623c201e56deebade06b7a71#33fcaadb548fdafa623c201e56deebade06b7a71"
 dependencies = [
  "ash",
  "rustix",

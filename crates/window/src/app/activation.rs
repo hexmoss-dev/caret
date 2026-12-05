@@ -8,7 +8,9 @@ impl App {
     /// Opens another window with `arguments`, with a token to take the focus if the
     /// compositor gives one.
     pub(super) fn open_window(&self, arguments: &[String]) {
-        let token = self.display.activation_token(Some(crate::APP_ID));
+        let token = self
+            .display()
+            .and_then(|display| display.activation_token(Some(crate::APP_ID)));
         super::new_window(arguments, token.as_deref());
     }
 }

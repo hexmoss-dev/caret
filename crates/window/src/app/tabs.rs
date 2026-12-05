@@ -17,7 +17,7 @@ use super::{App, Asked};
 use crate::config::SessionListClick;
 use crate::glide::Glide;
 use crate::grid::{Grid, Unresolved};
-use crate::i18n::gettext_f;
+use crate::i18n::{gettext_f, ngettext_f};
 use crate::panes::{self, Direction, Placed, Rect};
 
 /// The first protocol version with split panes.
@@ -880,6 +880,28 @@ impl App {
             .map_or_else(String::new, |index| self.tabs[index].label().to_owned())
     }
 
+    pub(super) fn tab_custom_name(&self, terminal: TerminalId) -> Option<String> {
+        let index = self.tab_of(terminal)?;
+        self.tabs[index]
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub(super) fn tab_program_title(&self, terminal: TerminalId) -> String {
+        self.tab_of(terminal)
+            .and_then(|index| {
+                let tab = &self.tabs[index];
+                tab.panes
+                    .get(&tab.focused)
+                    .map(|pane| pane.title.as_str())
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Caret".to_owned())
+    }
+
     /// Whether `terminal`'s pane is in sight: in the tab shown, in the window that has
     /// the focus.
     pub(super) fn seen(&self, terminal: TerminalId) -> bool {
@@ -916,18 +938,29 @@ impl App {
     /// session's while the window shows several.
     pub(super) fn retitle(&mut self) {
         let shown = self.tabs.get(self.selected);
-        let title = match shown {
-            None => "Caret".to_owned(),
-            Some(tab) if self.grouped() => {
-                format!("{} · {}", self.session_label(tab.session), tab.label())
-            }
+        let (title, page_title, page_subtitle) = match shown {
+            None => ("Caret".to_owned(), None, None),
+            Some(tab) if self.grouped() => (
+                format!("{} · {}", self.session_label(tab.session), tab.label()),
+                Some(tab.label().to_owned()),
+                Some(self.session_label(tab.session)),
+            ),
             Some(tab) => match self.session_names.get(&tab.session) {
-                Some(name) => format!("{name} — {}", tab.label()),
-                None => tab.label().to_owned(),
+                Some(name) => (
+                    format!("{name} — {}", tab.label()),
+                    Some(tab.label().to_owned()),
+                    Some(name.clone()),
+                ),
+                None => (tab.label().to_owned(), Some(tab.label().to_owned()), None),
             },
         };
-        if title != self.chrome.title {
+        if title != self.chrome.title
+            || page_title != self.chrome.page_title
+            || page_subtitle != self.chrome.page_subtitle
+        {
             self.chrome.title = title;
+            self.chrome.page_title = page_title;
+            self.chrome.page_subtitle = page_subtitle;
             self.changed();
         }
         let (labels, selected) = if self.grouped() {
@@ -942,11 +975,27 @@ impl App {
             let labels = self
                 .tabs
                 .iter()
-                .map(|tab| TabLabel {
-                    title: tab.label().to_owned(),
-                    attention: tab.attention,
-                    busy: tab.busy(),
-                    session: None,
+                .map(|tab| {
+                    let title = tab.label().to_owned();
+                    let panes = u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
+                    let tooltip = if panes > 1 {
+                        let pane_text = ngettext_f(
+                            "{count} pane",
+                            "{count} panes",
+                            panes,
+                            &[("count", &panes.to_string())],
+                        );
+                        format!("{title} ({pane_text})")
+                    } else {
+                        title.clone()
+                    };
+                    TabLabel {
+                        title,
+                        tooltip,
+                        attention: tab.attention,
+                        busy: tab.busy(),
+                        session: None,
+                    }
                 })
                 .collect();
             (labels, self.selected)

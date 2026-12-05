@@ -214,8 +214,8 @@ impl Shortcut {
     fn accelerator(self) -> String {
         let mut written = String::new();
         for (held, name) in [
-            (self.shift, "<Shift>"),
             (self.ctrl, "<Control>"),
+            (self.shift, "<Shift>"),
             (self.alt, "<Alt>"),
         ] {
             if held {
@@ -365,14 +365,14 @@ mod tests {
     #[test]
     fn an_action_s_keys_are_written_as_the_toolkit_reads_accelerators() {
         let shortcuts = Shortcuts::new(&HashMap::new(), []);
-        assert_eq!(shortcuts.accelerators(Action::Copy), ["<Shift><Control>c"]);
+        assert_eq!(shortcuts.accelerators(Action::Copy), ["<Control><Shift>c"]);
         assert_eq!(
             shortcuts.accelerators(Action::NextTab),
             ["<Control>Next", "<Control>Tab"]
         );
         assert_eq!(
             shortcuts.accelerators(Action::PreviousTab),
-            ["<Control>Prior", "<Shift><Control>Tab"]
+            ["<Control>Prior", "<Control><Shift>Tab"]
         );
         assert_eq!(shortcuts.accelerators(Action::Fullscreen), ["F11"]);
         assert_eq!(

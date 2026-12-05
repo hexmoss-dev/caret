@@ -15,23 +15,27 @@ impl App {
     /// Offers `text` as the clipboard, or as the primary selection.
     pub(super) fn copy(&self, text: String, primary: bool) {
         if primary {
-            self.display.copy_primary(text);
+            if let Some(display) = self.display() {
+                display.copy_primary(text);
+            }
         } else {
-            self.display.copy(text);
+            self.ui.copy_text(text);
         }
     }
 
     /// Reads the clipboard, or the primary selection, and types it.
     pub(super) fn paste(&self, primary: bool) {
-        let done = self.deferred(|app: &mut App, text: Option<String>| {
-            if let Some(text) = text {
-                app.pasted(text.as_bytes());
-            }
-        });
         if primary {
-            self.display.read_primary_text(done);
+            let done = self.deferred(|app: &mut App, text: Option<String>| {
+                if let Some(text) = text {
+                    app.pasted(text.as_bytes());
+                }
+            });
+            if let Some(display) = self.display() {
+                display.read_primary_text(done);
+            }
         } else {
-            self.display.read_clipboard_text(done);
+            self.ui.read_clipboard_text(super::view::Message::Pasted);
         }
     }
 

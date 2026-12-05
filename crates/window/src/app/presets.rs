@@ -58,7 +58,7 @@ impl App {
             .collect();
         let save = self
             .tab_is_split()
-            .then(|| item(&gettext("Save Layout as Preset…"), Choice::SavePreset, true));
+            .then(|| item(&gettext("Save Layout as Preset"), Choice::SavePreset, true));
         let sections = vec![presets, save.into_iter().collect()];
         let mut item = item(&gettext("Presets"), Choice::Title, true);
         item.0.submenu = Some(sections);
@@ -221,13 +221,36 @@ impl App {
 
     /// Asks for a name to save the tab's layout under.
     pub(super) fn ask_preset_name(&mut self) {
-        let dialog = Dialog::asking(
+        let mut dialog = Dialog::asking(
             &gettext("Save Layout as Preset"),
             &gettext("Each pane keeps its directory and the program running in it."),
             [&gettext("Cancel"), &gettext("Save")],
             "",
         );
+        dialog.field_label = gettext("Name");
+        dialog.placeholder = gettext("dev");
+        dialog.require_field = true;
         self.confirm(dialog, super::confirm::Confirm::SavePreset);
+    }
+
+    /// Validates a draft preset name for live inline error display.
+    pub(super) fn validate_preset_name(&self, raw: &str) -> Option<String> {
+        let name = raw.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if !config::valid_preset_name(name) {
+            return Some(gettext(
+                "A preset name cannot start with a dot or contain a slash",
+            ));
+        }
+        let in_use = self.config.presets.iter().any(|preset| preset.name == name)
+            || self
+                .config
+                .wrong_presets
+                .iter()
+                .any(|(wrong, _)| wrong == name);
+        in_use.then(|| gettext_f("There is already a preset “{name}”", &[("name", name)]))
     }
 
     /// Asks what the panes of the tab shown run, to save them under `name`.

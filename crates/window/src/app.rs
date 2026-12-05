@@ -19,8 +19,8 @@ use caret_protocol::{
 };
 use gettextrs::gettext;
 use meridian_toolkit::{
-    About, AccessHandle, Cursor, CursorHandle, Display, ImeHandle, Keystroke, Modifiers as Held,
-    Program, Sender,
+    About, AccessHandle, Cursor, CursorHandle, Display, FrameSink, ImeHandle, Keystroke,
+    Modifiers as Held, Program, Sender, WindowGeometry,
 };
 
 use crate::atlas::Atlas;
@@ -79,6 +79,7 @@ mod control;
 mod gliding;
 mod menus;
 mod pointer;
+mod preferences;
 mod presets;
 mod screen_reader;
 mod scroll_bars;
@@ -90,6 +91,9 @@ mod text_input;
 mod toast;
 mod touch;
 mod view;
+
+#[cfg(test)]
+mod tests;
 
 /// A question the window is waiting for the answer to.
 enum Asked {
@@ -107,8 +111,16 @@ enum Asked {
     NewMenu((f32, f32)),
     /// The sessions, to say at the start how many are detached.
     DetachedHint,
+    /// The sessions, to refresh the toolbar detached indicator without showing a toast.
+    DetachedCount,
     /// How many programs run in these detached sessions, to ask before closing them.
     CloseDetached(Vec<SessionId>),
+    /// How many programs run in these selected sessions, to ask before closing them.
+    CloseSelected(Vec<SessionId>),
+    /// What programs run in this session, to show before closing it.
+    CloseSession(SessionId),
+    /// What programs run in this session, to display in the Sessions dialog.
+    SessionPrograms(SessionId),
     /// A tab, opened at this size, and the preset it is to take.
     Tab(Size, Option<Box<presets::Arrival>>),
     /// Where to start the panes of this preset.
@@ -143,10 +155,49 @@ enum Asked {
     ClosingShared,
     /// The link where the terminal's menu opens, at this point of the window.
     Menu((f32, f32)),
-    /// The sessions, to show those no window shows.
-    Reattach,
-    /// The sessions, to list in a menu.
+    /// The sessions, to list in the Sessions dialog.
     SessionList,
+}
+
+/// The window's display and rendering backend: live Vulkan + Wayland in production,
+/// or an in-memory frame recorder in headless tests.
+enum Backend {
+    Live(Box<LiveBackend>),
+    #[cfg(test)]
+    Headless(HeadlessBackend),
+}
+
+impl Backend {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "test builds also have a Headless backend"
+        )
+    )]
+    fn live_mut(&mut self) -> Option<&mut LiveBackend> {
+        match self {
+            Self::Live(live) => Some(live),
+            #[cfg(test)]
+            Self::Headless(_) => None,
+        }
+    }
+}
+
+struct LiveBackend {
+    /// Ends first, letting go of its device.
+    render: RenderThread,
+    presenter: Presenter,
+    releaser: Releaser,
+    /// Where a render thread tells the window of its frames.
+    render_told: told::Sender<Rendered>,
+    display: Display,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct HeadlessBackend {
+    pub frames: Vec<(Job, Target)>,
 }
 
 #[expect(
@@ -155,15 +206,10 @@ enum Asked {
 )]
 pub(crate) struct App {
     /// Ends first, letting go of its device.
-    render: RenderThread,
-    presenter: Presenter,
-    releaser: Releaser,
-    /// Where a render thread tells the window of its frames.
-    render_told: told::Sender<Rendered>,
+    backend: Backend,
     /// The window itself, for what is left until later to reach it.
     me: Weak<RefCell<App>>,
     ui: Sender<view::Message>,
-    display: Display,
     /// What the loop follows for the window for as long as it is open.
     sources: Vec<meridian_loop::Source>,
     server: connection::Connection,
@@ -175,6 +221,8 @@ pub(crate) struct App {
     session_names: HashMap<SessionId, String>,
     /// The colours the user gave sessions, by their place among those there are.
     session_colors: HashMap<SessionId, u8>,
+    /// Last known `(tabs, panes)` counts for sessions listed by the server.
+    session_counts: HashMap<SessionId, (u32, u32)>,
     /// The key of each session's tab shown last, to show again when the session is.
     last_tabs: HashMap<SessionId, TerminalId>,
     /// The session whose tabs the menu open lists.
@@ -207,6 +255,10 @@ pub(crate) struct App {
     searches: u32,
     /// What the dialog open asks to confirm.
     confirming: Option<confirm::Confirm>,
+    /// Re-open the Sessions dialog when the current confirmation/rename dialog closes.
+    return_to_sessions: bool,
+    /// Re-open Preferences when the current confirmation dialog closes.
+    return_to_preferences: bool,
     /// Counts the commands started, so that a command's timer marks only its own.
     commands: u32,
     /// The window is about to close once its tabs say whether programs run in them.
@@ -241,6 +293,10 @@ pub(crate) struct App {
     touch: touch::Touch,
     /// The terminals have the keys.
     focused: bool,
+    /// The compositor suspended the window (minimized or off-workspace).
+    suspended: bool,
+    /// The desktop's accent colour, packed as `#rrggbbaa`.
+    accent: u32,
     /// Something changed since the last frame was drawn.
     dirty: bool,
     /// The timer that ends a scroll left between two rows.
@@ -271,8 +327,15 @@ pub(crate) struct App {
     access: AccessHandle,
     /// The views were asked to be made again, and have not been since.
     change_sent: bool,
-    /// How the compositor showed the window when the views were last made.
-    window_told: Cell<Option<view::Shown>>,
+    /// The display scale last sent from view description.
+    scale_told: Cell<Option<f32>>,
+    /// The session accent colour last sent from view description.
+    accent_told: Cell<Option<u32>>,
+    /// The session dark/light scheme last sent from view description while following system.
+    scheme_told: Cell<Option<bool>>,
+    #[cfg(test)]
+    /// The style scheme last received in `body(cx)`, for verifying live toolkit restyling.
+    pub(super) drawn_scheme: Cell<Option<meridian_toolkit::style::Scheme>>,
     /// The tab, or session, last brought into sight on the toolbar.
     tab_revealed: Cell<Option<usize>>,
     /// Where among the tabs on the toolbar the one dragged would go.
@@ -316,6 +379,11 @@ pub fn run(start: Start) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let initial_shortcuts = Shortcuts::new(
+        &config.keys,
+        config.presets.iter().map(|preset| preset.shortcut),
+    );
+    let documented = shortcut_list::sections_for(&config, &initial_shortcuts);
     let (width, height) = window_state
         .size
         .unwrap_or_else(|| fitting(&fonts, DEFAULT_CELLS));
@@ -325,16 +393,8 @@ pub fn run(start: Start) -> ExitCode {
         .size(width, height)
         .min_size(360, 200)
         .maximized(window_state.maximized)
-        .about(About {
-            icon: crate::APP_ID.to_owned(),
-            name: "Caret".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            developer: "sachesi".to_owned(),
-            website: Some(WEBSITE.to_owned()),
-            issues: Some(format!("{WEBSITE}/issues")),
-            license: "GPL-3.0-or-later".to_owned(),
-            copyright: String::new(),
-        })
+        .shortcuts(documented)
+        .about(about_info())
         .multi_instance()
         .run_on(move |ui, display| {
             let (start, config, desktop, fonts, desktop_changed, window_state) =
@@ -350,6 +410,21 @@ pub fn run(start: Start) -> ExitCode {
                 }
             }
         })
+}
+
+/// Metadata shared between `Program::about` and the hidden-toolbar About dialog.
+pub(super) fn about_info() -> About {
+    About {
+        icon: crate::APP_ID.to_owned(),
+        name: "Caret".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        developer: "sachesi".to_owned(),
+        website: Some(WEBSITE.to_owned()),
+        issues: Some(format!("{WEBSITE}/issues")),
+        license: "GPL-3.0-or-later".to_owned(),
+        comments: gettext("Terminal multiplexer for Wayland"),
+        ..About::default()
+    }
 }
 
 /// The window's size in logical pixels that fits `columns` by `lines` cells of `fonts`
@@ -407,19 +482,22 @@ impl App {
         let (asked, first) = begin(&mut server, start);
         let app = Rc::new_cyclic(|me| {
             RefCell::new(Self {
-                render,
-                presenter: Presenter::new(display.frame_sink()),
-                releaser,
-                render_told,
+                backend: Backend::Live(Box::new(LiveBackend {
+                    render,
+                    presenter: Presenter::new(display.frame_sink()),
+                    releaser,
+                    render_told,
+                    display: display.clone(),
+                })),
                 me: me.clone(),
                 ui: ui.clone(),
-                display: display.clone(),
                 sources: Vec::new(),
                 server,
                 asked,
                 sessions: Vec::new(),
                 session_names: HashMap::new(),
                 session_colors: HashMap::new(),
+                session_counts: HashMap::new(),
                 last_tabs: HashMap::new(),
                 popup: None,
                 arriving: None,
@@ -436,6 +514,8 @@ impl App {
                 profile,
                 searches: 0,
                 confirming: None,
+                return_to_sessions: false,
+                return_to_preferences: false,
                 commands: 0,
                 closing: None,
                 fonts,
@@ -466,6 +546,8 @@ impl App {
                 pointer: pointer::Pointer::default(),
                 touch: touch::Touch::default(),
                 focused: false,
+                suspended: false,
+                accent: view::ACCENT,
                 dirty: true,
                 glide_rest: None,
                 rows_due: None,
@@ -482,7 +564,11 @@ impl App {
                 cursor: CursorHandle::new(Cursor::Text),
                 access: AccessHandle::new(),
                 change_sent: false,
-                window_told: Cell::new(None),
+                scale_told: Cell::new(None),
+                accent_told: Cell::new(None),
+                scheme_told: Cell::new(None),
+                #[cfg(test)]
+                drawn_scheme: Cell::new(None),
                 tab_revealed: Cell::new(None),
                 tab_over: None,
             })
@@ -517,7 +603,10 @@ impl App {
         window.follow(desktop_changed, move |desktop| {
             view::with(&me, |app| {
                 let before = app.style();
-                app.desktop = desktop;
+                app.desktop = Desktop {
+                    dark: app.scheme_told.get().unwrap_or(desktop.dark),
+                    ..desktop
+                };
                 app.restyle(&before);
                 app.restart_blink();
             });
@@ -588,6 +677,36 @@ impl App {
     /// Closes the window, the program with it.
     fn quit(&self) {
         self.ui.close();
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "test builds also have a Headless backend"
+        )
+    )]
+    pub(super) fn display(&self) -> Option<&Display> {
+        match &self.backend {
+            Backend::Live(live) => Some(&live.display),
+            #[cfg(test)]
+            Backend::Headless(_) => None,
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "test builds also have a Headless backend"
+        )
+    )]
+    pub(super) fn frame_sink(&self) -> Option<&FrameSink> {
+        match &self.backend {
+            Backend::Live(live) => Some(&live.presenter.sink),
+            #[cfg(test)]
+            Backend::Headless(_) => None,
+        }
     }
 }
 
@@ -796,9 +915,7 @@ impl App {
             Message::TabClosed { session, terminal } if self.sessions.contains(&session) => {
                 self.tab_closed(terminal);
             }
-            Message::SessionClosed { session } if self.sessions.contains(&session) => {
-                self.session_gone(session);
-            }
+            Message::SessionClosed { session } => self.session_closed(session),
             Message::DetachSession { session } if self.sessions.contains(&session) => {
                 self.detach_session(session);
             }
@@ -837,12 +954,20 @@ impl App {
         match *asked {
             Asked::Window(key) => self.tab_into_window(key, session),
             Asked::SessionHere => {
+                if self.grid_size.is_none() {
+                    self.server.send(&Request::CloseSession { session });
+                    return;
+                }
                 self.arrive(session);
                 self.sessions.push(session);
                 self.server.send(&Request::Attach { session });
                 self.open_tab_in(session, Command::default());
             }
             Asked::TabToSession(key) => {
+                if self.tab_of(key).is_none() {
+                    self.server.send(&Request::CloseSession { session });
+                    return;
+                }
                 self.sessions.push(session);
                 self.server.send(&Request::Attach { session });
                 self.move_tab_to(key, session, 0);
@@ -851,6 +976,7 @@ impl App {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per server question variant")]
     fn answered(&mut self, id: u32, answer: Answer) {
         match (self.asked.remove(&id), answer) {
             (Some(Asked::Session), Answer::Session { session }) => {
@@ -926,12 +1052,34 @@ impl App {
             (Some(Asked::DetachedHint), Answer::Sessions { sessions }) => {
                 self.hint_detached(&sessions);
             }
-            (Some(Asked::Reattach), Answer::Sessions { sessions }) => self.reattach(&sessions),
+            (Some(Asked::DetachedCount), Answer::Sessions { sessions }) => {
+                let count = sessions
+                    .iter()
+                    .filter(|session| session.clients == 0 && !session.tabs.is_empty())
+                    .count() as u32;
+                if self.chrome.detached != count {
+                    self.chrome.detached = count;
+                    self.changed();
+                }
+            }
             (Some(Asked::SessionList), Answer::SessionList { sessions }) => {
                 self.sessions_menu(&sessions);
             }
             (Some(Asked::CloseDetached(sessions)), Answer::Programs { count }) => {
                 self.confirm_close_detached(sessions, Some(count));
+            }
+            (Some(Asked::CloseSelected(sessions)), Answer::Programs { count }) => {
+                self.confirm_close_selected(sessions, Some(count));
+            }
+            (Some(Asked::CloseSession(session)), answer) => {
+                let programs = match &answer {
+                    Answer::ProgramNames { programs } => Some(programs.as_slice()),
+                    _ => None,
+                };
+                self.confirm_close_session(session, programs);
+            }
+            (Some(Asked::SessionPrograms(session)), Answer::ProgramNames { programs }) => {
+                self.session_programs(session, programs);
             }
             // The session may have closed before the server took the question up.
             (
@@ -941,7 +1089,8 @@ impl App {
                     | Asked::Link
                     | Asked::Pane
                     | Asked::Tab(..)
-                    | Asked::Arranged,
+                    | Asked::Arranged
+                    | Asked::SessionPrograms(_),
                 )
                 | None,
                 _,
@@ -950,6 +1099,30 @@ impl App {
                 tracing::error!("the server answered {answer:?}");
                 self.quit();
             }
+        }
+    }
+
+    /// Drops `session` from an open Sessions dialog and detaches its tabs if shown here.
+    fn session_closed(&mut self, session: SessionId) {
+        let was_detached_row = self.chrome.sessions.as_ref().is_some_and(|sheet| {
+            sheet.rows.iter().any(|row| {
+                row.session == session && row.placement == view::SessionPlacement::Detached
+            })
+        });
+        if let Some(sheet) = &mut self.chrome.sessions {
+            sheet.rows.retain(|row| row.session != session);
+            sheet.selected.remove(&session);
+            self.changed();
+        }
+        if was_detached_row {
+            self.chrome.detached = self.chrome.detached.saturating_sub(1);
+            self.changed();
+        }
+        if self.sessions.contains(&session) {
+            self.session_gone(session);
+        } else {
+            let id = self.server.ask(Question::Sessions);
+            self.asked.insert(id, Asked::DetachedCount);
         }
     }
 
@@ -995,6 +1168,7 @@ impl App {
             self.config.presets.iter().map(|preset| preset.shortcut),
         );
         self.restyle(&before);
+        self.sync_preferences_from_config();
         if old.wrong_presets != self.config.wrong_presets {
             self.tell_wrong_presets();
         }
@@ -1105,6 +1279,7 @@ impl App {
                 self.server.send(&Request::CloseSession { session });
             }
         }
+        self.server.finish();
         self.quit();
     }
 
@@ -1170,31 +1345,36 @@ impl App {
             .map_or((0, 0), |rect| (rect.x, rect.y))
     }
 
-    /// Takes how the compositor shows the window: at its scale, active or not, maximized
-    /// or full screen, and its size, kept for the next window while it floats.
-    fn window_changed(
-        &mut self,
-        scale: f32,
-        active: bool,
-        maximized: bool,
-        fullscreen: bool,
-        size: Option<(f32, f32)>,
-    ) {
-        let floating = !maximized && !fullscreen;
-        if floating && let Some((width, height)) = size {
-            self.floating_size = Some((width.round() as u32, height.round() as u32));
+    /// Takes how the compositor shows the window: active, maximized, full screen,
+    /// suspended, and its logical size, kept for the next window while it floats.
+    pub(super) fn geometry_changed(&mut self, geometry: &WindowGeometry) {
+        let state = geometry.state;
+        let floating = !state.maximized && !state.fullscreen;
+        if floating && geometry.width > 0.0 && geometry.height > 0.0 {
+            self.floating_size = Some((
+                geometry.width.round() as u32,
+                geometry.height.round() as u32,
+            ));
         }
-        if (self.chrome.maximized, self.chrome.fullscreen) != (maximized, fullscreen) {
-            self.chrome.maximized = maximized;
-            self.chrome.fullscreen = fullscreen;
+        if (self.chrome.maximized, self.chrome.fullscreen) != (state.maximized, state.fullscreen) {
+            self.chrome.maximized = state.maximized;
+            self.chrome.fullscreen = state.fullscreen;
             self.changed();
         }
-        if active != self.chrome.active {
-            self.chrome.active = active;
-            if active {
+        if state.active != self.chrome.active {
+            self.chrome.active = state.active;
+            if state.active {
                 self.attended();
             }
         }
+        if state.suspended != self.suspended {
+            self.suspended = state.suspended;
+            self.restart_blink();
+        }
+    }
+
+    /// Takes a change in display scale factor and re-rasterises glyphs at the new scale.
+    pub(super) fn scale_changed(&mut self, scale: f32) {
         let scale = scale.max(0.5);
         if (scale - self.scale).abs() > f32::EPSILON {
             self.scale = scale;
@@ -1202,6 +1382,24 @@ impl App {
             self.fit();
             self.dirty = true;
             self.draw();
+        }
+    }
+
+    /// Takes the desktop session's accent colour, packed as `#rrggbbaa`.
+    pub(super) fn accent_changed(&mut self, accent: u32) {
+        if self.accent != accent {
+            self.accent = accent;
+            self.dirty = true;
+            self.draw();
+        }
+    }
+
+    /// Takes the desktop session's dark/light scheme while `color-scheme = "system"`.
+    pub(super) fn scheme_changed(&mut self, dark: bool) {
+        if self.config.color_scheme == config::ColorScheme::System && self.desktop.dark != dark {
+            let before = self.style();
+            self.desktop.dark = dark;
+            self.restyle(&before);
         }
     }
 
@@ -1277,16 +1475,19 @@ impl App {
 
     /// What the render thread says of the frames it draws.
     fn rendered(&mut self, rendered: Rendered) {
+        let Some(live) = self.backend.live_mut() else {
+            return;
+        };
         match rendered {
             Rendered::Images { generation, images } => {
-                if let Err(error) = self.presenter.take_images(generation, images) {
+                if let Err(error) = live.presenter.take_images(generation, images) {
                     self.render_failed(&error.to_string());
                 }
             }
             Rendered::Frame { generation, drawn } => {
                 let shown =
-                    self.presenter
-                        .present(generation, drawn, &self.releaser, &self.render_told);
+                    live.presenter
+                        .present(generation, drawn, &live.releaser, &live.render_told);
                 match shown {
                     Ok(Shown::Ready) => self.frame_done(),
                     Ok(Shown::Waits) => {}
@@ -1295,7 +1496,7 @@ impl App {
             }
             Rendered::Unchanged => self.frame_done(),
             Rendered::Released { generation, image } => {
-                if self.presenter.released(generation, image) {
+                if live.presenter.released(generation, image) {
                     self.frame_done();
                 }
             }
@@ -1327,9 +1528,12 @@ impl App {
         {
             return false;
         }
+        let Some(live) = self.backend.live_mut() else {
+            return false;
+        };
         tracing::warn!("drawing the window: {error}; starting again on a new device");
-        self.render.stop();
-        let feedback = self.display.dmabuf_feedback();
+        live.render.stop();
+        let feedback = live.display.dmabuf_feedback();
         let modifiers: Vec<u64> = feedback
             .iter()
             .flat_map(|feedback| &feedback.tranches)
@@ -1345,15 +1549,15 @@ impl App {
             }
         };
         let spawned =
-            RenderThread::spawn(gpu, self.render_told.clone(), self.presenter.generation());
-        self.render = match spawned {
+            RenderThread::spawn(gpu, live.render_told.clone(), live.presenter.generation());
+        live.render = match spawned {
             Ok(render) => render,
             Err(error) => {
                 tracing::error!("starting to draw again: {error}");
                 return false;
             }
         };
-        self.releaser = self.render.releaser();
+        live.releaser = live.render.releaser();
         self.render_renewed = Some(Instant::now());
         // The new device has none of the glyphs or rows the last one was sent.
         self.atlas = self.atlas.next();
@@ -1415,7 +1619,14 @@ impl App {
             height: surface_height,
             built: started.elapsed(),
         };
-        self.render.draw(job, target);
+        match &mut self.backend {
+            Backend::Live(live) => live.render.draw(job, target),
+            #[cfg(test)]
+            Backend::Headless(headless) => {
+                headless.frames.push((job, target));
+                self.waiting = false;
+            }
+        }
         // Drawn, so ready for the next.
         self.ask_frame();
         self.tell_reader();
@@ -1487,7 +1698,7 @@ impl App {
         }
         self.shown_session()
             .and_then(|session| self.session_color(session))
-            .unwrap_or(view::ACCENT)
+            .unwrap_or(self.accent)
     }
 
     /// A line along the middle of each divider between the panes shown, stronger along the
@@ -1730,22 +1941,5 @@ impl App {
         }
         self.dirty = true;
         self.draw();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_program_an_update_replaced_is_started_from_its_path() {
-        assert_eq!(
-            on_disk(PathBuf::from("/usr/bin/caret (deleted)")),
-            PathBuf::from("/usr/bin/caret")
-        );
-        assert_eq!(
-            on_disk(PathBuf::from("/usr/bin/caret")),
-            PathBuf::from("/usr/bin/caret")
-        );
     }
 }
