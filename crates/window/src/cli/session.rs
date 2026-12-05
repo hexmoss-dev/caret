@@ -1,5 +1,6 @@
 //! `caret session`: what the session list does, from a shell.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::os::unix::ffi::OsStringExt as _;
@@ -19,6 +20,9 @@ use crate::config::Config;
 
 /// The first protocol version with what these commands ask beyond listing.
 const SESSION_COMMANDS: u16 = 5;
+
+/// The first protocol version with close protection on tabs.
+const PROTECT_TABS: u16 = 7;
 
 /// The first tab's size until something shows it.
 const DETACHED_SIZE: Size = Size {
@@ -108,7 +112,7 @@ impl From<String> for Failure {
 enum Done {
     /// Nothing to say.
     Quiet,
-    Listed(Vec<SessionEntry>),
+    Listed(Vec<SessionEntry>, BTreeSet<(SessionId, TerminalId)>),
     Started(SessionId),
 }
 
@@ -138,8 +142,10 @@ fn print_done(done: &Done, as_json: bool) {
     match (done, as_json) {
         (Done::Quiet, true) => println!("{}", json::ok(&[])),
         (Done::Quiet, false) => {}
-        (Done::Listed(sessions), true) => println!("{}", json::ok(&[json::sessions(sessions)])),
-        (Done::Listed(sessions), false) => print!("{}", listing(sessions)),
+        (Done::Listed(sessions, protected), true) => {
+            println!("{}", json::ok(&[json::sessions(sessions, protected)]));
+        }
+        (Done::Listed(sessions, protected), false) => print!("{}", listing(sessions, protected)),
         (Done::Started(session), true) => {
             println!("{}", json::ok(&[format!("\"session\":{}", session.0)]));
         }
@@ -150,7 +156,10 @@ fn print_done(done: &Done, as_json: bool) {
 fn act(command: SessionCommand) -> Result<Done, Failure> {
     let as_json = command.json;
     let Some(verb) = command.verb else {
-        return Ok(Done::Listed(Server::connect()?.sessions()?));
+        let mut server = Server::connect()?;
+        let protected = server.protected_tabs()?;
+        let sessions = server.sessions()?;
+        return Ok(Done::Listed(sessions, protected));
     };
     let mut server = Server::connect()?;
     match verb {
@@ -177,6 +186,25 @@ fn act(command: SessionCommand) -> Result<Done, Failure> {
         } => Ok(Done::Started(server.start(name, directory, command)?)),
         SessionVerb::Close { session, force } => {
             let session = server.target(session.as_deref())?;
+            let protected = server
+                .protected_tabs()?
+                .into_iter()
+                .filter(|&(listed, _)| listed == session)
+                .count();
+            if protected > 0 {
+                let message = if protected == 1 {
+                    format!(
+                        "session {} has a protected tab: unprotect it before closing",
+                        session.0
+                    )
+                } else {
+                    format!(
+                        "session {} has {protected} protected tabs: unprotect them before closing",
+                        session.0
+                    )
+                };
+                return Err(Failure::Failed(message));
+            }
             if !force {
                 let running = server.programs(session)?;
                 if !running.is_empty() {
@@ -322,6 +350,16 @@ impl Server {
         }
     }
 
+    fn protected_tabs(&mut self) -> Result<BTreeSet<(SessionId, TerminalId)>, String> {
+        if self.version < PROTECT_TABS {
+            return Ok(BTreeSet::new());
+        }
+        match self.ask(Question::ProtectedTabs)? {
+            Answer::ProtectedTabs { tabs } => Ok(tabs.into_iter().collect()),
+            other => Err(format!("the server answered {other:?}")),
+        }
+    }
+
     /// Asks the window `terminal` was last typed in from to show `session` too.
     fn show_in_window(&mut self, terminal: TerminalId, session: SessionId) -> Result<(), String> {
         if self.version < 2 {
@@ -388,7 +426,7 @@ fn only_detached(sessions: &[SessionEntry]) -> Result<SessionId, Failure> {
 
 /// A line for each session: its number, name, tabs and panes, whether a window shows it,
 /// and its first tab's title.
-fn listing(sessions: &[SessionEntry]) -> String {
+fn listing(sessions: &[SessionEntry], protected: &BTreeSet<(SessionId, TerminalId)>) -> String {
     let mut listing = String::new();
     for entry in sessions {
         let count =
@@ -399,6 +437,16 @@ fn listing(sessions: &[SessionEntry]) -> String {
                 .filter(|name| !name.is_empty())
                 .unwrap_or(&tab.title)
         });
+        let is_protected = entry
+            .tabs
+            .iter()
+            .any(|tab| protected.contains(&(entry.session, tab.terminal)));
+        let state = match (entry.clients > 0, is_protected) {
+            (true, true) => "shown, protected",
+            (true, false) => "shown",
+            (false, true) => "detached, protected",
+            (false, false) => "detached",
+        };
         let _ = writeln!(
             listing,
             "{:>4}  {:<12}  {}, {}  {}  {}",
@@ -406,11 +454,7 @@ fn listing(sessions: &[SessionEntry]) -> String {
             entry.name.as_deref().unwrap_or("-"),
             count(entry.tabs.len(), "tab", "tabs"),
             count(entry.panes as usize, "pane", "panes"),
-            if entry.clients > 0 {
-                "shown"
-            } else {
-                "detached"
-            },
+            state,
             title,
         );
     }
@@ -483,11 +527,20 @@ mod tests {
 
     #[test]
     fn the_listing_says_what_a_session_holds() {
-        let listed = listing(&[entry(3, Some("build"), 1, 2), entry(4, None, 0, 1)]);
+        let listed = listing(
+            &[entry(3, Some("build"), 1, 2), entry(4, None, 0, 1)],
+            &BTreeSet::new(),
+        );
         assert_eq!(
             listed,
             "   3  build         2 tabs, 2 panes  shown  zsh\n   \
              4  -             1 tab, 1 pane  detached  zsh\n"
+        );
+        let protected = BTreeSet::from([(SessionId(4), TerminalId(40))]);
+        let listed = listing(&[entry(4, None, 0, 1)], &protected);
+        assert_eq!(
+            listed,
+            "   4  -             1 tab, 1 pane  detached, protected  zsh\n"
         );
     }
 }

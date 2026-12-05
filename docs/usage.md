@@ -81,6 +81,13 @@ the shell in the foreground, a program the tab was started with in place of the 
 job the shell stopped or runs in the background. A tab opened into a toolbox or distrobox
 container counts as its shell there.
 
+Protect Tab in the tab's context menu, the main menu, or Ctrl+Shift+P marks a tab as
+protected from closing. A protected tab hides its close button, shows a lock indicator,
+and refuses tab, pane, and session close actions until you unprotect it (natural program
+exits still close the tab). Any session containing a protected tab is automatically
+protected as well; closing a window that would end a protected tab warns and offers only
+Cancel and Detach.
+
 ## Panes
 
 Ctrl+Shift+E splits the pane with a new one to its right, Ctrl+Shift+O with one below,
@@ -113,7 +120,9 @@ program running, with several sessions or with a named one asks first, and offer
 instead.
 
 Sessions in the main menu (Ctrl+Shift+S) lists them by where they are: in this window, in
-others, or detached, with a filter field at the top and New Session at the bottom. A click
+others, or detached, with New Session at the bottom. Typing directly, or pressing Ctrl+F
+or the Find shortcut (Ctrl+Shift+F), reveals a filter field at the top; Escape closes and
+clears it. A click
 or Enter adds a session to the window and shows it; `session-list-click = "replace"` has it
 take the place of the shown session, which keeps running. Middle-clicking a row opens that
 session in a new window. Each row provides inline Rename, Detach (when attached here), and
@@ -140,7 +149,9 @@ The rest of what the list does has a command too, for scripts and for a shell ov
 `new` starts its first tab at 80 by 24 until something shows it. A program it cannot start
 says so in that tab, and the session stays. `close` refuses while a program runs, and says
 which, unless given `--force`; a shell waiting at its prompt does not count, but the shell
-running this command is not waiting. Without a session, `rename`, `detach` and `close` act
+running this command is not waiting. `close` also refuses if the session has any protected
+tab, even with `--force`, until those tabs are unprotected (in the text client, control
+mode's Shift+P toggles protection). Without a session, `rename`, `detach` and `close` act
 on the one they run in.
 
 `-j` gives any of these answers in JSON, with `"ok": true` and what was asked for, or

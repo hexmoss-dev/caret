@@ -87,6 +87,8 @@ pub enum Confirm {
     },
     /// Closing the window, which leaves running the sessions other clients show.
     CloseWindow(Vec<SessionId>),
+    /// Closing the window is blocked by protected tabs; only detaching is offered.
+    DetachOnlyWindow,
     Paste {
         terminal: TerminalId,
         text: Vec<u8>,
@@ -217,6 +219,10 @@ impl App {
                 closing_window = true;
                 self.end_keeping(false, &shown_elsewhere);
             }
+            Some(Confirm::DetachOnlyWindow) if accepted => {
+                closing_window = true;
+                self.end(true);
+            }
             Some(Confirm::Paste { terminal, text }) if accepted => {
                 self.server
                     .input(terminal, &encode::paste(&text, false), true);
@@ -317,6 +323,13 @@ impl App {
     /// Closes `session`'s tabs and ends their programs, asking first with running programs
     /// and a Detach escape when attached.
     pub(super) fn close_session(&mut self, session: SessionId) {
+        if self.session_is_protected(session) {
+            self.return_to_sessions = false;
+            self.toast(gettext(
+                "This session has a protected tab. Unprotect it before closing.",
+            ));
+            return;
+        }
         if self.server.version < 5 {
             self.confirm_close_session(session, None);
             return;
@@ -360,22 +373,61 @@ impl App {
         self.session_counts.get(&session).copied()
     }
 
+    /// Filters out protected sessions, counting skipped ones and warning if none remain.
+    fn partition_closable_sessions(
+        &mut self,
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    ) -> Option<(Vec<SessionId>, u32)> {
+        let mut closable = Vec::with_capacity(sessions.len());
+        let mut skipped = skipped_protected;
+        for session in sessions {
+            if self.session_is_protected(session) {
+                skipped = skipped.saturating_add(1);
+            } else {
+                closable.push(session);
+            }
+        }
+        if closable.is_empty() {
+            self.return_to_sessions = false;
+            if skipped > 0 {
+                self.toast(gettext(
+                    "Protected sessions cannot be closed. Unprotect their tabs first.",
+                ));
+            }
+            return None;
+        }
+        Some((closable, skipped))
+    }
+
     /// Asks before ending the detached `sessions`, with how many programs run in them if the
-    /// server can tell.
-    pub(super) fn close_detached(&mut self, sessions: Vec<SessionId>) {
+    /// server can tell. Protected sessions are skipped.
+    pub(super) fn close_detached(&mut self, sessions: Vec<SessionId>, skipped_protected: u32) {
+        let Some((closable, skipped)) =
+            self.partition_closable_sessions(sessions, skipped_protected)
+        else {
+            return;
+        };
         if self.server.version < 3 {
-            self.confirm_close_detached(sessions, None);
+            self.confirm_close_detached(closable, skipped, None);
             return;
         }
         let id = self.server.ask(Question::Programs {
-            sessions: sessions.clone(),
+            sessions: closable.clone(),
         });
-        self.asked.insert(id, Asked::CloseDetached(sessions));
+        self.asked.insert(
+            id,
+            Asked::CloseDetached {
+                sessions: closable,
+                skipped_protected: skipped,
+            },
+        );
     }
 
     pub(super) fn confirm_close_detached(
         &mut self,
         sessions: Vec<SessionId>,
+        skipped_protected: u32,
         programs: Option<u32>,
     ) {
         let count = sessions.len() as u32;
@@ -385,18 +437,7 @@ impl App {
             count,
             &[("count", &count.to_string())],
         );
-        let body = match programs.filter(|&programs| programs > 0) {
-            Some(programs) => {
-                let running = ngettext_f(
-                    "{count} program in them will be stopped.",
-                    "{count} programs in them will be stopped.",
-                    programs,
-                    &[("count", &programs.to_string())],
-                );
-                format!("{ending} {running}")
-            }
-            None => ending,
-        };
+        let body = bulk_close_body(ending, programs, skipped_protected);
         let dialog = Dialog::new(
             &gettext("Close All Detached?"),
             &body,
@@ -406,29 +447,41 @@ impl App {
     }
 
     /// Asks before ending the selected `sessions`, with how many programs run in them if the
-    /// server can tell.
-    pub(super) fn close_selected_sessions(&mut self, sessions: Vec<SessionId>) {
-        if sessions.is_empty() {
-            self.return_to_sessions = false;
+    /// server can tell. Protected sessions are skipped.
+    pub(super) fn close_selected_sessions(
+        &mut self,
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    ) {
+        let Some((closable, skipped)) =
+            self.partition_closable_sessions(sessions, skipped_protected)
+        else {
             return;
-        }
-        if sessions.len() == 1 {
-            self.close_session(sessions[0]);
+        };
+        if closable.len() == 1 && skipped == 0 {
+            self.close_session(closable[0]);
             return;
         }
         if self.server.version < 3 {
-            self.confirm_close_selected(sessions, None);
+            self.confirm_close_selected(closable, skipped, None);
             return;
         }
         let id = self.server.ask(Question::Programs {
-            sessions: sessions.clone(),
+            sessions: closable.clone(),
         });
-        self.asked.insert(id, Asked::CloseSelected(sessions));
+        self.asked.insert(
+            id,
+            Asked::CloseSelected {
+                sessions: closable,
+                skipped_protected: skipped,
+            },
+        );
     }
 
     pub(super) fn confirm_close_selected(
         &mut self,
         sessions: Vec<SessionId>,
+        skipped_protected: u32,
         programs: Option<u32>,
     ) {
         let count = sessions.len() as u32;
@@ -438,24 +491,26 @@ impl App {
             count,
             &[("count", &count.to_string())],
         );
-        let body = match programs.filter(|&programs| programs > 0) {
-            Some(programs) => {
-                let running = ngettext_f(
-                    "{count} program in them will be stopped.",
-                    "{count} programs in them will be stopped.",
-                    programs,
-                    &[("count", &programs.to_string())],
-                );
-                format!("{ending} {running}")
-            }
-            None => ending,
-        };
+        let body = bulk_close_body(ending, programs, skipped_protected);
         let dialog = Dialog::new(
             &gettext("Close Selected Sessions?"),
             &body,
             [&gettext("Cancel"), &gettext("Close Selected")],
         );
         self.confirm(dialog, Confirm::CloseSessions(sessions));
+    }
+
+    /// Dismisses any pending close prompt for a tab or pane that became protected.
+    pub(super) fn cancel_protected_close(&mut self, tab_key: TerminalId) {
+        let matches = match self.confirming {
+            Some(Confirm::CloseTab { terminal, .. } | Confirm::ClosePane { terminal, .. }) => {
+                self.tab_of(terminal) == self.tab_of(tab_key)
+            }
+            _ => false,
+        };
+        if matches {
+            self.respond(false);
+        }
     }
 
     /// Closes a dialog about `terminal`, which has gone.
@@ -483,6 +538,12 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
+        if tab.protected {
+            self.toast(gettext(
+                "This tab is protected. Unprotect it before closing.",
+            ));
+            return;
+        }
         let (key, panes) = (tab.key, tab.root.panes());
         if self.closing_tabs.iter().any(|closing| closing.key == key) {
             return;
@@ -523,6 +584,9 @@ impl App {
         let Some(index) = self.tab_of(key) else {
             return;
         };
+        if self.tabs[index].protected {
+            return;
+        }
         let session = self.tabs[index].session;
         let panes = self.tabs[index].panes.len() as u32;
         let last_of_named = self
@@ -584,6 +648,15 @@ impl App {
 
     /// Closes `terminal`'s pane, asking first if a program runs in it.
     pub(super) fn close_pane(&mut self, terminal: TerminalId) {
+        if self
+            .tab_of(terminal)
+            .is_some_and(|index| self.tabs[index].protected)
+        {
+            self.toast(gettext(
+                "This tab is protected. Unprotect it before closing.",
+            ));
+            return;
+        }
         let id = self.server.ask(Question::Busy { terminal });
         self.asked.insert(id, Asked::Busy(terminal));
     }
@@ -593,6 +666,9 @@ impl App {
             self.end_pane(terminal);
             return;
         };
+        if self.tabs[index].protected {
+            return;
+        }
         let alone = self.tabs[index].panes.len() == 1;
         let session = self.tabs[index].session;
         let last_of_named = alone
@@ -749,6 +825,31 @@ impl App {
             .copied()
             .filter(|session| !shown_elsewhere.contains(session))
             .collect();
+        let protected_tabs = u32::try_from(
+            self.tabs
+                .iter()
+                .filter(|tab| ending.contains(&tab.session) && tab.protected)
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
+        if protected_tabs > 0 {
+            let heading = ngettext_f(
+                "Protected Tab Open",
+                "Protected Tabs Open",
+                protected_tabs,
+                &[],
+            );
+            let body = ngettext_f(
+                "{count} protected tab prevents closing this window. Detach to keep it running, or unprotect the tab first.",
+                "{count} protected tabs prevent closing this window. Detach to keep them running, or unprotect the tabs first.",
+                protected_tabs,
+                &[("count", &protected_tabs.to_string())],
+            );
+            let mut dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &gettext("Detach")]);
+            dialog.appearance = Appearance::Suggested;
+            self.confirm(dialog, Confirm::DetachOnlyWindow);
+            return;
+        }
         let busy = closing
             .busy
             .iter()
@@ -849,6 +950,34 @@ fn close_session_body(name: &str, summary: Option<&str>, programs: Option<&[Stri
             &[("session", name)],
         ),
     }
+}
+
+/// Formats the body of a bulk session close dialog with optional running-program and
+/// skipped-protected counts.
+fn bulk_close_body(ending: String, programs: Option<u32>, skipped_protected: u32) -> String {
+    let mut body = match programs.filter(|&programs| programs > 0) {
+        Some(programs) => {
+            let running = ngettext_f(
+                "{count} program in them will be stopped.",
+                "{count} programs in them will be stopped.",
+                programs,
+                &[("count", &programs.to_string())],
+            );
+            format!("{ending} {running}")
+        }
+        None => ending,
+    };
+    if skipped_protected > 0 {
+        let kept = ngettext_f(
+            "{count} protected session will stay open.",
+            "{count} protected sessions will stay open.",
+            skipped_protected,
+            &[("count", &skipped_protected.to_string())],
+        );
+        body.push(' ');
+        body.push_str(&kept);
+    }
+    body
 }
 
 /// Formats the Close Window alert body, returning `None` when closing needs no confirmation.

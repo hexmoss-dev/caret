@@ -1,8 +1,9 @@
 //! JSON for scripts, of which Caret only ever writes.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use caret_protocol::SessionEntry;
+use caret_protocol::{SessionEntry, SessionId, TerminalId};
 
 /// `text` as a JSON string.
 pub fn quoted(text: &str) -> String {
@@ -44,18 +45,29 @@ pub fn error(text: &str) -> String {
     format!("{{\"ok\":false,\"error\":{}}}", quoted(text))
 }
 
-pub fn sessions(sessions: &[SessionEntry]) -> String {
-    let rows: Vec<String> = sessions.iter().map(session).collect();
+pub fn sessions(
+    sessions: &[SessionEntry],
+    protected: &BTreeSet<(SessionId, TerminalId)>,
+) -> String {
+    let rows: Vec<String> = sessions
+        .iter()
+        .map(|entry| session(entry, protected))
+        .collect();
     format!("\"sessions\":[{}]", rows.join(","))
 }
 
-fn session(entry: &SessionEntry) -> String {
+fn session(entry: &SessionEntry, protected: &BTreeSet<(SessionId, TerminalId)>) -> String {
+    let session_protected = entry
+        .tabs
+        .iter()
+        .any(|tab| protected.contains(&(entry.session, tab.terminal)));
     let tabs: Vec<String> = entry
         .tabs
         .iter()
         .map(|tab| {
+            let tab_protected = protected.contains(&(entry.session, tab.terminal));
             format!(
-                "{{\"terminal\":{},\"title\":{},\"name\":{}}}",
+                "{{\"terminal\":{},\"title\":{},\"name\":{},\"protected\":{tab_protected}}}",
                 tab.terminal.0,
                 quoted(&tab.title),
                 optional(tab.name.as_deref()),
@@ -63,7 +75,7 @@ fn session(entry: &SessionEntry) -> String {
         })
         .collect();
     format!(
-        "{{\"session\":{},\"name\":{},\"color\":{},\"panes\":{},\"clients\":{},\"tabs\":[{}]}}",
+        "{{\"session\":{},\"name\":{},\"color\":{},\"panes\":{},\"clients\":{},\"protected\":{session_protected},\"tabs\":[{}]}}",
         entry.session.0,
         optional(entry.name.as_deref()),
         entry
@@ -110,8 +122,8 @@ mod tests {
             clients: 0,
         };
         assert_eq!(
-            sessions(&[entry]),
-            r#""sessions":[{"session":2,"name":"build","color":null,"panes":1,"clients":0,"tabs":[{"terminal":7,"title":"make","name":null}]}]"#
+            sessions(&[entry], &BTreeSet::from([(SessionId(2), TerminalId(7))])),
+            r#""sessions":[{"session":2,"name":"build","color":null,"panes":1,"clients":0,"protected":true,"tabs":[{"terminal":7,"title":"make","name":null,"protected":true}]}]"#
         );
     }
 }

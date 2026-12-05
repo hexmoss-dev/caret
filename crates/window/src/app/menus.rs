@@ -16,6 +16,7 @@ use crate::shortcuts::Action;
 pub enum Choice {
     Act(Action),
     RenameTab(TerminalId),
+    ProtectTab(TerminalId, bool),
     CloseTab(TerminalId),
     /// Moves the tab with this key to the end of a session.
     MoveTab(TerminalId, SessionId),
@@ -34,7 +35,10 @@ pub enum Choice {
     /// Opens every detached session in a window of its own.
     OpenDetached(Vec<SessionId>),
     /// Ends these detached sessions, asking first.
-    CloseDetached(Vec<SessionId>),
+    CloseDetached {
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    },
     /// Immediately closes idle unnamed detached sessions verified to have no running programs.
     CloseIdleDetached(Vec<SessionId>),
     /// Enters selection mode in the Sessions dialog and selects `session`.
@@ -44,7 +48,10 @@ pub enum Choice {
     /// Detaches the selected attached sessions from this window.
     DetachSelectedSessions(Vec<SessionId>),
     /// Closes the selected sessions, asking first.
-    CloseSelectedSessions(Vec<SessionId>),
+    CloseSelectedSessions {
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    },
     /// A line naming the items after it.
     Title,
     /// Asks for a name to save the tab's layout under.
@@ -79,6 +86,8 @@ pub struct Item {
     pub title: bool,
     /// Styled in the destructive colour for actions that close or remove.
     pub destructive: bool,
+    /// Shows a leading lock icon (e.g. a protected tab in a session popup).
+    pub protected: bool,
     /// A drawing of a layout before the label: rectangles in a square of side 1.
     pub picture: Option<Vec<[f32; 4]>>,
     /// It opens these items beside it.
@@ -116,6 +125,16 @@ pub(super) fn destructive_item(label: &str, choice: Choice, enabled: bool) -> (I
     built
 }
 
+/// A menu item toggling close protection on the tab `key`.
+pub(super) fn protect_tab_item(key: TerminalId, protected: bool) -> (Item, Choice) {
+    let label = if protected {
+        gettext("Unprotect Tab")
+    } else {
+        gettext("Protect Tab")
+    };
+    item(&label, Choice::ProtectTab(key, !protected), true)
+}
+
 /// A line naming the rows after it.
 fn title_item(title: &str) -> (Item, Choice) {
     let mut item = item(title, Choice::Title, false);
@@ -149,6 +168,10 @@ impl App {
             sections.push(profiles.collect());
         }
         let session = self.shown_session();
+        let current_tab = self
+            .tabs
+            .get(self.selected)
+            .map(|tab| (tab.key, tab.protected));
         let mut detach_items = Vec::new();
         if self.sessions.len() > 1
             && let Some(session) = session
@@ -162,18 +185,18 @@ impl App {
         detach_items.push(item(&gettext("Detach Window"), Choice::Detach, true));
         let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
         fullscreen.0.checked = self.chrome.fullscreen;
+        let mut session_section = vec![act_item(&gettext("Sessions"), Action::Sessions)];
+        if let Some((key, protected)) = current_tab {
+            session_section.push(protect_tab_item(key, protected));
+        }
+        session_section.push(item(
+            &gettext("Rename Session"),
+            Choice::RenameSession(session.unwrap_or(SessionId(0))),
+            session.is_some(),
+        ));
+        session_section.extend(detach_items);
         sections.extend([
-            vec![
-                act_item(&gettext("Sessions"), Action::Sessions),
-                item(
-                    &gettext("Rename Session"),
-                    Choice::RenameSession(session.unwrap_or(SessionId(0))),
-                    session.is_some(),
-                ),
-            ]
-            .into_iter()
-            .chain(detach_items)
-            .collect(),
+            session_section,
             vec![
                 fullscreen,
                 act_item(&gettext("Preferences"), Action::Preferences),
@@ -238,15 +261,13 @@ impl App {
             act_item(&gettext("Split Down"), Action::SplitDown),
         ];
         panes.extend(self.presets_item());
-        if self
-            .tabs
-            .get(self.selected)
-            .is_some_and(|tab| tab.panes.len() > 1)
+        if let Some(tab) = self.tabs.get(self.selected)
+            && tab.panes.len() > 1
         {
             panes.push(destructive_item(
                 &gettext("Close Pane"),
                 Choice::Act(Action::ClosePane),
-                true,
+                !tab.protected,
             ));
         }
         sections.push(panes);
@@ -311,11 +332,13 @@ impl App {
             item.0.dot = self.session_color(entry.session);
             targets.push(item);
         }
-        let mut sections = vec![vec![item(
-            &gettext("Rename Tab"),
-            Choice::RenameTab(key),
-            true,
-        )]];
+        let protected = self
+            .tab_of(key)
+            .is_some_and(|index| self.tabs[index].protected);
+        let mut sections = vec![vec![
+            item(&gettext("Rename Tab"), Choice::RenameTab(key), true),
+            protect_tab_item(key, protected),
+        ]];
         if !targets.is_empty() {
             let mut section = vec![title_item(&gettext("Move to Session"))];
             section.extend(targets);
@@ -324,7 +347,7 @@ impl App {
         sections.push(vec![destructive_item(
             &gettext("Close Tab"),
             Choice::CloseTab(key),
-            true,
+            !protected,
         )]);
         sections
     }
@@ -351,8 +374,8 @@ impl App {
                 choice,
                 Choice::RenameSession(_)
                     | Choice::CloseSession(_)
-                    | Choice::CloseDetached(_)
-                    | Choice::CloseSelectedSessions(_)
+                    | Choice::CloseDetached { .. }
+                    | Choice::CloseSelectedSessions { .. }
             );
         self.close_sessions_dialog();
         self.return_to_sessions = returns_to_sessions;
@@ -385,6 +408,7 @@ impl App {
             Choice::OpenLink(link) => self.ui.open(link),
             Choice::CopyLink(link) => self.copy(link, false),
             Choice::RenameTab(terminal) => self.rename_tab(terminal),
+            Choice::ProtectTab(terminal, protected) => self.protect_tab(terminal, protected),
             Choice::CloseTab(terminal) => {
                 if let Some(index) = self.tab_of(terminal) {
                     self.close_tab(index);
@@ -407,8 +431,14 @@ impl App {
                     self.open_window(&["--session".into(), session.0.to_string()]);
                 }
             }
-            Choice::CloseDetached(sessions) => self.close_detached(sessions),
-            Choice::CloseSelectedSessions(sessions) => self.close_selected_sessions(sessions),
+            Choice::CloseDetached {
+                sessions,
+                skipped_protected,
+            } => self.close_detached(sessions, skipped_protected),
+            Choice::CloseSelectedSessions {
+                sessions,
+                skipped_protected,
+            } => self.close_selected_sessions(sessions, skipped_protected),
             Choice::ShowSession(session) => self.show_session(session),
             Choice::SessionWindow(session) => {
                 self.open_window(&["--session".into(), session.0.to_string()]);
@@ -472,6 +502,10 @@ impl App {
             self.toast(gettext("Listing sessions needs a newer terminal server"));
             return;
         }
+        if self.server.version >= 7 {
+            let id = self.server.ask(Question::ProtectedTabs);
+            self.asked.insert(id, Asked::ProtectedTabs);
+        }
         let id = self.server.ask(Question::SessionList);
         self.asked.insert(id, Asked::SessionList);
     }
@@ -492,11 +526,53 @@ impl App {
         }
     }
 
+    /// Opens and focuses the search bar in the open Sessions dialog.
+    pub(super) fn open_session_search(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && !sheet.selecting
+            && !sheet.rows.is_empty()
+        {
+            if !sheet.search_open {
+                sheet.search_open = true;
+                self.changed();
+            }
+            self.ui.focus("sessions-filter");
+        }
+    }
+
+    /// Reveals the Sessions dialog search bar and appends typed text while moving the caret
+    /// to the end so further typing continues cleanly.
+    pub(super) fn type_session_search(&mut self, text: &str) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && !sheet.selecting
+            && !sheet.rows.is_empty()
+        {
+            sheet.search_open = true;
+            sheet.filter.push_str(text);
+            self.changed();
+            self.ui.focus_typing("sessions-filter");
+        }
+    }
+
+    /// Hides and clears the search bar in the open Sessions dialog.
+    pub(super) fn close_session_search(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && (sheet.search_open || !sheet.filter.is_empty())
+        {
+            sheet.search_open = false;
+            sheet.filter.clear();
+            self.changed();
+        }
+    }
+
     /// Updates the filter text in the open Sessions dialog.
     pub(super) fn session_filter_changed(&mut self, filter: String) {
         if let Some(sheet) = &mut self.chrome.sessions
             && sheet.filter != filter
         {
+            if !filter.is_empty() {
+                sheet.search_open = true;
+            }
             sheet.filter = filter;
             self.changed();
         }
@@ -530,6 +606,7 @@ impl App {
             && !sheet.selecting
         {
             sheet.selecting = true;
+            sheet.search_open = false;
             sheet.filter.clear();
             sheet.selected.clear();
             self.changed();
@@ -561,6 +638,7 @@ impl App {
     fn select_session_row(&mut self, session: SessionId) {
         if let Some(sheet) = &mut self.chrome.sessions {
             sheet.selecting = true;
+            sheet.search_open = false;
             sheet.filter.clear();
             sheet.selected.insert(session);
             self.changed();
@@ -573,6 +651,7 @@ impl App {
             && !sheet.rows.is_empty()
         {
             sheet.selecting = true;
+            sheet.search_open = false;
             sheet.filter.clear();
             sheet.selected = sheet.rows.iter().map(|row| row.session).collect();
             self.changed();
@@ -622,16 +701,21 @@ impl App {
 
     /// Closes idle unnamed detached sessions that have no running programs.
     fn close_idle_detached(&mut self, sessions: &[SessionId]) {
-        if sessions.is_empty() {
+        let closable: Vec<SessionId> = sessions
+            .iter()
+            .copied()
+            .filter(|&session| !self.session_is_protected(session))
+            .collect();
+        if closable.is_empty() {
             return;
         }
-        let count = u32::try_from(sessions.len()).unwrap_or(u32::MAX);
-        for &session in sessions {
+        let count = u32::try_from(closable.len()).unwrap_or(u32::MAX);
+        for &session in &closable {
             self.server.send(&Request::CloseSession { session });
         }
         if let Some(sheet) = &mut self.chrome.sessions {
-            sheet.rows.retain(|row| !sessions.contains(&row.session));
-            sheet.selected.retain(|session| !sessions.contains(session));
+            sheet.rows.retain(|row| !closable.contains(&row.session));
+            sheet.selected.retain(|session| !closable.contains(session));
         }
         self.chrome.detached = self.chrome.detached.saturating_sub(count);
         self.changed();
@@ -676,6 +760,7 @@ impl App {
                     placement,
                     named: entry.name.as_ref().is_some_and(|name| !name.is_empty()),
                     programs: None,
+                    protected_tabs: self.session_protected_count(entry.session),
                 }
             })
             .collect();
@@ -683,6 +768,7 @@ impl App {
         self.chrome.sessions = Some(SessionsSheet {
             rows,
             filter: String::new(),
+            search_open: false,
             selecting: false,
             selected: std::collections::BTreeSet::new(),
             list_click: self.config.session_list_click,

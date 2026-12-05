@@ -45,6 +45,9 @@ const PANES: u16 = 2;
 /// The first protocol version whose clients keep the row under a view scrolled up.
 const ROW_BELOW: u16 = 6;
 
+/// The first protocol version with close protection on tabs.
+const PROTECT_TABS: u16 = 7;
+
 /// Containers a terminal keeps track of, innermost last. Any program's output can claim to
 /// enter one, and only a shell that says when commands run tells them apart.
 const MOST_CONTAINERS: usize = 16;
@@ -77,6 +80,8 @@ struct TabState {
     root: Node,
     /// The name the user gave the tab.
     name: Option<String>,
+    /// The tab (and its session) cannot be closed until protection is cleared.
+    protected: bool,
 }
 
 impl TabState {
@@ -85,6 +90,7 @@ impl TabState {
             key,
             root: Node::Pane { terminal: key },
             name: None,
+            protected: false,
         }
     }
 
@@ -396,6 +402,13 @@ impl Server {
                 });
             }
             Request::CloseSession { session } => {
+                if self
+                    .sessions
+                    .get(&session)
+                    .is_some_and(|state| state.tabs.iter().any(|tab| tab.protected))
+                {
+                    return;
+                }
                 let keys: Vec<TerminalId> = self
                     .sessions
                     .get(&session)
@@ -406,8 +419,26 @@ impl Server {
                 }
                 self.drop_session(session);
             }
-            Request::CloseTab { terminal } => self.close_tab(terminal),
-            Request::ClosePane { terminal } => self.close(terminal),
+            Request::CloseTab { terminal } => {
+                if self
+                    .find_tab(terminal)
+                    .and_then(|place| self.tab_state(place))
+                    .is_some_and(|tab| tab.protected)
+                {
+                    return;
+                }
+                self.close_tab(terminal);
+            }
+            Request::ClosePane { terminal } => {
+                if self
+                    .find_tab(terminal)
+                    .and_then(|place| self.tab_state(place))
+                    .is_some_and(|tab| tab.protected)
+                {
+                    return;
+                }
+                self.close(terminal);
+            }
             Request::Divide { terminal, share } => {
                 let Some(place) = self.find_tab(terminal) else {
                     return;
@@ -517,6 +548,32 @@ impl Server {
                     })
                 });
             }
+            Request::ProtectTab {
+                terminal,
+                protected,
+            } => {
+                let Some(place) = self.find_tab(terminal) else {
+                    return;
+                };
+                let Some(tab) = self
+                    .sessions
+                    .get_mut(&place.0)
+                    .and_then(|session| session.tabs.get_mut(place.1))
+                else {
+                    return;
+                };
+                if tab.protected == protected {
+                    return;
+                }
+                tab.protected = protected;
+                let key = tab.key;
+                self.broadcast_versions(place.0, None, |version| {
+                    (version >= PROTECT_TABS).then_some(Message::TabProtected {
+                        terminal: key,
+                        protected,
+                    })
+                });
+            }
             Request::Frame { terminal } => {
                 if let Some(running) = self.running(terminal) {
                     running.want_frame(client);
@@ -612,6 +669,21 @@ impl Server {
         Answer::ProgramNames { programs }
     }
 
+    fn protected_tabs(&self) -> Answer {
+        let tabs = self
+            .sessions
+            .iter()
+            .flat_map(|(&session, state)| {
+                state
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.protected)
+                    .map(move |tab| (session, tab.key))
+            })
+            .collect();
+        Answer::ProtectedTabs { tabs }
+    }
+
     /// Every non-empty session, with its name and how many panes and clients it has.
     fn session_list(&self) -> Answer {
         Answer::SessionList {
@@ -635,26 +707,27 @@ impl Server {
         }
     }
 
+    fn sessions_info(&self, version: u16) -> Answer {
+        Answer::Sessions {
+            sessions: self
+                .sessions
+                .iter()
+                .map(|(&session, state)| SessionInfo {
+                    session,
+                    tabs: state
+                        .tabs
+                        .iter()
+                        .map(|tab| self.tab(tab, version))
+                        .collect(),
+                    clients: state.clients.len() as u32,
+                })
+                .collect(),
+        }
+    }
+
     fn ask(&mut self, client: ClientId, id: u32, question: Question) {
         let answer = match question {
-            Question::Sessions => {
-                let version = self.version(client);
-                Answer::Sessions {
-                    sessions: self
-                        .sessions
-                        .iter()
-                        .map(|(&session, state)| SessionInfo {
-                            session,
-                            tabs: state
-                                .tabs
-                                .iter()
-                                .map(|tab| self.tab(tab, version))
-                                .collect(),
-                            clients: state.clients.len() as u32,
-                        })
-                        .collect(),
-                }
-            }
+            Question::Sessions => self.sessions_info(self.version(client)),
             Question::SessionList => self.session_list(),
             Question::Programs { sessions } => self.programs(&sessions),
             Question::NewSession => self.new_session(client),
@@ -685,6 +758,7 @@ impl Server {
             }
             Question::SessionOf { terminal } => self.session_of(terminal),
             Question::ProgramNames { session } => self.program_names(session),
+            Question::ProtectedTabs => self.protected_tabs(),
             Question::Directory { terminal } => match self.terminals.get(&terminal) {
                 Some(entry) => {
                     self.answer_directory(client, id, entry, |path| Answer::Directory { path });
@@ -860,6 +934,12 @@ impl Server {
             .filter(|tab| version >= PANES && tab.divided())
             .map(|tab| Self::layout(session_id, tab))
             .collect();
+        let protected: Vec<TerminalId> = session
+            .tabs
+            .iter()
+            .filter(|tab| version >= PROTECT_TABS && tab.protected)
+            .map(|tab| tab.key)
+            .collect();
         for &terminal in &shown {
             self.add_view(terminal, client, None);
         }
@@ -873,12 +953,32 @@ impl Server {
         for layout in &layouts {
             self.send(client, layout);
         }
-        if let Some(name) = self
-            .sessions
-            .get(&session_id)
-            .and_then(|session| session.name.clone())
-            .filter(|_| version >= PANES)
-        {
+        self.tell_session_metadata(client, session_id, version, &protected);
+        for terminal in shown {
+            self.tell_state(client, terminal);
+        }
+    }
+
+    fn tell_session_metadata(
+        &self,
+        client: ClientId,
+        session_id: SessionId,
+        version: u16,
+        protected: &[TerminalId],
+    ) {
+        for &terminal in protected {
+            self.send(
+                client,
+                &Message::TabProtected {
+                    terminal,
+                    protected: true,
+                },
+            );
+        }
+        let Some(session) = self.sessions.get(&session_id).filter(|_| version >= PANES) else {
+            return;
+        };
+        if let Some(name) = session.name.clone() {
             self.send(
                 client,
                 &Message::SessionNamed {
@@ -887,12 +987,7 @@ impl Server {
                 },
             );
         }
-        if let Some(color) = self
-            .sessions
-            .get(&session_id)
-            .and_then(|session| session.color)
-            .filter(|_| version >= PANES)
-        {
+        if let Some(color) = session.color {
             self.send(
                 client,
                 &Message::SessionColored {
@@ -901,12 +996,7 @@ impl Server {
                 },
             );
         }
-        if let Some((tab, profile)) = self
-            .sessions
-            .get(&session_id)
-            .and_then(|session| session.remembered.clone())
-            .filter(|_| version >= PANES)
-        {
+        if let Some((tab, profile)) = session.remembered.clone() {
             self.send(
                 client,
                 &Message::SessionRemembered {
@@ -915,9 +1005,6 @@ impl Server {
                     profile,
                 },
             );
-        }
-        for terminal in shown {
-            self.tell_state(client, terminal);
         }
     }
 
@@ -1403,22 +1490,25 @@ impl Server {
             return;
         };
         let alone = Node::Pane { terminal };
-        let (kept, index, added) = if tab.key == terminal {
+        let (kept, index, added, moved_protection) = if tab.key == terminal {
+            let moved_protection = std::mem::take(&mut tab.protected);
             let added = TabState {
                 key,
                 root: rest,
                 name: tab.name.take(),
+                protected: moved_protection,
             };
             tab.root = alone;
-            (index + 1, index, added)
+            (index + 1, index, added, moved_protection)
         } else {
             tab.root = rest;
             let added = TabState {
                 key,
                 root: alone,
                 name: None,
+                protected: false,
             };
-            (index, index + 1, added)
+            (index, index + 1, added, false)
         };
         session.tabs.insert(index, added);
         self.relaid((session_id, kept), first);
@@ -1441,6 +1531,20 @@ impl Server {
         self.broadcast_versions(session_id, None, |version| {
             (version >= PANES).then(|| layout.clone())
         });
+        if moved_protection {
+            self.broadcast_versions(session_id, None, |version| {
+                (version >= PROTECT_TABS).then_some(Message::TabProtected {
+                    terminal,
+                    protected: false,
+                })
+            });
+            self.broadcast_versions(session_id, None, |version| {
+                (version >= PROTECT_TABS).then_some(Message::TabProtected {
+                    terminal: key,
+                    protected: true,
+                })
+            });
+        }
         // Clients start the new tab's panes again, so they see them whole.
         let clients: Vec<ClientId> = self
             .sessions
@@ -1546,6 +1650,7 @@ impl Server {
             key: tab.key,
             root: tab.root.clone(),
             name: tab.name.clone(),
+            protected: tab.protected,
         }) else {
             return;
         };
@@ -1575,10 +1680,22 @@ impl Server {
                 self.add_view(pane, viewer, None);
             }
         }
+        self.broadcast_moved_tab(place, client, keeps, new_clients);
+    }
+
+    fn broadcast_moved_tab(
+        &mut self,
+        place: (SessionId, usize),
+        client: ClientId,
+        keeps: bool,
+        new_clients: Vec<ClientId>,
+    ) {
+        let (session_id, index) = place;
         let Some(tab) = self.tab_state(place) else {
             return;
         };
         let layout = tab.divided().then(|| Self::layout(session_id, tab));
+        let (protected, tab_key) = (tab.protected, tab.key);
         let (newer, older) = (self.tab(tab, PANES), self.tab(tab, 1));
         self.broadcast_versions(session_id, Some(client), |version| {
             Some(Message::TabOpened {
@@ -1594,6 +1711,14 @@ impl Server {
         if let Some(layout) = layout {
             self.broadcast_versions(session_id, None, |version| {
                 (version >= PANES).then(|| layout.clone())
+            });
+        }
+        if protected {
+            self.broadcast_versions(session_id, keeps.then_some(client), |version| {
+                (version >= PROTECT_TABS).then_some(Message::TabProtected {
+                    terminal: tab_key,
+                    protected: true,
+                })
             });
         }
         for viewer in new_clients {
@@ -3125,5 +3250,188 @@ mod tests {
             }
             check_state(&harness.server, seed);
         }
+    }
+
+    #[test]
+    fn a_protected_tab_cannot_be_closed_nor_can_its_session_until_unprotected() {
+        let mut harness = harness();
+        let session = harness.new_session();
+        harness.request(Request::Attach { session });
+        let first = harness.open(session, &["cat"]);
+        let second = harness.open(session, &["cat"]);
+        let split = harness.split(first, &["cat"]);
+        harness.next(|message| matches!(message, Message::Layout { tab, .. } if *tab == first));
+
+        // Protect the first tab; server broadcasts TabProtected and reports it in ProtectedTabs.
+        harness.request(Request::ProtectTab {
+            terminal: first,
+            protected: true,
+        });
+        assert_eq!(
+            harness.next(|message| matches!(message, Message::TabProtected { .. })),
+            Message::TabProtected {
+                terminal: first,
+                protected: true,
+            }
+        );
+        harness.request(Request::Ask {
+            id: 10,
+            question: Question::ProtectedTabs,
+        });
+        assert_eq!(
+            harness.next(|message| matches!(message, Message::Answer { id: 10, .. })),
+            Message::Answer {
+                id: 10,
+                answer: Answer::ProtectedTabs {
+                    tabs: vec![(session, first)],
+                },
+            }
+        );
+
+        // ClosePane on either pane, CloseTab on the protected tab, and CloseSession are all ignored.
+        harness.request(Request::ClosePane { terminal: first });
+        harness.request(Request::ClosePane { terminal: split });
+        harness.request(Request::CloseTab { terminal: first });
+        harness.request(Request::CloseSession { session });
+        assert_eq!(harness.server.sessions[&session].tabs.len(), 2);
+        assert_eq!(
+            harness.server.sessions[&session]
+                .tabs
+                .iter()
+                .find(|tab| tab.key == first)
+                .unwrap()
+                .root
+                .panes()
+                .len(),
+            2
+        );
+
+        // An unprotected tab in the same session can still be closed.
+        harness.request(Request::CloseTab { terminal: second });
+        harness.next(
+            |message| matches!(message, Message::TabClosed { terminal, .. } if *terminal == second),
+        );
+        assert_eq!(harness.server.sessions[&session].tabs.len(), 1);
+
+        // Moving the protected tab to a new session preserves protection.
+        let other = harness.new_session();
+        harness.request(Request::MoveTab {
+            terminal: first,
+            session: other,
+            index: 0,
+        });
+        harness.request(Request::Ask {
+            id: 11,
+            question: Question::ProtectedTabs,
+        });
+        assert_eq!(
+            harness.next(|message| matches!(message, Message::Answer { id: 11, .. })),
+            Message::Answer {
+                id: 11,
+                answer: Answer::ProtectedTabs {
+                    tabs: vec![(other, first)],
+                },
+            }
+        );
+
+        // Unprotecting clears protection and lets the session close.
+        harness.request(Request::ProtectTab {
+            terminal: first,
+            protected: false,
+        });
+        harness.request(Request::Ask {
+            id: 12,
+            question: Question::ProtectedTabs,
+        });
+        assert_eq!(
+            harness.next(|message| matches!(message, Message::Answer { id: 12, .. })),
+            Message::Answer {
+                id: 12,
+                answer: Answer::ProtectedTabs { tabs: Vec::new() },
+            }
+        );
+        harness.request(Request::CloseSession { session: other });
+        assert!(harness.server.sessions.is_empty());
+    }
+
+    #[test]
+    fn tab_protection_syncs_on_reattach_for_new_clients_only() {
+        let mut harness = harness();
+        let session = harness.new_session();
+        harness.request(Request::Attach { session });
+        let first = harness.open(session, &["cat"]);
+        harness.request(Request::ProtectTab {
+            terminal: first,
+            protected: true,
+        });
+        harness.next(|message| matches!(message, Message::TabProtected { .. }));
+
+        // Reattaching a v7 client receives TabProtected; an older v6 client does not.
+        let (v7_writer, v7_sent) = outbox();
+        let v7 = ClientId(2);
+        harness.server.handle(Input::Connected {
+            client: v7,
+            version: caret_protocol::NEWEST,
+            writer: v7_writer,
+        });
+        harness
+            .server
+            .handle(Input::Request(v7, Request::Attach { session }));
+        let mut v7_msgs = Vec::new();
+        while let Ok(bytes) = v7_sent.try_recv() {
+            if let Ok(Some(msg)) = caret_protocol::receive::<Message>(&mut bytes.as_slice()) {
+                v7_msgs.push(msg);
+            }
+        }
+        assert!(v7_msgs.contains(&Message::TabProtected {
+            terminal: first,
+            protected: true,
+        }));
+
+        let (v6_writer, v6_sent) = outbox();
+        let v6 = ClientId(3);
+        harness.server.handle(Input::Connected {
+            client: v6,
+            version: 6,
+            writer: v6_writer,
+        });
+        harness
+            .server
+            .handle(Input::Request(v6, Request::Attach { session }));
+        while let Ok(bytes) = v6_sent.try_recv() {
+            if let Ok(Some(msg)) = caret_protocol::receive::<Message>(&mut bytes.as_slice()) {
+                assert!(
+                    !matches!(msg, Message::TabProtected { .. }),
+                    "v6 client must not receive TabProtected"
+                );
+            }
+        }
+
+        harness.request(Request::ProtectTab {
+            terminal: first,
+            protected: false,
+        });
+        harness.request(Request::CloseSession { session });
+    }
+
+    #[test]
+    fn a_protected_tab_still_closes_when_its_program_exits_naturally() {
+        let mut harness = harness();
+        let session = harness.new_session();
+        harness.request(Request::Attach { session });
+        let terminal = harness.open(session, &["sh", "-c", "read line; exit 0"]);
+        harness.request(Request::ProtectTab {
+            terminal,
+            protected: true,
+        });
+        harness.next(|message| matches!(message, Message::TabProtected { .. }));
+        harness.request(Request::Input {
+            terminal,
+            bytes: Bytes(b"\n".to_vec()),
+            bottom: false,
+        });
+        harness.next(
+            |message| matches!(message, Message::TabClosed { terminal: closed, .. } if *closed == terminal),
+        );
     }
 }

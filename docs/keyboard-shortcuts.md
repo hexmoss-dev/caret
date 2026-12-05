@@ -13,6 +13,7 @@ programs in the terminal. Each action can be bound to other keys in the `[keys]`
 | Ctrl+Shift+T | New tab | `new-tab` |
 | Ctrl+Shift+Alt+T | New session in this window | `new-session` |
 | | Close the tab | `close-tab` |
+| Ctrl+Shift+P | Protect or unprotect the tab from closing | `protect-tab` |
 | Ctrl+Page Down, Ctrl+Tab | Next tab | `next-tab` |
 | Ctrl+Page Up, Ctrl+Shift+Tab | Previous tab | `previous-tab` |
 | Alt+1 … Alt+9 | Go to that tab | `tab-1` … `tab-9` |

@@ -50,6 +50,8 @@ pub struct TabLabel {
     pub attention: bool,
     /// A command has run in it for a while.
     pub busy: bool,
+    /// The tab (or a tab in this session) is protected from closing.
+    pub protected: bool,
     /// It stands for a session, while the window shows several.
     pub session: Option<SessionLabel>,
 }
@@ -89,6 +91,7 @@ pub struct SessionRow {
     pub placement: SessionPlacement,
     pub named: bool,
     pub programs: Option<Vec<String>>,
+    pub protected_tabs: u32,
 }
 
 /// The Sessions switcher dialog state.
@@ -96,6 +99,7 @@ pub struct SessionRow {
 pub struct SessionsSheet {
     pub rows: Vec<SessionRow>,
     pub filter: String,
+    pub search_open: bool,
     pub selecting: bool,
     pub selected: BTreeSet<SessionId>,
     pub list_click: SessionListClick,
@@ -121,6 +125,8 @@ pub struct Chrome {
     pub page_title: Option<String>,
     /// Single-tab toolbar subtitle (shown when a single tab is in a named session).
     pub page_subtitle: Option<String>,
+    /// Whether the currently shown tab is protected from closing.
+    pub current_protected: bool,
     /// The tabs as the toolbar shows them, and which one is shown.
     pub tabs: Vec<TabLabel>,
     pub selected: usize,
@@ -182,6 +188,9 @@ pub enum Message {
     },
     CloseSearch,
     CloseSessions,
+    SessionSearchOpen,
+    SessionSearchType(String),
+    SessionSearchClose,
     SessionFilter(String),
     SessionFilterSubmit,
     SessionSelectStart,
@@ -290,6 +299,9 @@ impl App {
             Message::Find { upwards } => self.find(upwards),
             Message::CloseSearch => self.close_search(),
             Message::CloseSessions => self.close_sessions_dialog(),
+            Message::SessionSearchOpen => self.open_session_search(),
+            Message::SessionSearchType(text) => self.type_session_search(&text),
+            Message::SessionSearchClose => self.close_session_search(),
             Message::SessionFilter(query) => self.session_filter_changed(query),
             Message::SessionFilterSubmit => self.session_filter_submit(),
             Message::SessionSelectStart => self.start_session_selection(),
@@ -364,8 +376,11 @@ impl App {
             ])
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
             .leading(self.sessions_toolbar_button())
-            .leading(new_tab_button)
-            .action(self.find_toolbar_button());
+            .leading(new_tab_button);
+        if self.chrome.tabs.len() <= 1 && self.chrome.current_protected {
+            page = page.action(Self::protected_toolbar_button());
+        }
+        page = page.action(self.find_toolbar_button());
         if self.chrome.tabs.len() > 1 {
             page = page.middle(self.tab_bar());
             // Keep the active tab in sight when tabs overflow horizontally.
@@ -415,6 +430,15 @@ impl App {
         overlay(vec![button, dot]).into()
     }
 
+    fn protected_toolbar_button() -> Button<Message> {
+        icon_button("changes-prevent-symbolic", gettext("Unprotect Tab"))
+            .focusable(false)
+            .toggled(true)
+            .background(paint::ACCENT_SOFT)
+            .foreground(paint::ACCENT)
+            .on_press(Message::Act(Action::ProtectTab))
+    }
+
     fn find_toolbar_button(&self) -> Button<Message> {
         let search_open = self.chrome.search.is_some();
         let button = icon_button("system-search-symbolic", gettext("Find"))
@@ -440,7 +464,7 @@ impl App {
             over.push(self.preferences_view(prefs));
         }
         if let Some(sessions) = &self.chrome.sessions {
-            over.push(sessions_dialog(sessions));
+            over.push(self.sessions_dialog(sessions));
         }
         if let Some(dialog) = &self.chrome.dialog {
             over.push(dialog_view(dialog));
@@ -591,6 +615,10 @@ impl App {
     fn tab_bar(&self) -> View<Message> {
         let items = self.chrome.tabs.iter().map(|tab| {
             let mut item = TabItem::new(tab.title.clone()).tooltip(tab.tooltip.clone());
+            let mut leading: Vec<View<Message>> = Vec::new();
+            if tab.protected {
+                leading.push(icon("changes-prevent-symbolic", 12.0).into());
+            }
             if let Some(session) = &tab.session {
                 item = item.closable(false);
                 if let Some(color) = session.color {
@@ -599,12 +627,12 @@ impl App {
                 if session.tabs > 1 {
                     let count = u32::try_from(session.tabs).unwrap_or(u32::MAX);
                     if tab.attention {
-                        item = item.leading(badge(count.to_string(), BadgeKind::Accent));
+                        leading.push(badge(count.to_string(), BadgeKind::Accent));
                     } else if let Some(badge) = count_badge(count) {
-                        item = item.leading(badge);
+                        leading.push(badge);
                     }
                 } else if tab.attention {
-                    item = item.leading(
+                    leading.push(
                         empty()
                             .background(paint::ACCENT)
                             .min_size(8.0, 8.0)
@@ -613,17 +641,37 @@ impl App {
                             .radius(4.0),
                     );
                 }
-            } else if tab.busy {
-                item = item.leading(spinner().min_size(12.0, 12.0));
-            } else if tab.attention {
-                item = item.leading(
-                    empty()
-                        .background(paint::ACCENT)
-                        .min_size(8.0, 8.0)
-                        .max_width(8.0)
-                        .max_height(8.0)
-                        .radius(4.0),
-                );
+            } else {
+                if tab.protected {
+                    item = item.closable(false);
+                }
+                if tab.busy {
+                    leading.push(spinner().min_size(12.0, 12.0));
+                } else if tab.attention {
+                    leading.push(
+                        empty()
+                            .background(paint::ACCENT)
+                            .min_size(8.0, 8.0)
+                            .max_width(8.0)
+                            .max_height(8.0)
+                            .radius(4.0),
+                    );
+                }
+            }
+            match leading.len() {
+                0 => {}
+                1 => {
+                    if let Some(only) = leading.pop() {
+                        item = item.leading(only);
+                    }
+                }
+                _ => {
+                    item = item.leading(
+                        row(leading)
+                            .spacing(4.0)
+                            .align(Align::Center, Align::Center),
+                    );
+                }
             }
             item
         });
@@ -722,6 +770,8 @@ fn menu_item(item: &Item, choice: &Choice) -> MenuItem<Message> {
     }
     if let Some(picture) = &item.picture {
         made = made.leading(diagram(picture));
+    } else if item.protected {
+        made = made.leading(icon("changes-prevent-symbolic", 14.0));
     }
     made
 }
@@ -918,47 +968,107 @@ pub(super) fn session_row_matches(row: &SessionRow, query: &str) -> bool {
     }
     row.title.to_lowercase().contains(&needle)
         || row.subtitle.to_lowercase().contains(&needle)
+        || (row.protected_tabs > 0 && gettext("Protected").to_lowercase().contains(&needle))
         || row
             .programs
             .as_deref()
             .is_some_and(|programs| programs.iter().any(|p| p.to_lowercase().contains(&needle)))
 }
 
-fn sessions_dialog(sheet: &SessionsSheet) -> View<Message> {
-    let filtering = !sheet.selecting && !sheet.filter.trim().is_empty();
-    let groups = sessions_groups(sheet, filtering);
-    let mut body: Vec<View<Message>> = Vec::new();
-    if sheet.selecting {
-        body.push(sessions_selection_bar(sheet));
-    } else if !sheet.rows.is_empty() {
-        body.push(sessions_filter_bar(&sheet.filter));
+impl App {
+    fn sessions_dialog(&self, sheet: &SessionsSheet) -> View<Message> {
+        let search_visible = !sheet.selecting && !sheet.rows.is_empty() && sheet.search_open;
+        let filtering = search_visible && !sheet.filter.trim().is_empty();
+        let groups = sessions_groups(sheet, filtering);
+        let mut body: Vec<View<Message>> = Vec::new();
+        if sheet.selecting {
+            body.push(sessions_selection_bar(sheet));
+        } else if !sheet.rows.is_empty() {
+            body.push(revealer(
+                search_visible,
+                if search_visible {
+                    sessions_filter_bar(&sheet.filter)
+                } else {
+                    empty()
+                },
+            ));
+        }
+        let list = scroll(
+            Axis::Down,
+            column(groups).spacing(16.0).margin(Insets {
+                top: 4.0,
+                right: 24.0,
+                bottom: 12.0,
+                left: 24.0,
+            }),
+        )
+        .max_content_size(400.0);
+        body.push(list.into());
+        body.push(sessions_footer(sheet));
+        let mut content: View<Message> = column(body).into();
+        if sheet.selecting {
+            content = content.shortcut("Escape", Message::SessionSelectCancel);
+        } else if search_visible {
+            content = content.shortcut("Escape", Message::SessionSearchClose);
+        }
+        let selecting = sheet.selecting;
+        let can_search = !sheet.selecting && !sheet.rows.is_empty();
+        let mut sheet_dialog = dialog(gettext("Sessions"), Message::CloseSessions, content)
+            .width(540.0)
+            .dismiss_on_scrim()
+            .shortcut("<Control>a", Message::SessionSelectAll)
+            .shortcut("<Control>f", Message::SessionSearchOpen)
+            .on_key(move |keystroke| {
+                sessions_dialog_key(keystroke, selecting, search_visible, can_search)
+            });
+        for accelerator in self.shortcuts.accelerators(Action::Find) {
+            sheet_dialog = sheet_dialog.shortcut(&accelerator, Message::SessionSearchOpen);
+        }
+        sheet_dialog.into()
     }
-    let list = scroll(
-        Axis::Down,
-        column(groups).spacing(16.0).margin(Insets {
-            top: 4.0,
-            right: 24.0,
-            bottom: 12.0,
-            left: 24.0,
-        }),
-    )
-    .max_content_size(400.0);
-    body.push(list.into());
-    body.push(sessions_footer(sheet));
-    let mut content: View<Message> = column(body).into();
-    if sheet.selecting {
-        content = content.shortcut("Escape", Message::SessionSelectCancel);
+}
+
+/// Translates keystrokes reaching the Sessions dialog sheet into Escape or type-to-search
+/// messages while leaving Space, control/navigation keys, and modifier combos untouched.
+pub(super) fn sessions_dialog_key(
+    keystroke: &Keystroke,
+    selecting: bool,
+    search_visible: bool,
+    can_search: bool,
+) -> Option<Message> {
+    if !keystroke.pressed {
+        return None;
     }
-    dialog(gettext("Sessions"), Message::CloseSessions, content)
-        .width(540.0)
-        .dismiss_on_scrim()
-        .shortcut("<Control>a", Message::SessionSelectAll)
-        .into()
+    if keystroke.keysym == Keysym::Escape {
+        if selecting {
+            return Some(Message::SessionSelectCancel);
+        }
+        if search_visible {
+            return Some(Message::SessionSearchClose);
+        }
+        return None;
+    }
+    let held = keystroke.modifiers;
+    if !can_search || held.control || held.alt || held.logo {
+        return None;
+    }
+    let typed = if keystroke.text.is_empty() {
+        keystroke.keysym.key_char().map(String::from)
+    } else {
+        Some(keystroke.text.clone())
+    };
+    let text = typed
+        .filter(|text| !text.is_empty() && text != " " && text.chars().all(|c| !c.is_control()))?;
+    Some(Message::SessionSearchType(text))
 }
 
 fn sessions_filter_bar(filter: &str) -> View<Message> {
     search_entry(filter, gettext("Filter sessions"), Message::SessionFilter)
         .on_submit(Message::SessionFilterSubmit)
+        .on_key(|keystroke| {
+            (keystroke.pressed && keystroke.keysym == Keysym::Escape)
+                .then_some(Message::SessionSearchClose)
+        })
         .key("sessions-filter")
         .margin(Insets {
             top: 0.0,
@@ -974,6 +1084,8 @@ fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>>
     let mut elsewhere = Vec::new();
     let mut detached = Vec::new();
     let mut detached_ids = Vec::new();
+    let mut closable_detached_ids = Vec::new();
+    let mut protected_detached = 0_u32;
     let mut idle_detached_ids = Vec::new();
     for row_data in &sheet.rows {
         if filtering && !session_row_matches(row_data, &sheet.filter) {
@@ -989,8 +1101,13 @@ fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>>
             SessionPlacement::Detached => {
                 detached.push(built);
                 detached_ids.push(row_data.session);
-                if !row_data.named && row_data.programs.as_deref() == Some(&[]) {
-                    idle_detached_ids.push(row_data.session);
+                if row_data.protected_tabs > 0 {
+                    protected_detached += 1;
+                } else {
+                    closable_detached_ids.push(row_data.session);
+                    if !row_data.named && row_data.programs.as_deref() == Some(&[]) {
+                        idle_detached_ids.push(row_data.session);
+                    }
                 }
             }
         }
@@ -1006,7 +1123,12 @@ fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>>
         let mut group = section(gettext("Detached")).rows(detached);
         if !sheet.selecting
             && !filtering
-            && let Some(suffix) = detached_section_suffix(idle_detached_ids, detached_ids)
+            && let Some(suffix) = detached_section_suffix(
+                idle_detached_ids,
+                detached_ids,
+                closable_detached_ids,
+                protected_detached,
+            )
         {
             group = group.suffix(suffix);
         }
@@ -1039,6 +1161,8 @@ fn sessions_empty_state(filtering: bool) -> View<Message> {
 fn detached_section_suffix(
     idle_detached_ids: Vec<SessionId>,
     detached_ids: Vec<SessionId>,
+    closable_detached_ids: Vec<SessionId>,
+    protected_detached: u32,
 ) -> Option<View<Message>> {
     let mut actions: Vec<View<Message>> = Vec::new();
     if !idle_detached_ids.is_empty() {
@@ -1060,8 +1184,8 @@ fn detached_section_suffix(
         );
     }
     if detached_ids.len() > 1 {
-        let open_ids = detached_ids.clone();
-        let close_ids = detached_ids;
+        let open_ids = detached_ids;
+        let close_ids = closable_detached_ids;
         actions.push(
             icon_button(
                 "view-more-horizontal-symbolic",
@@ -1080,8 +1204,12 @@ fn detached_section_suffix(
                         vec![
                             MenuItem::new(
                                 gettext("Close All Detached"),
-                                Message::Chose(Box::new(Choice::CloseDetached(close_ids.clone()))),
+                                Message::Chose(Box::new(Choice::CloseDetached {
+                                    sessions: close_ids.clone(),
+                                    skipped_protected: protected_detached,
+                                })),
                             )
+                            .enabled(!close_ids.is_empty())
                             .destructive(),
                         ],
                     ])
@@ -1168,12 +1296,18 @@ fn sessions_footer(sheet: &SessionsSheet) -> View<Message> {
 }
 
 fn sessions_selection_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
-    let selected_ids: Vec<SessionId> = sheet
-        .rows
-        .iter()
-        .filter(|row| sheet.selected.contains(&row.session))
-        .map(|row| row.session)
-        .collect();
+    let mut closable_ids = Vec::new();
+    let mut skipped_protected = 0_u32;
+    for row in &sheet.rows {
+        if !sheet.selected.contains(&row.session) {
+            continue;
+        }
+        if row.protected_tabs > 0 {
+            skipped_protected += 1;
+        } else {
+            closable_ids.push(row.session);
+        }
+    }
     let selected_here: Vec<SessionId> = sheet
         .rows
         .iter()
@@ -1189,22 +1323,23 @@ fn sessions_selection_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
             Choice::DetachSelectedSessions(selected_here),
         )))
     };
-    let close_label = if selected_ids.is_empty() {
+    let close_label = if closable_ids.is_empty() {
         gettext("Close Selected")
     } else {
         gettext_f(
             "Close Selected ({count})",
-            &[("count", &selected_ids.len().to_string())],
+            &[("count", &closable_ids.len().to_string())],
         )
     };
-    let close_button = if selected_ids.is_empty() {
+    let close_button = if closable_ids.is_empty() {
         button(close_label).enabled(false)
     } else {
         button(close_label)
             .destructive()
-            .on_press(Message::Chose(Box::new(Choice::CloseSelectedSessions(
-                selected_ids,
-            ))))
+            .on_press(Message::Chose(Box::new(Choice::CloseSelectedSessions {
+                sessions: closable_ids,
+                skipped_protected,
+            })))
     };
     vec![
         detach_button.into(),
@@ -1247,6 +1382,9 @@ fn session_dialog_row(
     }
     if let Some(color) = data.color {
         item = item.prefix(session_color_dot(color));
+    }
+    if data.protected_tabs > 0 {
+        item = item.suffix(badge(gettext("Protected"), BadgeKind::Neutral));
     }
     if let Some(status_badge) = session_program_badge(data) {
         item = item.suffix(status_badge);
@@ -1328,15 +1466,18 @@ fn session_row_actions(data: &SessionRow, list_click: SessionListClick) -> View<
             .into(),
         );
     }
+    let close_tip = if data.protected_tabs > 0 {
+        gettext("Protected tab prevents closing")
+    } else {
+        gettext_f("Close {session}", &[("session", &data.title)])
+    };
     buttons.push(
-        icon_button(
-            "window-close-symbolic",
-            gettext_f("Close {session}", &[("session", &data.title)]),
-        )
-        .flat()
-        .small()
-        .on_press(Message::Chose(Box::new(Choice::CloseSession(session))))
-        .into(),
+        icon_button("window-close-symbolic", close_tip)
+            .flat()
+            .small()
+            .enabled(data.protected_tabs == 0)
+            .on_press(Message::Chose(Box::new(Choice::CloseSession(session))))
+            .into(),
     );
     let menu_title = data.title.clone();
     let menu_color = data.color;
