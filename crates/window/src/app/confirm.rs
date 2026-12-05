@@ -209,65 +209,85 @@ impl App {
     pub(super) fn respond(&mut self, accepted: bool) {
         let confirm = self.confirming.take();
         let (field, picked, return_sessions, return_preferences) = self.dismiss_dialog();
-        let mut closing_window = false;
+        let closing_window = if accepted && let Some(confirm) = confirm {
+            self.apply_confirmation(confirm, field, picked)
+        } else {
+            false
+        };
+        if !closing_window {
+            self.after_dialog(return_preferences, return_sessions);
+        }
+    }
+
+    fn apply_confirmation(
+        &mut self,
+        confirm: Confirm,
+        field: Option<String>,
+        picked: Option<usize>,
+    ) -> bool {
         match confirm {
-            Some(Confirm::CloseTab { terminal, .. }) if accepted => {
+            Confirm::CloseTab { terminal, .. } => {
                 self.server.send(&Request::CloseTab { terminal });
             }
-            Some(Confirm::ClosePane { terminal, .. }) if accepted => self.end_pane(terminal),
-            Some(Confirm::CloseWindow(shown_elsewhere)) if accepted => {
-                closing_window = true;
+            Confirm::ClosePane { terminal, .. } => self.end_pane(terminal),
+            Confirm::CloseWindow(shown_elsewhere) => {
                 self.end_keeping(false, &shown_elsewhere);
+                return true;
             }
-            Some(Confirm::DetachOnlyWindow) if accepted => {
-                closing_window = true;
+            Confirm::DetachOnlyWindow => {
                 self.end(true);
+                return true;
             }
-            Some(Confirm::Paste { terminal, text }) if accepted => {
+            Confirm::Paste { terminal, text } => {
                 self.server
                     .input(terminal, &encode::paste(&text, false), true);
             }
-            Some(Confirm::Rename(terminal)) if accepted => {
-                let name = field
-                    .map(|field| field.trim().to_owned())
-                    .filter(|name| !name.is_empty());
-                self.server.send(&Request::NameTab { terminal, name });
+            Confirm::Rename(terminal) => {
+                self.server.send(&Request::NameTab {
+                    terminal,
+                    name: trimmed_name(field),
+                });
             }
-            Some(Confirm::CloseSession(session)) if accepted => {
-                closing_window = self.sessions == [session];
+            Confirm::CloseSession(session) => {
+                let closing_window = self.sessions == [session];
                 self.server.send(&Request::CloseSession { session });
+                return closing_window;
             }
-            Some(Confirm::CloseSessions(sessions)) if accepted => {
-                closing_window =
+            Confirm::CloseSessions(sessions) => {
+                let closing_window =
                     !self.sessions.is_empty() && self.sessions.iter().all(|s| sessions.contains(s));
                 for session in sessions {
                     self.server.send(&Request::CloseSession { session });
                 }
+                return closing_window;
             }
-            Some(Confirm::SavePreset) if accepted => {
-                let name = field.map(|field| field.trim().to_owned());
-                self.save_preset(name.unwrap_or_default());
+            Confirm::SavePreset => {
+                self.save_preset(trimmed_name(field).unwrap_or_default());
             }
-            Some(Confirm::RenameSession(session)) if accepted => {
-                let name = field
-                    .map(|field| field.trim().to_owned())
-                    .filter(|name| !name.is_empty());
-                self.server.send(&Request::NameSession { session, name });
-                if let Some(picked) = picked
-                    && picked != self.session_color_index(session)
-                {
-                    let color = (picked != sessions::automatic_color(session))
-                        .then(|| u8::try_from(picked).unwrap_or_default());
-                    self.server.send(&Request::ColorSession { session, color });
-                }
+            Confirm::RenameSession(session) => {
+                self.rename_session_confirmed(session, field, picked);
             }
-            Some(Confirm::ResetSettings(target)) if accepted => {
-                self.apply_reset_settings(target.as_deref());
-            }
-            _ => {}
+            Confirm::ResetSettings(target) => self.apply_reset_settings(target.as_deref()),
         }
-        if !closing_window {
-            self.after_dialog(return_preferences, return_sessions);
+        false
+    }
+
+    fn rename_session_confirmed(
+        &mut self,
+        session: SessionId,
+        field: Option<String>,
+        picked: Option<usize>,
+    ) {
+        self.server.send(&Request::NameSession {
+            session,
+            name: trimmed_name(field),
+        });
+        if let Some(picked) = picked
+            && picked != self.session_color_index(session)
+        {
+            let color = (picked != sessions::automatic_color(session))
+                .then(|| u8::try_from(picked).unwrap_or_default());
+            self.server.send(&Request::ColorSession { session, color });
         }
     }
 
@@ -403,25 +423,7 @@ impl App {
     /// Asks before ending the detached `sessions`, with how many programs run in them if the
     /// server can tell. Protected sessions are skipped.
     pub(super) fn close_detached(&mut self, sessions: Vec<SessionId>, skipped_protected: u32) {
-        let Some((closable, skipped)) =
-            self.partition_closable_sessions(sessions, skipped_protected)
-        else {
-            return;
-        };
-        if self.server.version < 3 {
-            self.confirm_close_detached(closable, skipped, None);
-            return;
-        }
-        let id = self.server.ask(Question::Programs {
-            sessions: closable.clone(),
-        });
-        self.asked.insert(
-            id,
-            Asked::CloseDetached {
-                sessions: closable,
-                skipped_protected: skipped,
-            },
-        );
+        self.ask_bulk_close(BulkClose::Detached, sessions, skipped_protected);
     }
 
     pub(super) fn confirm_close_detached(
@@ -430,20 +432,7 @@ impl App {
         skipped_protected: u32,
         programs: Option<u32>,
     ) {
-        let count = sessions.len() as u32;
-        let ending = ngettext_f(
-            "{count} detached session will end.",
-            "{count} detached sessions will end.",
-            count,
-            &[("count", &count.to_string())],
-        );
-        let body = bulk_close_body(ending, programs, skipped_protected);
-        let dialog = Dialog::new(
-            &gettext("Close All Detached?"),
-            &body,
-            [&gettext("Cancel"), &gettext("Close All")],
-        );
-        self.confirm(dialog, Confirm::CloseSessions(sessions));
+        self.confirm_bulk_close(BulkClose::Detached, sessions, skipped_protected, programs);
     }
 
     /// Asks before ending the selected `sessions`, with how many programs run in them if the
@@ -453,29 +442,7 @@ impl App {
         sessions: Vec<SessionId>,
         skipped_protected: u32,
     ) {
-        let Some((closable, skipped)) =
-            self.partition_closable_sessions(sessions, skipped_protected)
-        else {
-            return;
-        };
-        if closable.len() == 1 && skipped == 0 {
-            self.close_session(closable[0]);
-            return;
-        }
-        if self.server.version < 3 {
-            self.confirm_close_selected(closable, skipped, None);
-            return;
-        }
-        let id = self.server.ask(Question::Programs {
-            sessions: closable.clone(),
-        });
-        self.asked.insert(
-            id,
-            Asked::CloseSelected {
-                sessions: closable,
-                skipped_protected: skipped,
-            },
-        );
+        self.ask_bulk_close(BulkClose::Selected, sessions, skipped_protected);
     }
 
     pub(super) fn confirm_close_selected(
@@ -484,19 +451,76 @@ impl App {
         skipped_protected: u32,
         programs: Option<u32>,
     ) {
+        self.confirm_bulk_close(BulkClose::Selected, sessions, skipped_protected, programs);
+    }
+
+    fn ask_bulk_close(
+        &mut self,
+        kind: BulkClose,
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    ) {
+        let Some((closable, skipped)) =
+            self.partition_closable_sessions(sessions, skipped_protected)
+        else {
+            return;
+        };
+        if kind == BulkClose::Selected && closable.len() == 1 && skipped == 0 {
+            self.close_session(closable[0]);
+            return;
+        }
+        if self.server.version < 3 {
+            self.confirm_bulk_close(kind, closable, skipped, None);
+            return;
+        }
+        let id = self.server.ask(Question::Programs {
+            sessions: closable.clone(),
+        });
+        let asked = match kind {
+            BulkClose::Detached => Asked::CloseDetached {
+                sessions: closable,
+                skipped_protected: skipped,
+            },
+            BulkClose::Selected => Asked::CloseSelected {
+                sessions: closable,
+                skipped_protected: skipped,
+            },
+        };
+        self.asked.insert(id, asked);
+    }
+
+    fn confirm_bulk_close(
+        &mut self,
+        kind: BulkClose,
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+        programs: Option<u32>,
+    ) {
         let count = sessions.len() as u32;
-        let ending = ngettext_f(
-            "{count} selected session will end.",
-            "{count} selected sessions will end.",
-            count,
-            &[("count", &count.to_string())],
-        );
+        let (heading, ending, close_label) = match kind {
+            BulkClose::Detached => (
+                gettext("Close All Detached?"),
+                ngettext_f(
+                    "{count} detached session will end.",
+                    "{count} detached sessions will end.",
+                    count,
+                    &[("count", &count.to_string())],
+                ),
+                gettext("Close All"),
+            ),
+            BulkClose::Selected => (
+                gettext("Close Selected Sessions?"),
+                ngettext_f(
+                    "{count} selected session will end.",
+                    "{count} selected sessions will end.",
+                    count,
+                    &[("count", &count.to_string())],
+                ),
+                gettext("Close Selected"),
+            ),
+        };
         let body = bulk_close_body(ending, programs, skipped_protected);
-        let dialog = Dialog::new(
-            &gettext("Close Selected Sessions?"),
-            &body,
-            [&gettext("Cancel"), &gettext("Close Selected")],
-        );
+        let dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &close_label]);
         self.confirm(dialog, Confirm::CloseSessions(sessions));
     }
 
@@ -594,14 +618,7 @@ impl App {
         }
         let session = self.tabs[index].session;
         let panes = self.tabs[index].panes.len() as u32;
-        let last_of_named = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.session == session)
-            .count()
-            == 1
-            && self.session_names.contains_key(&session);
-        if last_of_named {
+        if self.is_last_tab_of_named_session(session) {
             self.confirm_close_last_named_tab(
                 session,
                 program.as_deref(),
@@ -612,43 +629,44 @@ impl App {
             );
             return;
         }
-        match program {
-            Some(program) => {
-                let dialog = Dialog::new(
-                    &gettext("Close Tab?"),
-                    &stopped(&program, false),
-                    [&gettext("Cancel"), &gettext("Close Tab")],
-                );
-                self.confirm(
-                    dialog,
-                    Confirm::CloseTab {
-                        terminal: key,
-                        detach_session: None,
-                    },
-                );
-            }
-            None if panes > 1 => {
-                let body = ngettext_f(
-                    "{count} pane in this tab will be closed.",
-                    "{count} panes in this tab will be closed.",
-                    panes,
-                    &[("count", &panes.to_string())],
-                );
-                let dialog = Dialog::new(
-                    &gettext("Close Tab?"),
-                    &body,
-                    [&gettext("Cancel"), &gettext("Close Tab")],
-                );
-                self.confirm(
-                    dialog,
-                    Confirm::CloseTab {
-                        terminal: key,
-                        detach_session: None,
-                    },
-                );
-            }
-            None => self.server.send(&Request::CloseTab { terminal: key }),
+        if let Some(program) = program {
+            self.confirm_close_tab(key, &stopped(&program, false));
+        } else if panes > 1 {
+            let body = ngettext_f(
+                "{count} pane in this tab will be closed.",
+                "{count} panes in this tab will be closed.",
+                panes,
+                &[("count", &panes.to_string())],
+            );
+            self.confirm_close_tab(key, &body);
+        } else {
+            self.server.send(&Request::CloseTab { terminal: key });
         }
+    }
+
+    fn is_last_tab_of_named_session(&self, session: SessionId) -> bool {
+        self.session_names.contains_key(&session)
+            && self
+                .tabs
+                .iter()
+                .filter(|tab| tab.session == session)
+                .count()
+                == 1
+    }
+
+    fn confirm_close_tab(&mut self, key: TerminalId, body: &str) {
+        let dialog = Dialog::new(
+            &gettext("Close Tab?"),
+            body,
+            [&gettext("Cancel"), &gettext("Close Tab")],
+        );
+        self.confirm(
+            dialog,
+            Confirm::CloseTab {
+                terminal: key,
+                detach_session: None,
+            },
+        );
     }
 
     /// Closes `terminal`'s pane, asking first if a program runs in it.
@@ -675,19 +693,11 @@ impl App {
         }
         let alone = self.tabs[index].panes.len() == 1;
         let session = self.tabs[index].session;
-        let last_of_named = alone
-            && self
-                .tabs
-                .iter()
-                .filter(|tab| tab.session == session)
-                .count()
-                == 1
-            && self.session_names.contains_key(&session);
         let program = match answer {
             Answer::Busy { program } => program,
             _ => None,
         };
-        if last_of_named {
+        if alone && self.is_last_tab_of_named_session(session) {
             self.confirm_close_last_named_tab(
                 session,
                 program.as_deref(),
@@ -698,28 +708,27 @@ impl App {
             );
             return;
         }
-        match program {
-            Some(program) => {
-                let (title, close_label) = if alone {
-                    (gettext("Close Tab?"), gettext("Close Tab"))
-                } else {
-                    (gettext("Close Pane?"), gettext("Close Pane"))
-                };
-                let dialog = Dialog::new(
-                    &title,
-                    &stopped(&program, !alone),
-                    [&gettext("Cancel"), &close_label],
-                );
-                self.confirm(
-                    dialog,
-                    Confirm::ClosePane {
-                        terminal,
-                        detach_session: None,
-                    },
-                );
-            }
-            None => self.end_pane(terminal),
-        }
+        let Some(program) = program else {
+            self.end_pane(terminal);
+            return;
+        };
+        let (title, close_label) = if alone {
+            (gettext("Close Tab?"), gettext("Close Tab"))
+        } else {
+            (gettext("Close Pane?"), gettext("Close Pane"))
+        };
+        let dialog = Dialog::new(
+            &title,
+            &stopped(&program, !alone),
+            [&gettext("Cancel"), &close_label],
+        );
+        self.confirm(
+            dialog,
+            Confirm::ClosePane {
+                terminal,
+                detach_session: None,
+            },
+        );
     }
 
     fn confirm_close_last_named_tab(
@@ -829,29 +838,9 @@ impl App {
             .copied()
             .filter(|session| !shown_elsewhere.contains(session))
             .collect();
-        let protected_tabs = u32::try_from(
-            self.tabs
-                .iter()
-                .filter(|tab| ending.contains(&tab.session) && tab.protected)
-                .count(),
-        )
-        .unwrap_or(u32::MAX);
+        let (protected_tabs, ending_tabs, ending_panes) = self.ending_counts(&ending);
         if protected_tabs > 0 {
-            let heading = ngettext_f(
-                "Protected Tab Open",
-                "Protected Tabs Open",
-                protected_tabs,
-                &[],
-            );
-            let body = ngettext_f(
-                "{count} protected tab prevents closing this window. Detach to keep it running, or unprotect the tab first.",
-                "{count} protected tabs prevent closing this window. Detach to keep them running, or unprotect the tabs first.",
-                protected_tabs,
-                &[("count", &protected_tabs.to_string())],
-            );
-            let mut dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &gettext("Detach")]);
-            dialog.appearance = Appearance::Suggested;
-            self.confirm(dialog, Confirm::DetachOnlyWindow);
+            self.confirm_protected_window_close(protected_tabs);
             return;
         }
         let busy = closing
@@ -866,17 +855,6 @@ impl App {
         let named = ending
             .iter()
             .find_map(|session| self.session_names.get(session).cloned());
-        let ending_tabs = self
-            .tabs
-            .iter()
-            .filter(|tab| ending.contains(&tab.session))
-            .count() as u32;
-        let ending_panes: u32 = self
-            .tabs
-            .iter()
-            .filter(|tab| ending.contains(&tab.session))
-            .map(|tab| u32::try_from(tab.panes.len()).unwrap_or(u32::MAX))
-            .sum();
         let Some(body) = close_window_body(
             busy,
             several.then_some(ending.len() as u32),
@@ -899,6 +877,38 @@ impl App {
         self.confirm(dialog, Confirm::CloseWindow(shown_elsewhere));
     }
 
+    fn ending_counts(&self, ending: &[SessionId]) -> (u32, u32, u32) {
+        let mut protected = 0_u32;
+        let mut tabs = 0_u32;
+        let mut panes = 0_u32;
+        for tab in self.tabs.iter().filter(|tab| ending.contains(&tab.session)) {
+            tabs = tabs.saturating_add(1);
+            panes = panes.saturating_add(u32::try_from(tab.panes.len()).unwrap_or(u32::MAX));
+            if tab.protected {
+                protected = protected.saturating_add(1);
+            }
+        }
+        (protected, tabs, panes)
+    }
+
+    fn confirm_protected_window_close(&mut self, protected_tabs: u32) {
+        let heading = ngettext_f(
+            "Protected Tab Open",
+            "Protected Tabs Open",
+            protected_tabs,
+            &[],
+        );
+        let body = ngettext_f(
+            "{count} protected tab prevents closing this window. Detach to keep it running, or unprotect the tab first.",
+            "{count} protected tabs prevent closing this window. Detach to keep them running, or unprotect the tabs first.",
+            protected_tabs,
+            &[("count", &protected_tabs.to_string())],
+        );
+        let mut dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &gettext("Detach")]);
+        dialog.appearance = Appearance::Suggested;
+        self.confirm(dialog, Confirm::DetachOnlyWindow);
+    }
+
     /// Pastes `text` into `terminal`, asking first if the program there would run each
     /// line as it arrives: one that does not mark pasted text.
     pub(super) fn paste_into(&mut self, terminal: TerminalId, text: &[u8], bracketed: bool) {
@@ -918,6 +928,18 @@ impl App {
         self.server
             .input(terminal, &encode::paste(text, bracketed), true);
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BulkClose {
+    Detached,
+    Selected,
+}
+
+fn trimmed_name(field: Option<String>) -> Option<String> {
+    field
+        .map(|text| text.trim().to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 fn close_session_body(name: &str, summary: Option<&str>, programs: Option<&[String]>) -> String {

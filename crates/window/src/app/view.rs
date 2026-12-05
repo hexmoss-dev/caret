@@ -321,7 +321,7 @@ impl App {
             Message::CloseShortcutList => self.close_shortcut_list(),
             Message::CloseAbout => self.close_about(),
             Message::OpenUri(uri) => self.ui.open(uri),
-            Message::Pref(msg) => self.handle_pref(*msg),
+            Message::Pref(msg) => self.apply_pref(*msg),
             Message::ClosePreferences => self.close_preferences(),
             Message::Focused(focused) => {
                 if focused != self.focused {
@@ -629,70 +629,7 @@ impl App {
 
     /// The tabs, or the sessions while the window shows several, on the toolbar.
     fn tab_bar(&self) -> View<Message> {
-        let items = self.chrome.tabs.iter().map(|tab| {
-            let mut item = TabItem::new(tab.title.clone())
-                .tooltip(tab.tooltip.clone())
-                .key(tab.key);
-            let mut leading: Vec<View<Message>> = Vec::new();
-            if tab.protected {
-                leading.push(icon("changes-prevent-symbolic", 12.0).into());
-            }
-            if let Some(session) = &tab.session {
-                item = item.closable(false);
-                if let Some(color) = session.color {
-                    item = item.accent(rgba(color));
-                }
-                if session.tabs > 1 {
-                    let count = u32::try_from(session.tabs).unwrap_or(u32::MAX);
-                    if tab.attention {
-                        leading.push(badge(count.to_string(), BadgeKind::Accent));
-                    } else if let Some(badge) = count_badge(count) {
-                        leading.push(badge);
-                    }
-                } else if tab.attention {
-                    leading.push(
-                        empty()
-                            .background(paint::ACCENT)
-                            .min_size(8.0, 8.0)
-                            .max_width(8.0)
-                            .max_height(8.0)
-                            .radius(4.0),
-                    );
-                }
-            } else {
-                if tab.protected {
-                    item = item.closable(false);
-                }
-                if tab.busy {
-                    leading.push(spinner().min_size(12.0, 12.0));
-                } else if tab.attention {
-                    leading.push(
-                        empty()
-                            .background(paint::ACCENT)
-                            .min_size(8.0, 8.0)
-                            .max_width(8.0)
-                            .max_height(8.0)
-                            .radius(4.0),
-                    );
-                }
-            }
-            match leading.len() {
-                0 => {}
-                1 => {
-                    if let Some(only) = leading.pop() {
-                        item = item.leading(only);
-                    }
-                }
-                _ => {
-                    item = item.leading(
-                        row(leading)
-                            .spacing(4.0)
-                            .align(Align::Center, Align::Center),
-                    );
-                }
-            }
-            item
-        });
+        let items = self.chrome.tabs.iter().map(tab_bar_item);
         tab_bar_items(
             items,
             self.chrome.selected,
@@ -706,6 +643,66 @@ impl App {
         .dragged(self.chrome.dragged_tab)
         .detach(Message::TabDetached)
         .into()
+    }
+}
+
+fn attention_dot() -> View<Message> {
+    empty()
+        .background(paint::ACCENT)
+        .min_size(8.0, 8.0)
+        .max_width(8.0)
+        .max_height(8.0)
+        .radius(4.0)
+}
+
+fn tab_bar_item(tab: &TabLabel) -> TabItem<Message> {
+    let mut item = TabItem::new(tab.title.clone())
+        .tooltip(tab.tooltip.clone())
+        .key(tab.key);
+    let mut leading: Vec<View<Message>> = Vec::new();
+    if tab.protected {
+        leading.push(icon("changes-prevent-symbolic", 12.0).into());
+    }
+    if let Some(session) = &tab.session {
+        item = item.closable(false);
+        if let Some(color) = session.color {
+            item = item.accent(rgba(color));
+        }
+        leading.extend(session_tab_leading(session.tabs, tab.attention));
+    } else {
+        if tab.protected {
+            item = item.closable(false);
+        }
+        if tab.busy {
+            leading.push(spinner().min_size(12.0, 12.0));
+        } else if tab.attention {
+            leading.push(attention_dot());
+        }
+    }
+    match leading.len() {
+        0 => item,
+        1 => match leading.pop() {
+            Some(only) => item.leading(only),
+            None => item,
+        },
+        _ => item.leading(
+            row(leading)
+                .spacing(4.0)
+                .align(Align::Center, Align::Center),
+        ),
+    }
+}
+
+fn session_tab_leading(tabs: usize, attention: bool) -> Option<View<Message>> {
+    if tabs > 1 {
+        let count = u32::try_from(tabs).unwrap_or(u32::MAX);
+        if attention {
+            Some(badge(count.to_string(), BadgeKind::Accent))
+        } else {
+            count_badge(count)
+        }
+    } else {
+        attention.then(attention_dot)
     }
 }
 
@@ -828,29 +825,7 @@ fn diagram(rects: &[[f32; 4]]) -> View<Message> {
 fn menu_view(menu: &Menu) -> View<Message> {
     let sections = menu_items(&menu.sections);
     let shown = match &menu.heading {
-        Some((heading, color)) => {
-            let mut head: Vec<View<Message>> = Vec::new();
-            if let Some(color) = color {
-                head.push(
-                    swatch(rgba(*color))
-                        .min_size(10.0, 10.0)
-                        .max_width(10.0)
-                        .max_height(10.0)
-                        .radius(5.0)
-                        .align(Align::Center, Align::Center),
-                );
-            }
-            head.push(
-                label(heading.clone())
-                    .font(Font::HEADING)
-                    .ellipsize()
-                    .into(),
-            );
-            headed_menu(
-                row(head).spacing(8.0).margin(Insets::xy(12.0, 6.0)),
-                sections,
-            )
-        }
+        Some((heading, color)) => headed_menu(menu_header(heading, *color), sections),
         None => meridian_toolkit::menu(sections),
     };
     menu_at(menu.at, true, shown, Message::MenuClosed)
@@ -1098,55 +1073,71 @@ fn sessions_filter_bar(filter: &str) -> View<Message> {
         .into()
 }
 
-fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>> {
-    let mut here = Vec::new();
-    let mut elsewhere = Vec::new();
-    let mut detached = Vec::new();
-    let mut detached_ids = Vec::new();
-    let mut closable_detached_ids = Vec::new();
-    let mut protected_detached = 0_u32;
-    let mut idle_detached_ids = Vec::new();
-    for row_data in &sheet.rows {
-        if filtering && !session_row_matches(row_data, &sheet.filter) {
+#[derive(Default)]
+struct SessionGroups {
+    here: Vec<View<Message>>,
+    elsewhere: Vec<View<Message>>,
+    detached: Vec<View<Message>>,
+    detached_ids: Vec<SessionId>,
+    closable_detached_ids: Vec<SessionId>,
+    protected_detached: u32,
+    idle_detached_ids: Vec<SessionId>,
+}
+
+fn partition_sessions(sheet: &SessionsSheet, filtering: bool) -> SessionGroups {
+    let mut grouped = SessionGroups::default();
+    for entry in &sheet.rows {
+        if filtering && !session_row_matches(entry, &sheet.filter) {
             continue;
         }
         let selection = sheet
             .selecting
-            .then(|| sheet.selected.contains(&row_data.session));
-        let built = session_dialog_row(row_data, selection, sheet.list_click);
-        match row_data.placement {
-            SessionPlacement::Here => here.push(built),
-            SessionPlacement::Elsewhere => elsewhere.push(built),
-            SessionPlacement::Detached => {
-                detached.push(built);
-                detached_ids.push(row_data.session);
-                if row_data.protected_tabs > 0 {
-                    protected_detached += 1;
-                } else {
-                    closable_detached_ids.push(row_data.session);
-                    if !row_data.named && row_data.programs.as_deref() == Some(&[]) {
-                        idle_detached_ids.push(row_data.session);
-                    }
-                }
-            }
+            .then(|| sheet.selected.contains(&entry.session));
+        let built = session_dialog_row(entry, selection, sheet.list_click);
+        match entry.placement {
+            SessionPlacement::Here => grouped.here.push(built),
+            SessionPlacement::Elsewhere => grouped.elsewhere.push(built),
+            SessionPlacement::Detached => record_detached_session(&mut grouped, entry, built),
         }
     }
+    grouped
+}
+
+fn record_detached_session(grouped: &mut SessionGroups, entry: &SessionRow, built: View<Message>) {
+    grouped.detached.push(built);
+    grouped.detached_ids.push(entry.session);
+    if entry.protected_tabs > 0 {
+        grouped.protected_detached += 1;
+        return;
+    }
+    grouped.closable_detached_ids.push(entry.session);
+    if !entry.named && entry.programs.as_deref() == Some(&[]) {
+        grouped.idle_detached_ids.push(entry.session);
+    }
+}
+
+fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>> {
+    let grouped = partition_sessions(sheet, filtering);
     let mut groups: Vec<View<Message>> = Vec::new();
-    if !here.is_empty() {
-        groups.push(section(gettext("In This Window")).rows(here).into());
+    if !grouped.here.is_empty() {
+        groups.push(section(gettext("In This Window")).rows(grouped.here).into());
     }
-    if !elsewhere.is_empty() {
-        groups.push(section(gettext("In Other Windows")).rows(elsewhere).into());
+    if !grouped.elsewhere.is_empty() {
+        groups.push(
+            section(gettext("In Other Windows"))
+                .rows(grouped.elsewhere)
+                .into(),
+        );
     }
-    if !detached.is_empty() {
-        let mut group = section(gettext("Detached")).rows(detached);
+    if !grouped.detached.is_empty() {
+        let mut group = section(gettext("Detached")).rows(grouped.detached);
         if !sheet.selecting
             && !filtering
             && let Some(suffix) = detached_section_suffix(
-                idle_detached_ids,
-                detached_ids,
-                closable_detached_ids,
-                protected_detached,
+                grouped.idle_detached_ids,
+                grouped.detached_ids,
+                grouped.closable_detached_ids,
+                grouped.protected_detached,
             )
         {
             group = group.suffix(suffix);
@@ -1177,6 +1168,48 @@ fn sessions_empty_state(filtering: bool) -> View<Message> {
     view.min_size(0.0, 180.0).into()
 }
 
+fn small_flat_button(text: String, on_press: Message) -> View<Message> {
+    button(text).flat().small().on_press(on_press).into()
+}
+
+fn detached_overflow_menu(
+    open_ids: Vec<SessionId>,
+    close_ids: Vec<SessionId>,
+    protected_detached: u32,
+) -> View<Message> {
+    icon_button(
+        "view-more-horizontal-symbolic",
+        gettext("Detached Session Actions"),
+    )
+    .flat()
+    .small()
+    .popover_on_press_lazy(
+        Side::Bottom,
+        move || {
+            meridian_toolkit::menu(vec![
+                vec![MenuItem::new(
+                    gettext("Open All Detached"),
+                    Message::Chose(Box::new(Choice::OpenDetached(open_ids.clone()))),
+                )],
+                vec![
+                    MenuItem::new(
+                        gettext("Close All Detached"),
+                        Message::Chose(Box::new(Choice::CloseDetached {
+                            sessions: close_ids.clone(),
+                            skipped_protected: protected_detached,
+                        })),
+                    )
+                    .enabled(!close_ids.is_empty())
+                    .destructive(),
+                ],
+            ])
+        },
+        None,
+    )
+    .popover_align(Align::End)
+    .into()
+}
+
 fn detached_section_suffix(
     idle_detached_ids: Vec<SessionId>,
     detached_ids: Vec<SessionId>,
@@ -1192,52 +1225,17 @@ fn detached_section_suffix(
             count,
             &[("count", &count.to_string())],
         );
-        actions.push(
-            button(text)
-                .flat()
-                .small()
-                .on_press(Message::Chose(Box::new(Choice::CloseIdleDetached(
-                    idle_detached_ids,
-                ))))
-                .into(),
-        );
+        actions.push(small_flat_button(
+            text,
+            Message::Chose(Box::new(Choice::CloseIdleDetached(idle_detached_ids))),
+        ));
     }
     if detached_ids.len() > 1 {
-        let open_ids = detached_ids;
-        let close_ids = closable_detached_ids;
-        actions.push(
-            icon_button(
-                "view-more-horizontal-symbolic",
-                gettext("Detached Session Actions"),
-            )
-            .flat()
-            .small()
-            .popover_on_press_lazy(
-                Side::Bottom,
-                move || {
-                    meridian_toolkit::menu(vec![
-                        vec![MenuItem::new(
-                            gettext("Open All Detached"),
-                            Message::Chose(Box::new(Choice::OpenDetached(open_ids.clone()))),
-                        )],
-                        vec![
-                            MenuItem::new(
-                                gettext("Close All Detached"),
-                                Message::Chose(Box::new(Choice::CloseDetached {
-                                    sessions: close_ids.clone(),
-                                    skipped_protected: protected_detached,
-                                })),
-                            )
-                            .enabled(!close_ids.is_empty())
-                            .destructive(),
-                        ],
-                    ])
-                },
-                None,
-            )
-            .popover_align(Align::End)
-            .into(),
-        );
+        actions.push(detached_overflow_menu(
+            detached_ids,
+            closable_detached_ids,
+            protected_detached,
+        ));
     }
     (!actions.is_empty()).then(|| row(actions).spacing(4.0).into())
 }
@@ -1262,30 +1260,21 @@ fn sessions_selection_bar(sheet: &SessionsSheet) -> View<Message> {
         empty().expand_width(),
     ];
     if sheet.selected.len() < sheet.rows.len() {
-        controls.push(
-            button(gettext("Select All"))
-                .flat()
-                .small()
-                .on_press(Message::SessionSelectAll)
-                .into(),
-        );
+        controls.push(small_flat_button(
+            gettext("Select All"),
+            Message::SessionSelectAll,
+        ));
     }
     if !sheet.selected.is_empty() {
-        controls.push(
-            button(gettext("Deselect All"))
-                .flat()
-                .small()
-                .on_press(Message::SessionDeselectAll)
-                .into(),
-        );
+        controls.push(small_flat_button(
+            gettext("Deselect All"),
+            Message::SessionDeselectAll,
+        ));
     }
-    controls.push(
-        button(gettext("Done"))
-            .flat()
-            .small()
-            .on_press(Message::SessionSelectCancel)
-            .into(),
-    );
+    controls.push(small_flat_button(
+        gettext("Done"),
+        Message::SessionSelectCancel,
+    ));
     row(controls)
         .spacing(6.0)
         .margin(Insets {
@@ -1387,32 +1376,32 @@ fn sessions_default_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
 }
 
 fn session_dialog_row(
-    data: &SessionRow,
+    entry: &SessionRow,
     selection: Option<bool>,
     list_click: SessionListClick,
 ) -> View<Message> {
-    let session = data.session;
-    let mut item = list_row(data.title.clone())
-        .subtitle(data.subtitle.clone())
+    let session = entry.session;
+    let mut item = list_row(entry.title.clone())
+        .subtitle(entry.subtitle.clone())
         .ellipsize();
     let is_selected = selection == Some(true);
     if let Some(selected) = selection {
         item = item.prefix(check(selected));
     }
-    if let Some(color) = data.color {
+    if let Some(color) = entry.color {
         item = item.prefix(session_color_dot(color));
     }
-    if data.protected_tabs > 0 {
+    if entry.protected_tabs > 0 {
         item = item.suffix(badge(gettext("Protected"), BadgeKind::Neutral));
     }
-    if let Some(status_badge) = session_program_badge(data) {
+    if let Some(status_badge) = session_program_badge(entry) {
         item = item.suffix(status_badge);
     }
-    if data.current {
+    if entry.current {
         item = item.suffix(badge(gettext("Active"), BadgeKind::Accent));
     }
     if selection.is_none() {
-        item = item.suffix(session_row_actions(data, list_click));
+        item = item.suffix(session_row_actions(entry, list_click));
     }
     let press = if selection.is_some() {
         Message::SessionToggle(session)
@@ -1439,8 +1428,8 @@ fn session_color_dot(color: u32) -> View<Message> {
         .align(Align::Center, Align::Center)
 }
 
-fn session_program_badge(data: &SessionRow) -> Option<View<Message>> {
-    let programs = data.programs.as_deref()?;
+fn session_program_badge(entry: &SessionRow) -> Option<View<Message>> {
+    let programs = entry.programs.as_deref()?;
     if !programs.is_empty() {
         let text = if programs.len() == 1 {
             programs[0].clone()
@@ -1454,88 +1443,88 @@ fn session_program_badge(data: &SessionRow) -> Option<View<Message>> {
             )
         };
         Some(badge(text, BadgeKind::Warning))
-    } else if !data.current && data.placement == SessionPlacement::Detached {
+    } else if !entry.current && entry.placement == SessionPlacement::Detached {
         Some(badge(gettext("Idle"), BadgeKind::Neutral))
     } else {
         None
     }
 }
 
-fn session_row_actions(data: &SessionRow, list_click: SessionListClick) -> View<Message> {
-    let session = data.session;
-    let mut buttons: Vec<View<Message>> = vec![
-        icon_button(
-            "document-edit-symbolic",
-            gettext_f("Rename {session}", &[("session", &data.title)]),
-        )
+fn session_action_icon(
+    name: &str,
+    tooltip: String,
+    choice: Choice,
+    enabled: bool,
+) -> View<Message> {
+    icon_button(name, tooltip)
         .flat()
         .small()
-        .on_press(Message::Chose(Box::new(Choice::RenameSession(session))))
-        .into(),
-    ];
-    if data.placement == SessionPlacement::Here {
-        buttons.push(
-            icon_button(
-                "media-eject-symbolic",
-                gettext_f("Detach {session}", &[("session", &data.title)]),
-            )
-            .flat()
-            .small()
-            .on_press(Message::Chose(Box::new(Choice::DetachSession(session))))
-            .into(),
-        );
+        .enabled(enabled)
+        .on_press(Message::Chose(Box::new(choice)))
+        .into()
+}
+
+fn session_row_actions(entry: &SessionRow, list_click: SessionListClick) -> View<Message> {
+    let session = entry.session;
+    let mut buttons = vec![session_action_icon(
+        "document-edit-symbolic",
+        gettext_f("Rename {session}", &[("session", &entry.title)]),
+        Choice::RenameSession(session),
+        true,
+    )];
+    if entry.placement == SessionPlacement::Here {
+        buttons.push(session_action_icon(
+            "media-eject-symbolic",
+            gettext_f("Detach {session}", &[("session", &entry.title)]),
+            Choice::DetachSession(session),
+            true,
+        ));
     }
-    let close_tip = if data.protected_tabs > 0 {
+    let close_tip = if entry.protected_tabs > 0 {
         gettext("Protected tab prevents closing")
     } else {
-        gettext_f("Close {session}", &[("session", &data.title)])
+        gettext_f("Close {session}", &[("session", &entry.title)])
     };
-    buttons.push(
-        icon_button("window-close-symbolic", close_tip)
-            .flat()
-            .small()
-            .enabled(data.protected_tabs == 0)
-            .on_press(Message::Chose(Box::new(Choice::CloseSession(session))))
-            .into(),
-    );
-    let menu_title = data.title.clone();
-    let menu_color = data.color;
-    let menu_placement = data.placement;
-    let more_tip = gettext_f("More Actions for {session}", &[("session", &data.title)]);
-    buttons.push(
-        icon_button("view-more-horizontal-symbolic", more_tip)
-            .flat()
-            .small()
-            .popover_on_press_lazy(
-                Side::Bottom,
-                move || {
-                    session_row_overflow_menu(
-                        session,
-                        &menu_title,
-                        menu_color,
-                        menu_placement,
-                        list_click,
-                    )
-                },
-                None,
-            )
-            .popover_align(Align::End)
-            .into(),
-    );
+    buttons.push(session_action_icon(
+        "window-close-symbolic",
+        close_tip,
+        Choice::CloseSession(session),
+        entry.protected_tabs == 0,
+    ));
+    buttons.push(session_row_more_button(entry, list_click));
     row(buttons).spacing(2.0).into()
+}
+
+fn session_row_more_button(entry: &SessionRow, list_click: SessionListClick) -> View<Message> {
+    let session = entry.session;
+    let menu_title = entry.title.clone();
+    let menu_color = entry.color;
+    let menu_placement = entry.placement;
+    let more_tip = gettext_f("More Actions for {session}", &[("session", &entry.title)]);
+    icon_button("view-more-horizontal-symbolic", more_tip)
+        .flat()
+        .small()
+        .popover_on_press_lazy(
+            Side::Bottom,
+            move || {
+                session_row_overflow_menu(
+                    session,
+                    &menu_title,
+                    menu_color,
+                    menu_placement,
+                    list_click,
+                )
+            },
+            None,
+        )
+        .popover_align(Align::End)
+        .into()
 }
 
 fn menu_header(title: &str, color: Option<u32>) -> View<Message> {
     let mut head: Vec<View<Message>> = Vec::new();
     if let Some(color) = color {
-        head.push(
-            swatch(rgba(color))
-                .min_size(10.0, 10.0)
-                .max_width(10.0)
-                .max_height(10.0)
-                .radius(5.0)
-                .align(Align::Center, Align::Center),
-        );
+        head.push(session_color_dot(color));
     }
     head.push(
         label(title.to_owned())

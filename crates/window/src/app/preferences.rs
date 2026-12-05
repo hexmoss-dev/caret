@@ -140,14 +140,18 @@ impl App {
         }
     }
 
-    /// Target profile for writes from Preferences (`None` for global `config.toml`).
-    fn pref_target_profile(&self) -> Option<String> {
-        let edit_profile = self
-            .chrome
+    fn editing_profile(&self) -> bool {
+        self.chrome
             .preferences
             .as_ref()
-            .is_some_and(|prefs| prefs.edit_profile);
-        edit_profile.then(|| self.profile.clone()).flatten()
+            .is_some_and(|prefs| prefs.edit_profile)
+    }
+
+    /// Target profile for writes from Preferences (`None` for global `config.toml`).
+    fn pref_target_profile(&self) -> Option<String> {
+        self.editing_profile()
+            .then(|| self.profile.clone())
+            .flatten()
     }
 
     fn persist_setting(&mut self, key: &str, value: impl Into<toml_edit::Value>) {
@@ -203,49 +207,49 @@ impl App {
         self.toast(gettext("Settings reset to defaults"));
     }
 
-    pub(super) fn handle_pref(&mut self, msg: PrefMsg) {
+    pub(super) fn apply_pref(&mut self, msg: PrefMsg) {
         match msg {
             PrefMsg::Search(_)
             | PrefMsg::FontSearch(_)
             | PrefMsg::FontSearchClear
-            | PrefMsg::ToggleTarget => self.handle_dialog_pref(msg),
+            | PrefMsg::ToggleTarget => self.apply_dialog_pref(msg),
             PrefMsg::ColorScheme(_)
             | PrefMsg::LightScheme(_)
             | PrefMsg::DarkScheme(_)
             | PrefMsg::Opacity(_, _)
             | PrefMsg::TitleBar(_)
-            | PrefMsg::CursorShape(_) => self.handle_appearance_pref(&msg),
+            | PrefMsg::CursorShape(_) => self.apply_appearance_pref(&msg),
             PrefMsg::FontFamily(_)
             | PrefMsg::FontSize(_)
             | PrefMsg::ResetFontSize
             | PrefMsg::Ligatures(_)
-            | PrefMsg::FontFeatures(_) => self.handle_font_pref(&msg),
+            | PrefMsg::FontFeatures(_) => self.apply_font_pref(&msg),
             PrefMsg::ScrollbackLines(_)
             | PrefMsg::ScrollBars(_)
             | PrefMsg::SmoothScroll(_)
             | PrefMsg::ScrollSpeed(_)
             | PrefMsg::ScrollOnKeystroke(_)
             | PrefMsg::ScrollOnOutput(_)
-            | PrefMsg::ScrollUnderPointer(_) => self.handle_scrolling_pref(&msg),
+            | PrefMsg::ScrollUnderPointer(_) => self.apply_scrolling_pref(&msg),
             PrefMsg::CustomCommand(_)
             | PrefMsg::AudibleBell(_)
             | PrefMsg::ProgramNotifications(_)
-            | PrefMsg::ProgramClipboard(_) => self.handle_shell_pref(msg),
+            | PrefMsg::ProgramClipboard(_) => self.apply_shell_pref(msg),
             PrefMsg::CloseDetaches(_)
             | PrefMsg::DetachedHint(_)
             | PrefMsg::SessionClick(_)
             | PrefMsg::SessionListClick(_)
             | PrefMsg::MiddleClickDetach(_)
-            | PrefMsg::SessionColors(_)
-            | PrefMsg::PaneLineWidth(_)
+            | PrefMsg::SessionColors(_) => self.apply_sessions_pref(&msg),
+            PrefMsg::PaneLineWidth(_)
             | PrefMsg::ActivePaneColor(_)
-            | PrefMsg::RoundedPaneRing(_) => self.handle_sessions_pref(&msg),
+            | PrefMsg::RoundedPaneRing(_) => self.apply_panes_pref(&msg),
             PrefMsg::OpenConfigFile => self.open_config_file(),
             PrefMsg::ResetSettings => self.confirm_reset_settings(),
         }
     }
 
-    fn handle_dialog_pref(&mut self, msg: PrefMsg) {
+    fn apply_dialog_pref(&mut self, msg: PrefMsg) {
         let Some(prefs) = &mut self.chrome.preferences else {
             return;
         };
@@ -270,19 +274,9 @@ impl App {
         }
     }
 
-    fn handle_appearance_pref(&mut self, msg: &PrefMsg) {
+    fn apply_appearance_pref(&mut self, msg: &PrefMsg) {
         match *msg {
-            PrefMsg::ColorScheme(index) => {
-                let (scheme, value) = match index {
-                    1 => (ColorScheme::Light, "light"),
-                    2 => (ColorScheme::Dark, "dark"),
-                    _ => (ColorScheme::System, "system"),
-                };
-                let before = self.style();
-                self.config.color_scheme = scheme;
-                self.persist_setting("color-scheme", value);
-                self.restyle(&before);
-            }
+            PrefMsg::ColorScheme(index) => self.set_color_scheme(index),
             PrefMsg::LightScheme(index) => self.set_scheme(index, false),
             PrefMsg::DarkScheme(index) => self.set_scheme(index, true),
             PrefMsg::Opacity(value, held) => {
@@ -294,19 +288,33 @@ impl App {
                 self.changed();
             }
             PrefMsg::TitleBar(on) => self.set_title_bar(on),
-            PrefMsg::CursorShape(index) => {
-                let (shape, name) = match index {
-                    1 => (CursorShape::Beam, "beam"),
-                    2 => (CursorShape::Underline, "underline"),
-                    _ => (CursorShape::Block, "block"),
-                };
-                let before = self.style();
-                self.config.cursor_shape = shape;
-                self.persist_setting("cursor-shape", name);
-                self.restyle(&before);
-            }
+            PrefMsg::CursorShape(index) => self.set_cursor_shape(index),
             _ => {}
         }
+    }
+
+    fn set_color_scheme(&mut self, index: usize) {
+        let (scheme, value) = match index {
+            1 => (ColorScheme::Light, "light"),
+            2 => (ColorScheme::Dark, "dark"),
+            _ => (ColorScheme::System, "system"),
+        };
+        let before = self.style();
+        self.config.color_scheme = scheme;
+        self.persist_setting("color-scheme", value);
+        self.restyle(&before);
+    }
+
+    fn set_cursor_shape(&mut self, index: usize) {
+        let (shape, name) = match index {
+            1 => (CursorShape::Beam, "beam"),
+            2 => (CursorShape::Underline, "underline"),
+            _ => (CursorShape::Block, "block"),
+        };
+        let before = self.style();
+        self.config.cursor_shape = shape;
+        self.persist_setting("cursor-shape", name);
+        self.restyle(&before);
     }
 
     fn set_scheme(&mut self, index: usize, dark: bool) {
@@ -336,7 +344,7 @@ impl App {
         self.restyle(&before);
     }
 
-    fn handle_font_pref(&mut self, msg: &PrefMsg) {
+    fn apply_font_pref(&mut self, msg: &PrefMsg) {
         match msg {
             PrefMsg::FontFamily(index) => {
                 let family = (*index > 0).then(|| {
@@ -398,7 +406,7 @@ impl App {
         self.restyle(&before);
     }
 
-    fn handle_scrolling_pref(&mut self, msg: &PrefMsg) {
+    fn apply_scrolling_pref(&mut self, msg: &PrefMsg) {
         match *msg {
             PrefMsg::ScrollbackLines(lines) => {
                 let lines = lines.clamp(0.0, 1_000_000.0).round() as u32;
@@ -407,33 +415,19 @@ impl App {
                 self.persist_setting("scrollback-lines", i64::from(lines));
                 self.restyle(&before);
             }
-            PrefMsg::ScrollBars(index) => {
-                let (mode, name) = match index {
-                    1 => (ScrollBars::Visible, "visible"),
-                    2 => (ScrollBars::Hidden, "hidden"),
-                    _ => (ScrollBars::Hover, "hover"),
-                };
-                self.config.scroll_bars = mode;
-                self.persist_setting("scroll-bars", name);
-                self.changed();
-                self.dirty = true;
-                self.draw();
-            }
+            PrefMsg::ScrollBars(index) => self.set_scroll_bars(index),
             PrefMsg::SmoothScroll(on) => {
                 self.config.smooth_scroll = on;
-                self.persist_setting("smooth-scroll", on);
-                self.changed();
+                self.persist_and_change("smooth-scroll", on);
             }
             PrefMsg::ScrollSpeed(speed) => {
                 let speed = (speed.clamp(0.1, 10.0) * 10.0).round() / 10.0;
                 self.config.scroll_speed = speed;
-                self.persist_setting("scroll-speed", speed);
-                self.changed();
+                self.persist_and_change("scroll-speed", speed);
             }
             PrefMsg::ScrollOnKeystroke(on) => {
                 self.config.scroll_on_keystroke = on;
-                self.persist_setting("scroll-on-keystroke", on);
-                self.changed();
+                self.persist_and_change("scroll-on-keystroke", on);
             }
             PrefMsg::ScrollOnOutput(on) => {
                 let before = self.style();
@@ -443,43 +437,32 @@ impl App {
             }
             PrefMsg::ScrollUnderPointer(on) => {
                 self.config.scroll_under_pointer = on;
-                self.persist_setting("scroll-under-pointer", on);
-                self.changed();
+                self.persist_and_change("scroll-under-pointer", on);
             }
             _ => {}
         }
     }
 
-    fn handle_shell_pref(&mut self, msg: PrefMsg) {
+    fn set_scroll_bars(&mut self, index: usize) {
+        let (mode, name) = match index {
+            1 => (ScrollBars::Visible, "visible"),
+            2 => (ScrollBars::Hidden, "hidden"),
+            _ => (ScrollBars::Hover, "hover"),
+        };
+        self.config.scroll_bars = mode;
+        self.persist_and_redraw("scroll-bars", name);
+    }
+
+    fn apply_shell_pref(&mut self, msg: PrefMsg) {
         match msg {
-            PrefMsg::CustomCommand(text) => {
-                let trimmed = text.trim();
-                let error = (!trimmed.is_empty() && shlex::split(trimmed).is_none())
-                    .then(|| gettext("Unclosed quote in command"));
-                if let Some(prefs) = &mut self.chrome.preferences {
-                    prefs.custom_command_text.clone_from(&text);
-                    prefs.custom_command_error.clone_from(&error);
-                }
-                if error.is_none() {
-                    if trimmed.is_empty() {
-                        self.config.custom_command.clear();
-                        self.remove_setting("custom-command");
-                    } else {
-                        self.config.custom_command.clone_from(&text);
-                        self.persist_setting("custom-command", text);
-                    }
-                }
-                self.changed();
-            }
+            PrefMsg::CustomCommand(text) => self.set_custom_command(text),
             PrefMsg::AudibleBell(on) => {
                 self.config.audible_bell = on;
-                self.persist_setting("audible-bell", on);
-                self.changed();
+                self.persist_and_change("audible-bell", on);
             }
             PrefMsg::ProgramNotifications(on) => {
                 self.config.program_notifications = on;
-                self.persist_setting("program-notifications", on);
-                self.changed();
+                self.persist_and_change("program-notifications", on);
             }
             PrefMsg::ProgramClipboard(on) => {
                 let before = self.style();
@@ -491,17 +474,35 @@ impl App {
         }
     }
 
-    fn handle_sessions_pref(&mut self, msg: &PrefMsg) {
+    fn set_custom_command(&mut self, text: String) {
+        let trimmed = text.trim();
+        let error = (!trimmed.is_empty() && shlex::split(trimmed).is_none())
+            .then(|| gettext("Unclosed quote in command"));
+        if let Some(prefs) = &mut self.chrome.preferences {
+            prefs.custom_command_text.clone_from(&text);
+            prefs.custom_command_error.clone_from(&error);
+        }
+        if error.is_none() {
+            if trimmed.is_empty() {
+                self.config.custom_command.clear();
+                self.remove_setting("custom-command");
+            } else {
+                self.config.custom_command.clone_from(&text);
+                self.persist_setting("custom-command", text);
+            }
+        }
+        self.changed();
+    }
+
+    fn apply_sessions_pref(&mut self, msg: &PrefMsg) {
         match *msg {
             PrefMsg::CloseDetaches(on) => {
                 self.config.close_detaches = on;
-                self.persist_setting("close-detaches", on);
-                self.changed();
+                self.persist_and_change("close-detaches", on);
             }
             PrefMsg::DetachedHint(on) => {
                 self.config.detached_hint = on;
-                self.persist_setting("detached-hint", on);
-                self.changed();
+                self.persist_and_change("detached-hint", on);
             }
             PrefMsg::SessionClick(index) => {
                 let (mode, name) = if index == 1 {
@@ -510,8 +511,7 @@ impl App {
                     (SessionClick::Switch, "switch")
                 };
                 self.config.session_click = mode;
-                self.persist_setting("session-click", name);
-                self.changed();
+                self.persist_and_change("session-click", name);
             }
             PrefMsg::SessionListClick(index) => {
                 let (mode, name) = if index == 1 {
@@ -520,55 +520,55 @@ impl App {
                     (SessionListClick::Add, "add")
                 };
                 self.config.session_list_click = mode;
-                self.persist_setting("session-list-click", name);
-                self.changed();
+                self.persist_and_change("session-list-click", name);
             }
             PrefMsg::MiddleClickDetach(on) => {
                 self.config.middle_click_detach = on;
-                self.persist_setting("middle-click-detach", on);
-                self.changed();
+                self.persist_and_change("middle-click-detach", on);
             }
             PrefMsg::SessionColors(on) => {
                 self.config.session_colors = on;
-                self.persist_setting("session-colors", on);
                 self.retitle();
-                self.changed();
-                self.dirty = true;
-                self.draw();
-            }
-            PrefMsg::PaneLineWidth(width) => {
-                let width = width.clamp(1.0, 12.0).round() as u32;
-                self.config.pane_line_width = width;
-                self.persist_setting("pane-line-width", i64::from(width));
-                self.changed();
-                self.dirty = true;
-                self.draw();
-            }
-            PrefMsg::ActivePaneColor(on) => {
-                self.config.active_pane_color = on;
-                self.persist_setting("active-pane-color", on);
-                self.changed();
-                self.dirty = true;
-                self.draw();
-            }
-            PrefMsg::RoundedPaneRing(on) => {
-                self.config.rounded_pane_ring = on;
-                self.persist_setting("rounded-pane-ring", on);
-                self.changed();
-                self.dirty = true;
-                self.draw();
+                self.persist_and_redraw("session-colors", on);
             }
             _ => {}
         }
     }
 
+    fn apply_panes_pref(&mut self, msg: &PrefMsg) {
+        match *msg {
+            PrefMsg::PaneLineWidth(width) => {
+                let width = width.clamp(1.0, 12.0).round() as u32;
+                self.config.pane_line_width = width;
+                self.persist_and_redraw("pane-line-width", i64::from(width));
+            }
+            PrefMsg::ActivePaneColor(on) => {
+                self.config.active_pane_color = on;
+                self.persist_and_redraw("active-pane-color", on);
+            }
+            PrefMsg::RoundedPaneRing(on) => {
+                self.config.rounded_pane_ring = on;
+                self.persist_and_redraw("rounded-pane-ring", on);
+            }
+            _ => {}
+        }
+    }
+
+    fn persist_and_change(&mut self, key: &str, value: impl Into<toml_edit::Value>) {
+        self.persist_setting(key, value);
+        self.changed();
+    }
+
+    fn persist_and_redraw(&mut self, key: &str, value: impl Into<toml_edit::Value>) {
+        self.persist_setting(key, value);
+        self.changed();
+        self.dirty = true;
+        self.draw();
+    }
+
     fn confirm_reset_settings(&mut self) {
         let target = self.pref_target_profile();
-        let edit_profile = self
-            .chrome
-            .preferences
-            .as_ref()
-            .is_some_and(|prefs| prefs.edit_profile);
+        let edit_profile = self.editing_profile();
         let body = match &target {
             Some(name) => gettext_f(
                 "Settings for profile “{profile}” will return to global defaults.",
@@ -807,13 +807,11 @@ impl App {
                 bar_index,
                 |index| pref(PrefMsg::ScrollBars(index)),
             )),
-            View::from(
-                switch_row(
-                    gettext("Smooth Scrolling"),
-                    self.config.smooth_scroll,
-                    pref(PrefMsg::SmoothScroll(!self.config.smooth_scroll)),
-                )
-                .subtitle(gettext("Move history by pixel instead of whole lines")),
+            pref_switch_row(
+                gettext("Smooth Scrolling"),
+                gettext("Move history by pixel instead of whole lines"),
+                self.config.smooth_scroll,
+                PrefMsg::SmoothScroll,
             ),
             View::from(
                 spin_row(
@@ -824,31 +822,23 @@ impl App {
                 )
                 .subtitle(gettext("Multiplier for wheel and touchpad scrolling")),
             ),
-            View::from(
-                switch_row(
-                    gettext("Scroll on Keystroke"),
-                    self.config.scroll_on_keystroke,
-                    pref(PrefMsg::ScrollOnKeystroke(!self.config.scroll_on_keystroke)),
-                )
-                .subtitle(gettext("Jump to the bottom when typing")),
+            pref_switch_row(
+                gettext("Scroll on Keystroke"),
+                gettext("Jump to the bottom when typing"),
+                self.config.scroll_on_keystroke,
+                PrefMsg::ScrollOnKeystroke,
             ),
-            View::from(
-                switch_row(
-                    gettext("Scroll on Output"),
-                    self.config.scroll_on_output,
-                    pref(PrefMsg::ScrollOnOutput(!self.config.scroll_on_output)),
-                )
-                .subtitle(gettext("Jump to the bottom when new output arrives")),
+            pref_switch_row(
+                gettext("Scroll on Output"),
+                gettext("Jump to the bottom when new output arrives"),
+                self.config.scroll_on_output,
+                PrefMsg::ScrollOnOutput,
             ),
-            View::from(
-                switch_row(
-                    gettext("Scroll Pane Under Pointer"),
-                    self.config.scroll_under_pointer,
-                    pref(PrefMsg::ScrollUnderPointer(
-                        !self.config.scroll_under_pointer,
-                    )),
-                )
-                .subtitle(gettext("Scroll the hovered pane without changing focus")),
+            pref_switch_row(
+                gettext("Scroll Pane Under Pointer"),
+                gettext("Scroll the hovered pane without changing focus"),
+                self.config.scroll_under_pointer,
+                PrefMsg::ScrollUnderPointer,
             ),
         ])
     }
@@ -924,25 +914,17 @@ impl App {
             SessionListClick::Replace => 1,
         };
         section(gettext("Sessions")).rows([
-            View::from(
-                switch_row(
-                    gettext("Detach on Window Close"),
-                    self.config.close_detaches,
-                    pref(PrefMsg::CloseDetaches(!self.config.close_detaches)),
-                )
-                .subtitle(gettext(
-                    "Keep programs running in the background when closing a window",
-                )),
+            pref_switch_row(
+                gettext("Detach on Window Close"),
+                gettext("Keep programs running in the background when closing a window"),
+                self.config.close_detaches,
+                PrefMsg::CloseDetaches,
             ),
-            View::from(
-                switch_row(
-                    gettext("Detached Sessions Notice"),
-                    self.config.detached_hint,
-                    pref(PrefMsg::DetachedHint(!self.config.detached_hint)),
-                )
-                .subtitle(gettext(
-                    "Show a toast in new windows when detached sessions exist",
-                )),
+            pref_switch_row(
+                gettext("Detached Sessions Notice"),
+                gettext("Show a toast in new windows when detached sessions exist"),
+                self.config.detached_hint,
+                PrefMsg::DetachedHint,
             ),
             View::from(combo_row(
                 gettext("Session Tab Click"),
@@ -961,15 +943,11 @@ impl App {
                 self.config.middle_click_detach,
                 pref(PrefMsg::MiddleClickDetach(!self.config.middle_click_detach)),
             )),
-            View::from(
-                switch_row(
-                    gettext("Session Colours"),
-                    self.config.session_colors,
-                    pref(PrefMsg::SessionColors(!self.config.session_colors)),
-                )
-                .subtitle(gettext(
-                    "Assign each session an accent colour on tabs and borders",
-                )),
+            pref_switch_row(
+                gettext("Session Colours"),
+                gettext("Assign each session an accent colour on tabs and borders"),
+                self.config.session_colors,
+                PrefMsg::SessionColors,
             ),
         ])
     }
@@ -1007,6 +985,17 @@ impl App {
             ),
         ])
     }
+}
+
+fn pref_switch_row(
+    title: String,
+    subtitle: String,
+    value: bool,
+    make_msg: fn(bool) -> PrefMsg,
+) -> View<Message> {
+    switch_row(title, value, pref(make_msg(!value)))
+        .subtitle(subtitle)
+        .into()
 }
 
 fn configuration_section() -> Section<Message> {

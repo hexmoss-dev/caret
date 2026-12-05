@@ -233,6 +233,15 @@ impl App {
         self.confirm(dialog, super::confirm::Confirm::SavePreset);
     }
 
+    fn preset_name_in_use(&self, name: &str) -> bool {
+        self.config.presets.iter().any(|preset| preset.name == name)
+            || self
+                .config
+                .wrong_presets
+                .iter()
+                .any(|(wrong, _)| wrong == name)
+    }
+
     /// Validates a draft preset name for live inline error display.
     pub(super) fn validate_preset_name(&self, raw: &str) -> Option<String> {
         let name = raw.trim();
@@ -244,13 +253,8 @@ impl App {
                 "A preset name cannot start with a dot or contain a slash",
             ));
         }
-        let in_use = self.config.presets.iter().any(|preset| preset.name == name)
-            || self
-                .config
-                .wrong_presets
-                .iter()
-                .any(|(wrong, _)| wrong == name);
-        in_use.then(|| gettext_f("There is already a preset “{name}”", &[("name", name)]))
+        self.preset_name_in_use(name)
+            .then(|| gettext_f("There is already a preset “{name}”", &[("name", name)]))
     }
 
     /// Asks what the panes of the tab shown run, to save them under `name`.
@@ -264,13 +268,7 @@ impl App {
             ));
             return;
         }
-        let in_use = self.config.presets.iter().any(|preset| preset.name == name)
-            || self
-                .config
-                .wrong_presets
-                .iter()
-                .any(|(wrong, _)| *wrong == name);
-        if in_use {
+        if self.preset_name_in_use(&name) {
             self.toast(gettext_f(
                 "There is already a preset “{name}”",
                 &[("name", &name)],

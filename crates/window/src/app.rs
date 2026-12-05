@@ -1082,14 +1082,7 @@ impl App {
                 self.hint_detached(&sessions);
             }
             (Some(Asked::DetachedCount), Answer::Sessions { sessions }) => {
-                let count = sessions
-                    .iter()
-                    .filter(|session| session.clients == 0 && !session.tabs.is_empty())
-                    .count() as u32;
-                if self.chrome.detached != count {
-                    self.chrome.detached = count;
-                    self.changed();
-                }
+                self.update_detached_count(&sessions);
             }
             (Some(Asked::SessionList), Answer::SessionList { sessions }) => {
                 self.sessions_menu(&sessions);

@@ -271,26 +271,8 @@ impl App {
 
     /// `session`'s tabs, then actions for its active tab and for the session itself.
     fn popup_sections(&self, session: SessionId) -> Vec<Vec<(Item, Choice)>> {
-        let shown = self.tabs.get(self.selected).map(|tab| tab.key);
-        let active_key = self.session_tab(session).map(|index| self.tabs[index].key);
-        let tabs: Vec<(Item, Choice)> = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.session == session)
-            .map(|tab| {
-                let item = Item {
-                    label: tab.label().to_owned(),
-                    enabled: true,
-                    dot: tab.attention.then_some(ACCENT),
-                    checked: Some(tab.key) == shown,
-                    protected: tab.protected,
-                    ..Item::default()
-                };
-                (item, Choice::ShowTab(tab.key))
-            })
-            .collect();
         let mut tab_actions = vec![item(&gettext("New Tab"), Choice::NewTabIn(session), true)];
-        if let Some(key) = active_key {
+        if let Some(key) = self.session_tab(session).map(|index| self.tabs[index].key) {
             let active_protected = self
                 .tab_of(key)
                 .is_some_and(|index| self.tabs[index].protected);
@@ -304,7 +286,7 @@ impl App {
         }
         let session_protected = self.session_is_protected(session);
         vec![
-            tabs,
+            self.popup_tab_items(session),
             tab_actions,
             vec![
                 item(
@@ -324,6 +306,25 @@ impl App {
                 !session_protected,
             )],
         ]
+    }
+
+    fn popup_tab_items(&self, session: SessionId) -> Vec<(Item, Choice)> {
+        let shown = self.tabs.get(self.selected).map(|tab| tab.key);
+        self.tabs
+            .iter()
+            .filter(|tab| tab.session == session)
+            .map(|tab| {
+                let item = Item {
+                    label: tab.label().to_owned(),
+                    enabled: true,
+                    dot: tab.attention.then_some(ACCENT),
+                    checked: Some(tab.key) == shown,
+                    protected: tab.protected,
+                    ..Item::default()
+                };
+                (item, Choice::ShowTab(tab.key))
+            })
+            .collect()
     }
 
     /// Lists the tabs again as they are now, if a session's list is open.
