@@ -678,11 +678,6 @@ const SETTING_KEYS: &[&str] = &[
     "middle-click-detach",
 ];
 
-/// Sets `key` to `value` in `config.toml`, keeping the rest of the file as it is.
-pub fn write(key: &str, value: impl Into<Value>) {
-    let _ = write_in(None, key, value);
-}
-
 /// Sets `key` to `value` in `config.toml` (globally or under `[profiles.<profile>]`),
 /// keeping the rest of the file intact.
 pub fn write_in(profile: Option<&str>, key: &str, value: impl Into<Value>) -> bool {
@@ -732,18 +727,19 @@ pub fn remove_in(profile: Option<&str>, key: &str) -> bool {
 }
 
 fn remove_in_at(path: &Path, profile: Option<&str>, key: &str) -> bool {
-    edit_at(path, |document| {
-        match profile {
-            None => {
-                document.remove(key);
-            }
-            Some(name) => {
-                if let Some(table) = profile_table_mut(document, name) {
-                    table.remove(key);
-                }
-            }
+    edit_at(path, |document| match profile {
+        None => {
+            document.remove(key);
+            true
         }
-        true
+        Some(name) => match profile_table_for_edit(document, path, name) {
+            Ok(Some(table)) => {
+                table.remove(key);
+                true
+            }
+            Ok(None) => true,
+            Err(()) => false,
+        },
     })
 }
 
@@ -757,34 +753,46 @@ pub fn reset_settings(profile: Option<&str>) -> bool {
 }
 
 fn reset_settings_at(path: &Path, profile: Option<&str>) -> bool {
-    edit_at(path, |document| {
-        match profile {
-            None => {
-                for key in SETTING_KEYS {
-                    document.remove(key);
-                }
+    edit_at(path, |document| match profile {
+        None => {
+            for key in SETTING_KEYS {
+                document.remove(key);
             }
-            Some(name) => {
-                if let Some(table) = profile_table_mut(document, name) {
-                    for key in SETTING_KEYS {
-                        table.remove(key);
-                    }
-                }
-            }
+            true
         }
-        true
+        Some(name) => match profile_table_for_edit(document, path, name) {
+            Ok(Some(table)) => {
+                for key in SETTING_KEYS {
+                    table.remove(key);
+                }
+                true
+            }
+            Ok(None) => true,
+            Err(()) => false,
+        },
     })
 }
 
-fn profile_table_mut<'a>(
+fn profile_table_for_edit<'a>(
     document: &'a mut DocumentMut,
+    path: &Path,
     name: &str,
-) -> Option<&'a mut dyn TableLike> {
-    document
-        .get_mut("profiles")
-        .and_then(Item::as_table_like_mut)
-        .and_then(|profiles| profiles.get_mut(name))
-        .and_then(Item::as_table_like_mut)
+) -> Result<Option<&'a mut dyn TableLike>, ()> {
+    let Some(profiles_item) = document.get_mut("profiles") else {
+        return Ok(None);
+    };
+    let Some(profiles) = profiles_item.as_table_like_mut() else {
+        tracing::warn!("{}: `profiles` is not a table", path.display());
+        return Err(());
+    };
+    let Some(profile_item) = profiles.get_mut(name) else {
+        return Ok(None);
+    };
+    let Some(table) = profile_item.as_table_like_mut() else {
+        tracing::warn!("{}: `profiles.{name}` is not a table", path.display());
+        return Err(());
+    };
+    Ok(Some(table))
 }
 
 /// Formats a font point size without a trailing `.0` for whole numbers.
@@ -1388,14 +1396,17 @@ mod tests {
     #[test]
     fn font_and_feature_formatting_round_trips() {
         assert_eq!(
-            format_font(Some("Adwaita Mono"), Some(12.0)),
-            "Adwaita Mono 12"
+            format_font(Some("DejaVu Sans Mono"), Some(12.0)),
+            "DejaVu Sans Mono 12"
         );
         assert_eq!(
-            format_font(Some("Adwaita Mono"), Some(12.5)),
-            "Adwaita Mono 12.5"
+            format_font(Some("DejaVu Sans Mono"), Some(12.5)),
+            "DejaVu Sans Mono 12.5"
         );
-        assert_eq!(format_font(Some("Adwaita Mono"), None), "Adwaita Mono");
+        assert_eq!(
+            format_font(Some("DejaVu Sans Mono"), None),
+            "DejaVu Sans Mono"
+        );
         assert_eq!(format_font(None, Some(14.0)), "14");
         assert_eq!(format_font(None, None), "");
 
@@ -1418,7 +1429,12 @@ mod tests {
 
         assert!(write_in_at(&path, None, "opacity", 0.85));
         assert!(write_in_at(&path, None, "ligatures", false));
-        assert!(write_in_at(&path, Some("work"), "font", "Adwaita Mono 13"));
+        assert!(write_in_at(
+            &path,
+            Some("work"),
+            "font",
+            "DejaVu Sans Mono 13"
+        ));
         assert!(write_in_at(&path, Some("other"), "audible-bell", false));
 
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1426,7 +1442,7 @@ mod tests {
         let parsed_work = Config::parse(&path, &text, Some("work"));
         assert!((parsed_work.opacity - 0.85).abs() < 1e-6);
         assert!(!parsed_work.ligatures);
-        assert_eq!(parsed_work.font.as_deref(), Some("Adwaita Mono"));
+        assert_eq!(parsed_work.font.as_deref(), Some("DejaVu Sans Mono"));
         assert_eq!(parsed_work.font_size, Some(13.0));
 
         // Removing a profile key leaves global settings intact.
@@ -1461,6 +1477,8 @@ mod tests {
         // Non-table `profiles` or `profiles.<name>` returns false without corrupting the file.
         std::fs::write(&path, "profiles = \"broken\"\n").unwrap();
         assert!(!write_in_at(&path, Some("work"), "ligatures", false));
+        assert!(!remove_in_at(&path, Some("work"), "ligatures"));
+        assert!(!reset_settings_at(&path, Some("work")));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "profiles = \"broken\"\n"
@@ -1468,6 +1486,8 @@ mod tests {
 
         std::fs::write(&path, "[profiles]\nwork = \"broken\"\n").unwrap();
         assert!(!write_in_at(&path, Some("work"), "ligatures", false));
+        assert!(!remove_in_at(&path, Some("work"), "ligatures"));
+        assert!(!reset_settings_at(&path, Some("work")));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "[profiles]\nwork = \"broken\"\n"

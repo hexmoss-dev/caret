@@ -2250,3 +2250,151 @@ fn session_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
     assert_eq!(h.with_app(|app| app.chrome.selected), 0);
     assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
 }
+
+#[test]
+fn detaching_all_selected_sessions_ends_window_without_reopening_sessions_list() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "one");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "two".to_owned(),
+            name: None,
+        }],
+    });
+    h.with_app_mut(|app| {
+        app.sessions_menu(&[
+            session_entry(1, None, None, 1, 1, "one"),
+            session_entry(2, None, None, 1, 2, "two"),
+        ]);
+    });
+    let _ = h.drain_requests();
+    h.with_app_mut(|app| app.asked.clear());
+
+    h.driver.send(view::Message::Chose(Box::new(
+        super::menus::Choice::DetachSelectedSessions(vec![SessionId(1), SessionId(2)]),
+    )));
+
+    let requests = h.drain_requests();
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        Request::Detach {
+            session: SessionId(1)
+        }
+    )));
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        Request::Detach {
+            session: SessionId(2)
+        }
+    )));
+    assert!(
+        h.with_app(|app| !app
+            .asked
+            .values()
+            .any(|asked| matches!(asked, Asked::SessionList))),
+        "window closing on last detached session must not re-query SessionList"
+    );
+}
+
+#[test]
+fn session_closed_does_not_retain_protected_tabs_and_protection_cancels_close_session() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "work");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "other".to_owned(),
+            name: None,
+        }],
+    });
+    h.with_app_mut(|app| app.confirm_close_session(SessionId(1), None));
+    assert!(h.with_app(|app| matches!(
+        app.confirming,
+        Some(super::confirm::Confirm::CloseSession(SessionId(1)))
+    )));
+
+    // Protecting a tab in session 1 dismisses the open CloseSession confirmation.
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(1),
+        protected: true,
+    });
+    assert!(h.with_app(|app| app.confirming.is_none() && app.chrome.dialog.is_none()));
+    assert!(h.with_app(|app| app.session_is_protected(SessionId(1))));
+
+    // Closing session 1 clears its protected state instead of re-inserting it on teardown.
+    h.deliver(Message::SessionClosed {
+        session: SessionId(1),
+    });
+    assert!(h.with_app(|app| !app.session_is_protected(SessionId(1))));
+    assert!(h.with_app(|app| {
+        !app.protected_tabs
+            .iter()
+            .any(|&(session, _)| session == SessionId(1))
+    }));
+}
+
+#[test]
+fn busy_answer_for_departed_pane_does_not_close_it() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "one");
+    let _ = h.drain_requests();
+
+    h.with_app_mut(|app| app.close_pane(TerminalId(1)));
+    let (ask_id, question) = h.last_ask_id().expect("Busy ask");
+    assert!(matches!(
+        question,
+        Question::Busy {
+            terminal: TerminalId(1)
+        }
+    ));
+
+    // Pane leaves this window before the Busy answer returns.
+    h.deliver(Message::TabClosed {
+        session: SessionId(1),
+        terminal: TerminalId(1),
+    });
+    let _ = h.drain_requests();
+
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Busy {
+            program: Some("vim".to_owned()),
+        },
+    });
+    assert!(
+        h.drain_requests().is_empty(),
+        "stale Busy answer must not send ClosePane for a pane no longer in the window"
+    );
+}
+
+#[test]
+fn protect_tab_on_older_server_warns_and_title_bar_action_and_whitespace_command_update_state() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "shell");
+    let _ = h.drain_requests();
+
+    h.with_app_mut(|app| app.server.version = 6);
+    h.driver.send(view::Message::Act(Action::ProtectTab));
+    assert!(h.drain_requests().is_empty());
+
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    assert!(h.with_app(|app| !app.config.title_bar && !app.chrome.header_bar));
+
+    h.with_app_mut(App::open_preferences);
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::CustomCommand("fish -l".to_owned()),
+    )));
+    assert_eq!(
+        h.with_app(|app| app.config.custom_command.clone()),
+        "fish -l"
+    );
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::CustomCommand("   ".to_owned()),
+    )));
+    assert_eq!(h.with_app(|app| app.config.custom_command.clone()), "");
+}

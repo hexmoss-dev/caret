@@ -500,12 +500,17 @@ impl App {
         self.confirm(dialog, Confirm::CloseSessions(sessions));
     }
 
-    /// Dismisses any pending close prompt for a tab or pane that became protected.
+    /// Dismisses any pending close prompt for a tab, pane, or session that became protected.
     pub(super) fn cancel_protected_close(&mut self, tab_key: TerminalId) {
+        let Some(target) = self.tab_of(tab_key) else {
+            return;
+        };
+        let target_session = self.tabs[target].session;
         let matches = match self.confirming {
             Some(Confirm::CloseTab { terminal, .. } | Confirm::ClosePane { terminal, .. }) => {
-                self.tab_of(terminal) == self.tab_of(tab_key)
+                self.tab_of(terminal) == Some(target)
             }
+            Some(Confirm::CloseSession(session)) => session == target_session,
             _ => false,
         };
         if matches {
@@ -663,7 +668,6 @@ impl App {
 
     pub(super) fn busy(&mut self, terminal: TerminalId, answer: Answer) {
         let Some(index) = self.tab_of(terminal) else {
-            self.end_pane(terminal);
             return;
         };
         if self.tabs[index].protected {
