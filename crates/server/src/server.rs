@@ -404,16 +404,7 @@ impl Server {
                 for key in keys {
                     self.close_tab(key);
                 }
-                if self.sessions.contains_key(&session) {
-                    self.broadcast(session, &Message::SessionClosed { session });
-                    if let Some(removed) = self.sessions.remove(&session) {
-                        for client in removed.clients {
-                            if let Some(state) = self.clients.get_mut(&client) {
-                                state.sessions.remove(&session);
-                            }
-                        }
-                    }
-                }
+                self.drop_session(session);
             }
             Request::CloseTab { terminal } => self.close_tab(terminal),
             Request::ClosePane { terminal } => self.close(terminal),
@@ -1486,17 +1477,20 @@ impl Server {
         };
         session.tabs.remove(index);
         if session.tabs.is_empty() {
-            self.broadcast(
-                session_id,
-                &Message::SessionClosed {
-                    session: session_id,
-                },
-            );
-            if let Some(session) = self.sessions.remove(&session_id) {
-                for client in session.clients {
-                    if let Some(state) = self.clients.get_mut(&client) {
-                        state.sessions.remove(&session_id);
-                    }
+            self.drop_session(session_id);
+        }
+    }
+
+    /// Broadcasts `SessionClosed` and removes `session` and all client references to it.
+    fn drop_session(&mut self, session: SessionId) {
+        if !self.sessions.contains_key(&session) {
+            return;
+        }
+        self.broadcast(session, &Message::SessionClosed { session });
+        if let Some(removed) = self.sessions.remove(&session) {
+            for client in removed.clients {
+                if let Some(state) = self.clients.get_mut(&client) {
+                    state.sessions.remove(&session);
                 }
             }
         }
