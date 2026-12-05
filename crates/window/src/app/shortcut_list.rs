@@ -20,9 +20,7 @@ impl App {
     pub(super) fn close_shortcut_list(&mut self) {
         if std::mem::take(&mut self.chrome.shortcut_list) {
             self.changed();
-            if self.chrome.search.is_none() {
-                self.ui.focus("terminal");
-            }
+            self.focus_terminal_if_clear();
         }
     }
 

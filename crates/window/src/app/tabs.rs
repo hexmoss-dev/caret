@@ -308,6 +308,10 @@ impl App {
         }
         self.leave_session(session);
         self.session_gone(session);
+        if !self.sessions.is_empty() && self.chrome.sessions.is_none() {
+            let id = self.server.ask(Question::Sessions);
+            self.asked.insert(id, Asked::DetachedCount);
+        }
     }
 
     /// Lets go of `session`'s tabs, which the window no longer shows.

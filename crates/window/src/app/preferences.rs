@@ -10,6 +10,7 @@ use super::App;
 use super::confirm::{Confirm, Dialog};
 use super::view::Message;
 use crate::config::{self, ColorScheme, Config, ScrollBars, SessionClick, SessionListClick};
+use crate::fonts::Fonts;
 use crate::i18n::gettext_f;
 use crate::palette::{self, Palette};
 
@@ -79,6 +80,10 @@ fn pref(msg: PrefMsg) -> Message {
 impl App {
     /// Opens the native Preferences dialog.
     pub(super) fn open_preferences(&mut self) {
+        self.open_preferences_with_target(None);
+    }
+
+    pub(super) fn open_preferences_with_target(&mut self, edit_profile: Option<bool>) {
         self.close_menu();
         self.chrome.sessions = None;
         self.chrome.shortcut_list = false;
@@ -87,7 +92,7 @@ impl App {
         self.chrome.preferences = Some(PreferencesState {
             search: String::new(),
             font_search: String::new(),
-            font_families: self.fonts.monospace_families(),
+            font_families: merged_font_families(&self.fonts, &self.config),
             schemes,
             light_palette: Palette::named(&self.config.light_scheme, false),
             dark_palette: Palette::named(&self.config.dark_scheme, true),
@@ -95,7 +100,7 @@ impl App {
             font_features_error: None,
             custom_command_text: self.config.custom_command.clone(),
             custom_command_error: None,
-            edit_profile: self.profile.is_some(),
+            edit_profile: self.profile.is_some() && edit_profile.unwrap_or(true),
         });
         self.changed();
     }
@@ -104,31 +109,32 @@ impl App {
     pub(super) fn close_preferences(&mut self) {
         if self.chrome.preferences.take().is_some() {
             self.changed();
-            if self.chrome.dialog.is_none()
-                && self.chrome.sessions.is_none()
-                && self.chrome.menu.is_none()
-                && self.chrome.search.is_none()
-            {
-                self.ui.focus("terminal");
-            }
+            self.focus_terminal_if_clear();
         }
     }
 
     /// Syncs draft text fields and discovered schemes when `config.toml` reloads externally.
     pub(super) fn sync_preferences_from_config(&mut self) {
         let schemes = merged_schemes(&self.config);
+        let font_families = merged_font_families(&self.fonts, &self.config);
         let light_palette = Palette::named(&self.config.light_scheme, false);
         let dark_palette = Palette::named(&self.config.dark_scheme, true);
         let features = config::format_features(&self.config.font_features);
         let command = self.config.custom_command.clone();
         if let Some(prefs) = &mut self.chrome.preferences {
             prefs.schemes = schemes;
+            prefs.font_families = font_families;
             prefs.light_palette = light_palette;
             prefs.dark_palette = dark_palette;
-            if prefs.font_features_error.is_none() {
+            if prefs.font_features_error.is_none()
+                && config::parse_features(&prefs.font_features_text).as_deref()
+                    != Some(self.config.font_features.as_slice())
+            {
                 prefs.font_features_text = features;
             }
-            if prefs.custom_command_error.is_none() {
+            if prefs.custom_command_error.is_none()
+                && prefs.custom_command_text.trim() != command.trim()
+            {
                 prefs.custom_command_text = command;
             }
         }
@@ -144,17 +150,21 @@ impl App {
         edit_profile.then(|| self.profile.clone()).flatten()
     }
 
-    fn persist_setting(&self, key: &str, value: impl Into<toml_edit::Value>) {
+    fn persist_setting(&mut self, key: &str, value: impl Into<toml_edit::Value>) {
         if matches!(self.backend, super::Backend::Live(_)) {
             let profile = self.pref_target_profile();
-            config::write_in(profile.as_deref(), key, value);
+            if !config::write_in(profile.as_deref(), key, value) {
+                self.toast(gettext("Could not save settings"));
+            }
         }
     }
 
-    fn remove_setting(&self, key: &str) {
+    fn remove_setting(&mut self, key: &str) {
         if matches!(self.backend, super::Backend::Live(_)) {
             let profile = self.pref_target_profile();
-            config::remove_in(profile.as_deref(), key);
+            if !config::remove_in(profile.as_deref(), key) {
+                self.toast(gettext("Could not save settings"));
+            }
         }
     }
 
@@ -166,25 +176,26 @@ impl App {
         }
     }
 
-    /// Resets all Caret settings to defaults (called after confirmation).
-    pub(super) fn apply_reset_settings(&mut self) {
-        let target = self.pref_target_profile();
-        if matches!(self.backend, super::Backend::Live(_)) {
-            config::reset_settings(target.as_deref());
+    /// Resets Caret settings to defaults for `target` (called after confirmation).
+    pub(super) fn apply_reset_settings(&mut self, target: Option<&str>) {
+        let live = matches!(self.backend, super::Backend::Live(_));
+        if live && !config::reset_settings(target) {
+            self.toast(gettext("Could not save settings"));
+            return;
         }
         let before = self.style();
-        let kept_keys = self.config.keys.clone();
-        let kept_profiles = self.config.profiles.clone();
-        let kept_presets = self.config.presets.clone();
-        let kept_wrong = self.config.wrong_presets.clone();
-        let found = self.config.found;
-        self.config = Config {
-            keys: kept_keys,
-            profiles: kept_profiles,
-            presets: kept_presets,
-            wrong_presets: kept_wrong,
-            found,
-            ..Config::default()
+        self.config = if live {
+            let loaded = Config::load(self.profile.as_deref());
+            self.config.reloaded(loaded)
+        } else {
+            Config {
+                keys: self.config.keys.clone(),
+                profiles: self.config.profiles.clone(),
+                presets: self.config.presets.clone(),
+                wrong_presets: self.config.wrong_presets.clone(),
+                found: self.config.found,
+                ..Config::default()
+            }
         };
         self.chrome.header_bar = self.config.title_bar;
         self.restyle(&before);
@@ -192,92 +203,93 @@ impl App {
         self.toast(gettext("Settings reset to defaults"));
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per preference control")]
     pub(super) fn handle_pref(&mut self, msg: PrefMsg) {
         match msg {
+            PrefMsg::Search(_)
+            | PrefMsg::FontSearch(_)
+            | PrefMsg::FontSearchClear
+            | PrefMsg::ToggleTarget => self.handle_dialog_pref(msg),
+            PrefMsg::ColorScheme(_)
+            | PrefMsg::LightScheme(_)
+            | PrefMsg::DarkScheme(_)
+            | PrefMsg::Opacity(_, _)
+            | PrefMsg::TitleBar(_)
+            | PrefMsg::CursorShape(_) => self.handle_appearance_pref(&msg),
+            PrefMsg::FontFamily(_)
+            | PrefMsg::FontSize(_)
+            | PrefMsg::ResetFontSize
+            | PrefMsg::Ligatures(_)
+            | PrefMsg::FontFeatures(_) => self.handle_font_pref(&msg),
+            PrefMsg::ScrollbackLines(_)
+            | PrefMsg::ScrollBars(_)
+            | PrefMsg::SmoothScroll(_)
+            | PrefMsg::ScrollSpeed(_)
+            | PrefMsg::ScrollOnKeystroke(_)
+            | PrefMsg::ScrollOnOutput(_)
+            | PrefMsg::ScrollUnderPointer(_) => self.handle_scrolling_pref(&msg),
+            PrefMsg::CustomCommand(_)
+            | PrefMsg::AudibleBell(_)
+            | PrefMsg::ProgramNotifications(_)
+            | PrefMsg::ProgramClipboard(_) => self.handle_shell_pref(msg),
+            PrefMsg::CloseDetaches(_)
+            | PrefMsg::DetachedHint(_)
+            | PrefMsg::SessionClick(_)
+            | PrefMsg::SessionListClick(_)
+            | PrefMsg::MiddleClickDetach(_)
+            | PrefMsg::SessionColors(_)
+            | PrefMsg::PaneLineWidth(_)
+            | PrefMsg::ActivePaneColor(_)
+            | PrefMsg::RoundedPaneRing(_) => self.handle_sessions_pref(&msg),
+            PrefMsg::OpenConfigFile => self.open_config_file(),
+            PrefMsg::ResetSettings => self.confirm_reset_settings(),
+        }
+    }
+
+    fn handle_dialog_pref(&mut self, msg: PrefMsg) {
+        let Some(prefs) = &mut self.chrome.preferences else {
+            return;
+        };
+        match msg {
             PrefMsg::Search(query) => {
-                if let Some(prefs) = &mut self.chrome.preferences {
-                    prefs.search = query;
-                    self.changed();
-                }
+                prefs.search = query;
+                self.changed();
             }
             PrefMsg::FontSearch(query) => {
-                if let Some(prefs) = &mut self.chrome.preferences {
-                    prefs.font_search = query;
-                    self.changed();
-                }
+                prefs.font_search = query;
+                self.changed();
             }
-            PrefMsg::FontSearchClear => {
-                if let Some(prefs) = &mut self.chrome.preferences
-                    && !prefs.font_search.is_empty()
-                {
-                    prefs.font_search.clear();
-                    self.changed();
-                }
+            PrefMsg::FontSearchClear if !prefs.font_search.is_empty() => {
+                prefs.font_search.clear();
+                self.changed();
             }
-            PrefMsg::ToggleTarget => {
-                if let Some(prefs) = &mut self.chrome.preferences
-                    && self.profile.is_some()
-                {
-                    prefs.edit_profile = !prefs.edit_profile;
-                    self.changed();
-                }
+            PrefMsg::ToggleTarget if self.profile.is_some() => {
+                prefs.edit_profile = !prefs.edit_profile;
+                self.changed();
             }
+            _ => {}
+        }
+    }
+
+    fn handle_appearance_pref(&mut self, msg: &PrefMsg) {
+        match *msg {
             PrefMsg::ColorScheme(index) => {
-                let scheme = match index {
-                    1 => ColorScheme::Light,
-                    2 => ColorScheme::Dark,
-                    _ => ColorScheme::System,
-                };
-                let value = match scheme {
-                    ColorScheme::System => "system",
-                    ColorScheme::Light => "light",
-                    ColorScheme::Dark => "dark",
+                let (scheme, value) = match index {
+                    1 => (ColorScheme::Light, "light"),
+                    2 => (ColorScheme::Dark, "dark"),
+                    _ => (ColorScheme::System, "system"),
                 };
                 let before = self.style();
                 self.config.color_scheme = scheme;
                 self.persist_setting("color-scheme", value);
                 self.restyle(&before);
             }
-            PrefMsg::LightScheme(index) => {
-                if let Some(name) = self
-                    .chrome
-                    .preferences
-                    .as_ref()
-                    .and_then(|prefs| prefs.schemes.get(index))
-                    .cloned()
-                {
-                    let before = self.style();
-                    self.config.light_scheme.clone_from(&name);
-                    if let Some(prefs) = &mut self.chrome.preferences {
-                        prefs.light_palette = Palette::named(&name, false);
-                    }
-                    self.persist_setting("light-scheme", name);
-                    self.restyle(&before);
-                }
-            }
-            PrefMsg::DarkScheme(index) => {
-                if let Some(name) = self
-                    .chrome
-                    .preferences
-                    .as_ref()
-                    .and_then(|prefs| prefs.schemes.get(index))
-                    .cloned()
-                {
-                    let before = self.style();
-                    self.config.dark_scheme.clone_from(&name);
-                    if let Some(prefs) = &mut self.chrome.preferences {
-                        prefs.dark_palette = Palette::named(&name, true);
-                    }
-                    self.persist_setting("dark-scheme", name);
-                    self.restyle(&before);
-                }
-            }
+            PrefMsg::LightScheme(index) => self.set_scheme(index, false),
+            PrefMsg::DarkScheme(index) => self.set_scheme(index, true),
             PrefMsg::Opacity(value, held) => {
-                let rounded = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
-                self.config.opacity = rounded;
+                let rounded = (f64::from(value.clamp(0.0, 1.0)) * 100.0).round() / 100.0;
+                self.config.opacity = rounded as f32;
                 if !held {
-                    self.persist_setting("opacity", f64::from(rounded));
+                    self.persist_setting("opacity", rounded);
                 }
                 self.changed();
             }
@@ -287,18 +299,60 @@ impl App {
                 self.persist_setting("title-bar", on);
                 self.changed();
             }
+            PrefMsg::CursorShape(index) => {
+                let (shape, name) = match index {
+                    1 => (CursorShape::Beam, "beam"),
+                    2 => (CursorShape::Underline, "underline"),
+                    _ => (CursorShape::Block, "block"),
+                };
+                let before = self.style();
+                self.config.cursor_shape = shape;
+                self.persist_setting("cursor-shape", name);
+                self.restyle(&before);
+            }
+            _ => {}
+        }
+    }
+
+    fn set_scheme(&mut self, index: usize, dark: bool) {
+        let Some(name) = self
+            .chrome
+            .preferences
+            .as_ref()
+            .and_then(|prefs| prefs.schemes.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let before = self.style();
+        if dark {
+            self.config.dark_scheme.clone_from(&name);
+            if let Some(prefs) = &mut self.chrome.preferences {
+                prefs.dark_palette = Palette::named(&name, true);
+            }
+            self.persist_setting("dark-scheme", name);
+        } else {
+            self.config.light_scheme.clone_from(&name);
+            if let Some(prefs) = &mut self.chrome.preferences {
+                prefs.light_palette = Palette::named(&name, false);
+            }
+            self.persist_setting("light-scheme", name);
+        }
+        self.restyle(&before);
+    }
+
+    fn handle_font_pref(&mut self, msg: &PrefMsg) {
+        match msg {
             PrefMsg::FontFamily(index) => {
-                let family = if index == 0 {
-                    None
-                } else {
+                let family = (*index > 0).then(|| {
                     self.chrome
                         .preferences
                         .as_ref()
                         .and_then(|prefs| prefs.font_families.get(index - 1))
                         .cloned()
-                };
+                });
                 let before = self.style();
-                self.config.font = family;
+                self.config.font = family.flatten();
                 self.persist_font();
                 self.restyle(&before);
             }
@@ -317,38 +371,40 @@ impl App {
             }
             PrefMsg::Ligatures(on) => {
                 let before = self.style();
-                self.config.ligatures = on;
-                self.persist_setting("ligatures", on);
+                self.config.ligatures = *on;
+                self.persist_setting("ligatures", *on);
                 self.restyle(&before);
             }
-            PrefMsg::FontFeatures(text) => {
-                let parsed = config::parse_features(&text);
-                if let Some(prefs) = &mut self.chrome.preferences {
-                    prefs.font_features_text.clone_from(&text);
-                    prefs.font_features_error = parsed
-                        .is_none()
-                        .then(|| gettext("Use OpenType tags such as zero, ss01, calt=0"));
-                }
-                if let Some(features) = parsed {
-                    let before = self.style();
-                    self.config.font_features = features;
-                    self.persist_setting("font-features", text.trim());
-                    self.restyle(&before);
-                } else {
-                    self.changed();
-                }
-            }
-            PrefMsg::CursorShape(index) => {
-                let (shape, name) = match index {
-                    1 => (CursorShape::Beam, "beam"),
-                    2 => (CursorShape::Underline, "underline"),
-                    _ => (CursorShape::Block, "block"),
-                };
-                let before = self.style();
-                self.config.cursor_shape = shape;
-                self.persist_setting("cursor-shape", name);
-                self.restyle(&before);
-            }
+            PrefMsg::FontFeatures(text) => self.set_font_features(text),
+            _ => {}
+        }
+    }
+
+    fn set_font_features(&mut self, text: &str) {
+        let parsed = config::parse_features(text);
+        if let Some(prefs) = &mut self.chrome.preferences {
+            text.clone_into(&mut prefs.font_features_text);
+            prefs.font_features_error = parsed
+                .is_none()
+                .then(|| gettext("Use OpenType tags such as zero, ss01, calt=0"));
+        }
+        let Some(features) = parsed else {
+            self.changed();
+            return;
+        };
+        let before = self.style();
+        self.config.font_features = features;
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            self.remove_setting("font-features");
+        } else {
+            self.persist_setting("font-features", trimmed);
+        }
+        self.restyle(&before);
+    }
+
+    fn handle_scrolling_pref(&mut self, msg: &PrefMsg) {
+        match *msg {
             PrefMsg::ScrollbackLines(lines) => {
                 let lines = lines.clamp(0.0, 1_000_000.0).round() as u32;
                 let before = self.style();
@@ -395,13 +451,16 @@ impl App {
                 self.persist_setting("scroll-under-pointer", on);
                 self.changed();
             }
+            _ => {}
+        }
+    }
+
+    fn handle_shell_pref(&mut self, msg: PrefMsg) {
+        match msg {
             PrefMsg::CustomCommand(text) => {
                 let trimmed = text.trim();
-                let error = if !trimmed.is_empty() && shlex::split(trimmed).is_none() {
-                    Some(gettext("Unclosed quote in command"))
-                } else {
-                    None
-                };
+                let error = (!trimmed.is_empty() && shlex::split(trimmed).is_none())
+                    .then(|| gettext("Unclosed quote in command"));
                 if let Some(prefs) = &mut self.chrome.preferences {
                     prefs.custom_command_text.clone_from(&text);
                     prefs.custom_command_error.clone_from(&error);
@@ -432,6 +491,12 @@ impl App {
                 self.persist_setting("program-clipboard", on);
                 self.restyle(&before);
             }
+            _ => {}
+        }
+    }
+
+    fn handle_sessions_pref(&mut self, msg: &PrefMsg) {
+        match *msg {
             PrefMsg::CloseDetaches(on) => {
                 self.config.close_detaches = on;
                 self.persist_setting("close-detaches", on);
@@ -471,6 +536,9 @@ impl App {
                 self.config.session_colors = on;
                 self.persist_setting("session-colors", on);
                 self.retitle();
+                self.changed();
+                self.dirty = true;
+                self.draw();
             }
             PrefMsg::PaneLineWidth(width) => {
                 let width = width.clamp(1.0, 12.0).round() as u32;
@@ -494,30 +562,36 @@ impl App {
                 self.dirty = true;
                 self.draw();
             }
-            PrefMsg::OpenConfigFile => self.open_config_file(),
-            PrefMsg::ResetSettings => {
-                let target = self.pref_target_profile();
-                let body = match &target {
-                    Some(name) => gettext_f(
-                        "Settings for profile “{profile}” will return to global defaults.",
-                        &[("profile", name)],
-                    ),
-                    None => gettext(
-                        "All settings will return to their defaults. Profiles and custom keyboard shortcuts will be kept.",
-                    ),
-                };
-                let dialog = Dialog::new(
-                    &gettext("Reset Settings?"),
-                    &body,
-                    [&gettext("Cancel"), &gettext("Reset")],
-                );
-                self.return_to_preferences = true;
-                self.confirm(dialog, Confirm::ResetSettings);
-            }
+            _ => {}
         }
     }
 
-    fn persist_font(&self) {
+    fn confirm_reset_settings(&mut self) {
+        let target = self.pref_target_profile();
+        let edit_profile = self
+            .chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|prefs| prefs.edit_profile);
+        let body = match &target {
+            Some(name) => gettext_f(
+                "Settings for profile “{profile}” will return to global defaults.",
+                &[("profile", name)],
+            ),
+            None => gettext(
+                "All settings will return to their defaults. Profiles and custom keyboard shortcuts will be kept.",
+            ),
+        };
+        let dialog = Dialog::new(
+            &gettext("Reset Settings?"),
+            &body,
+            [&gettext("Cancel"), &gettext("Reset")],
+        );
+        self.return_to_preferences = Some(edit_profile);
+        self.confirm(dialog, Confirm::ResetSettings(target));
+    }
+
+    fn persist_font(&mut self) {
         let formatted = config::format_font(self.config.font.as_deref(), self.config.font_size);
         if formatted.is_empty() {
             self.remove_setting("font");
@@ -579,46 +653,11 @@ impl App {
             ColorScheme::Light => 1,
             ColorScheme::Dark => 2,
         };
-        let palette_labels: Vec<String> = state
-            .schemes
-            .iter()
-            .map(|name| {
-                if name == palette::OWN {
-                    gettext("Caret")
-                } else {
-                    name.clone()
-                }
-            })
-            .collect();
-        let light_index = state
-            .schemes
-            .iter()
-            .position(|name| name == &self.config.light_scheme)
-            .unwrap_or(0);
-        let dark_index = state
-            .schemes
-            .iter()
-            .position(|name| name == &self.config.dark_scheme)
-            .unwrap_or(0);
-        let opacity_pct = (self.config.opacity * 100.0).round() as u32;
-        let opacity_row = list_row(gettext("Background Opacity"))
-            .subtitle(gettext_f(
-                "{percent}%",
-                &[("percent", &opacity_pct.to_string())],
-            ))
-            .in_form()
-            .suffix(slider(self.config.opacity, |value, held| {
-                pref(PrefMsg::Opacity(value, held))
-            }));
+        let palette_labels = palette_choice_labels(&state.schemes);
+        let light_index = scheme_position(&state.schemes, &self.config.light_scheme);
+        let dark_index = scheme_position(&state.schemes, &self.config.dark_scheme);
         let light_active = self.config.color_scheme != ColorScheme::Dark;
         let dark_active = self.config.color_scheme != ColorScheme::Light;
-        let preview_row = list_row(gettext("Palette Preview")).in_form().suffix(
-            row([
-                palette_chip(&state.light_palette, gettext("Light"), light_active),
-                palette_chip(&state.dark_palette, gettext("Dark"), dark_active),
-            ])
-            .spacing(6.0),
-        );
         section(gettext("Style")).rows([
             View::from(combo_row(
                 gettext("Colour Scheme"),
@@ -646,8 +685,8 @@ impl App {
                 .subtitle(gettext("Used when the window is in dark style"))
                 .enabled(dark_active),
             ),
-            View::from(preview_row),
-            View::from(opacity_row),
+            palette_preview_row(state, light_active, dark_active),
+            opacity_row(self.config.opacity),
             View::from(switch_row(
                 gettext("Show Title Bar"),
                 self.config.title_bar,
@@ -660,39 +699,12 @@ impl App {
         let desktop_font = self.desktop.monospace.as_deref();
         let (desktop_family, desktop_size) =
             desktop_font.map(config::parse_font).unwrap_or_default();
-        let default_family_label = match desktop_family {
-            Some(family) => gettext_f("System Default ({family})", &[("family", &family)]),
-            None => gettext("System Default"),
-        };
-        let mut family_choices = Vec::with_capacity(state.font_families.len() + 1);
-        family_choices.push(ComboChoice {
-            icon: None,
-            name: default_family_label,
-        });
-        for family in &state.font_families {
-            family_choices.push(ComboChoice {
-                icon: None,
-                name: family.clone(),
-            });
-        }
-        let chosen_family = match &self.config.font {
-            None => Some(0),
-            Some(name) => state
-                .font_families
-                .iter()
-                .position(|family| family.eq_ignore_ascii_case(name))
-                .map(|index| index + 1)
-                .or(Some(0)),
-        };
+        let (family_choices, chosen_family) = font_family_choices(
+            &state.font_families,
+            desktop_family.as_deref(),
+            self.config.font.as_deref(),
+        );
         let effective_size = f64::from(self.config.font_for(desktop_font).points);
-        let size_subtitle = match (self.config.font_size, desktop_size) {
-            (None, Some(size)) => gettext_f(
-                "Following system default ({size} pt)",
-                &[("size", &format_points(size))],
-            ),
-            (None, None) => gettext("Following default size in points"),
-            (Some(_), _) => gettext("Custom size in points"),
-        };
         let mut rows: Vec<View<Message>> = vec![
             View::from(
                 search_combo_row(
@@ -712,27 +724,11 @@ impl App {
                     Steps::new(6.0, 48.0, 0.5),
                     |value| pref(PrefMsg::FontSize(value)),
                 )
-                .subtitle(size_subtitle),
+                .subtitle(font_size_subtitle(self.config.font_size, desktop_size)),
             ),
         ];
         if self.config.font_size.is_some() {
-            rows.push(View::from(
-                list_row(gettext("Use System Font Size"))
-                    .subtitle(gettext("Clear custom font size override"))
-                    .suffix(
-                        button(gettext("Reset"))
-                            .flat()
-                            .small()
-                            .on_press(pref(PrefMsg::ResetFontSize)),
-                    ),
-            ));
-        }
-        let features_field = entry(&state.font_features_text)
-            .placeholder(gettext("zero, ss01, calt=0"))
-            .on_input(|text| pref(PrefMsg::FontFeatures(text)));
-        let mut features_row = entry_row(gettext("OpenType Features"), features_field);
-        if let Some(error) = &state.font_features_error {
-            features_row = features_row.error(error.clone());
+            rows.push(reset_font_size_row());
         }
         rows.push(View::from(
             switch_row(
@@ -742,7 +738,7 @@ impl App {
             )
             .subtitle(gettext("Join symbol sequences such as -> and !=")),
         ));
-        rows.push(View::from(features_row));
+        rows.push(font_features_row(state));
         let active_palette = if self.chrome.dark {
             &state.dark_palette
         } else {
@@ -1054,12 +1050,135 @@ fn merged_schemes(config: &Config) -> Vec<String> {
     schemes
 }
 
-fn format_points(points: f32) -> String {
-    if (points - points.round()).abs() < 0.01 {
-        format!("{:.0}", points.round())
-    } else {
-        format!("{points:.1}")
+/// Monospace font families plus any configured custom font family so the combo row never
+/// hides the active value.
+fn merged_font_families(fonts: &Fonts, config: &Config) -> Vec<String> {
+    let mut families = fonts.monospace_families();
+    if let Some(configured) = config
+        .font
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        && !families
+            .iter()
+            .any(|family| family.eq_ignore_ascii_case(configured))
+    {
+        families.push(configured.to_owned());
     }
+    families
+}
+
+fn palette_choice_labels(schemes: &[String]) -> Vec<String> {
+    schemes
+        .iter()
+        .map(|name| {
+            if name == palette::OWN {
+                gettext("Caret")
+            } else {
+                name.clone()
+            }
+        })
+        .collect()
+}
+
+fn scheme_position(schemes: &[String], active: &str) -> usize {
+    schemes.iter().position(|name| name == active).unwrap_or(0)
+}
+
+fn palette_preview_row(
+    state: &PreferencesState,
+    light_active: bool,
+    dark_active: bool,
+) -> View<Message> {
+    list_row(gettext("Palette Preview"))
+        .in_form()
+        .suffix(
+            row([
+                palette_chip(&state.light_palette, gettext("Light"), light_active),
+                palette_chip(&state.dark_palette, gettext("Dark"), dark_active),
+            ])
+            .spacing(6.0),
+        )
+        .into()
+}
+
+fn opacity_row(opacity: f32) -> View<Message> {
+    let opacity_pct = (opacity * 100.0).round() as u32;
+    list_row(gettext("Background Opacity"))
+        .subtitle(gettext_f(
+            "{percent}%",
+            &[("percent", &opacity_pct.to_string())],
+        ))
+        .in_form()
+        .suffix(slider(opacity, |value, held| {
+            pref(PrefMsg::Opacity(value, held))
+        }))
+        .into()
+}
+
+fn font_family_choices(
+    families: &[String],
+    desktop_family: Option<&str>,
+    configured: Option<&str>,
+) -> (Vec<ComboChoice>, Option<usize>) {
+    let default_label = match desktop_family {
+        Some(family) => gettext_f("System Default ({family})", &[("family", family)]),
+        None => gettext("System Default"),
+    };
+    let mut choices = Vec::with_capacity(families.len() + 1);
+    choices.push(ComboChoice {
+        icon: None,
+        name: default_label,
+    });
+    for family in families {
+        choices.push(ComboChoice {
+            icon: None,
+            name: family.clone(),
+        });
+    }
+    let chosen = match configured {
+        None => Some(0),
+        Some(name) => families
+            .iter()
+            .position(|family| family.eq_ignore_ascii_case(name))
+            .map(|index| index + 1)
+            .or(Some(0)),
+    };
+    (choices, chosen)
+}
+
+fn font_size_subtitle(custom: Option<f32>, desktop: Option<f32>) -> String {
+    match (custom, desktop) {
+        (None, Some(size)) => gettext_f(
+            "Following system default ({size} pt)",
+            &[("size", &config::format_points(size))],
+        ),
+        (None, None) => gettext("Following default size in points"),
+        (Some(_), _) => gettext("Custom size in points"),
+    }
+}
+
+fn reset_font_size_row() -> View<Message> {
+    list_row(gettext("Use System Font Size"))
+        .subtitle(gettext("Clear custom font size override"))
+        .suffix(
+            button(gettext("Reset"))
+                .flat()
+                .small()
+                .on_press(pref(PrefMsg::ResetFontSize)),
+        )
+        .into()
+}
+
+fn font_features_row(state: &PreferencesState) -> View<Message> {
+    let field = entry(&state.font_features_text)
+        .placeholder(gettext("zero, ss01, calt=0"))
+        .on_input(|text| pref(PrefMsg::FontFeatures(text)));
+    let mut row = entry_row(gettext("OpenType Features"), field);
+    if let Some(error) = &state.font_features_error {
+        row = row.error(error.clone());
+    }
+    row.into()
 }
 
 fn rgb_color(rgb: caret_protocol::Rgb) -> meridian_toolkit::style::Color {

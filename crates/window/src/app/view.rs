@@ -11,7 +11,7 @@ use caret_protocol::SessionId;
 use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::style::{Choices, Scheme};
-use meridian_toolkit::{Side, about_dialog};
+use meridian_toolkit::{Side, ToolbarItem, about_dialog};
 
 use super::confirm::{Appearance, Dialog};
 use super::menus::{Choice, Item, Menu};
@@ -330,68 +330,42 @@ impl App {
 
     pub(super) fn body(&self, cx: &Context) -> Body<Message> {
         self.follow_style(cx);
-        let terminal = self.terminal_view();
+        let page = self.main_page();
+        let mut body = Body::page(page)
+            .window_title(self.chrome.title.clone())
+            .default_shortcuts(false)
+            .menu(menu_items(&self.main_sections()))
+            .menu_footer(vec![MenuItem::new(gettext("Quit"), Message::Close)])
+            .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
+            .on_close(Message::Close);
+        for (accelerator, action) in self.window_shortcuts() {
+            body = body.shortcut(&accelerator, Message::Act(action));
+        }
+        body.over(self.overlays())
+    }
+
+    fn main_page(&self) -> Page<Message> {
         let search = self.chrome.search.as_ref().map(find_bar);
         let content = column(vec![
             search_bar(search.is_some(), search.unwrap_or_else(empty)),
-            terminal,
+            self.terminal_view(),
         ]);
         let background = self.grid.background;
-        let opacity = self.config.opacity;
-        let sessions_tooltip = if self.chrome.detached > 0 {
-            ngettext_f(
-                "Sessions ({count} detached)",
-                "Sessions ({count} detached)",
-                self.chrome.detached,
-                &[("count", &self.chrome.detached.to_string())],
-            )
-        } else {
-            gettext("Sessions")
-        };
-        let sessions_button = icon_button("focus-windows-symbolic", sessions_tooltip)
-            .focusable(false)
-            .on_press(Message::Act(Action::Sessions));
         let new_tab_button = icon_button("list-add-symbolic", gettext("New Tab"))
             .focusable(false)
             .on_press(Message::Act(Action::NewTab))
             .on_secondary_press(Message::NewTabMenu);
-        let search_open = self.chrome.search.is_some();
-        let mut find_button = icon_button("system-search-symbolic", gettext("Find"))
-            .focusable(false)
-            .toggled(search_open)
-            .on_press(if search_open {
-                Message::CloseSearch
-            } else {
-                Message::Act(Action::Find)
-            });
-        if search_open {
-            find_button = find_button
-                .background(paint::ACCENT_SOFT)
-                .foreground(paint::ACCENT);
-        }
         let mut page = Page::new(content)
             .background([
                 f32::from(background.r) / 255.0,
                 f32::from(background.g) / 255.0,
                 f32::from(background.b) / 255.0,
-                opacity,
+                self.config.opacity,
             ])
-            .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen);
-        page = if self.chrome.detached > 0 {
-            let dot: View<Message> = empty()
-                .background(paint::ACCENT)
-                .min_size(6.0, 6.0)
-                .max_width(6.0)
-                .max_height(6.0)
-                .radius(3.0)
-                .inert()
-                .align(Align::End, Align::Start)
-                .margin(Insets::all(3.0));
-            page.leading(overlay(vec![sessions_button.flat().small().into(), dot]))
-        } else {
-            page.leading(sessions_button)
-        };
-        page = page.leading(new_tab_button).action(find_button);
+            .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
+            .leading(self.sessions_toolbar_button())
+            .leading(new_tab_button)
+            .action(self.find_toolbar_button());
         if self.chrome.tabs.len() > 1 {
             page = page.middle(self.tab_bar());
             // Keep the active tab in sight when tabs overflow horizontally.
@@ -408,17 +382,56 @@ impl App {
                 page = page.subtitle(subtitle.clone());
             }
         }
-        let mut body = Body::page(page)
-            .window_title(self.chrome.title.clone())
-            .default_shortcuts(false)
-            .menu(menu_items(&self.main_sections()))
-            .menu_footer(vec![MenuItem::new(gettext("Quit"), Message::Close)])
-            .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
-            .on_close(Message::Close);
-        for (accelerator, action) in self.window_shortcuts() {
-            body = body.shortcut(&accelerator, Message::Act(action));
+        page
+    }
+
+    fn sessions_toolbar_button(&self) -> View<Message> {
+        let tooltip = if self.chrome.detached > 0 {
+            ngettext_f(
+                "Sessions ({count} detached)",
+                "Sessions ({count} detached)",
+                self.chrome.detached,
+                &[("count", &self.chrome.detached.to_string())],
+            )
+        } else {
+            gettext("Sessions")
+        };
+        let button = icon_button("focus-windows-symbolic", tooltip)
+            .focusable(false)
+            .on_press(Message::Act(Action::Sessions))
+            .into_toolbar_item();
+        if self.chrome.detached == 0 {
+            return button;
         }
-        body.over(self.overlays())
+        let dot: View<Message> = empty()
+            .background(paint::ACCENT)
+            .min_size(6.0, 6.0)
+            .max_width(6.0)
+            .max_height(6.0)
+            .radius(3.0)
+            .inert()
+            .align(Align::End, Align::Start)
+            .margin(Insets::all(3.0));
+        overlay(vec![button, dot]).into()
+    }
+
+    fn find_toolbar_button(&self) -> Button<Message> {
+        let search_open = self.chrome.search.is_some();
+        let button = icon_button("system-search-symbolic", gettext("Find"))
+            .focusable(false)
+            .toggled(search_open)
+            .on_press(if search_open {
+                Message::CloseSearch
+            } else {
+                Message::Act(Action::Find)
+            });
+        if search_open {
+            button
+                .background(paint::ACCENT_SOFT)
+                .foreground(paint::ACCENT)
+        } else {
+            button
+        }
     }
 
     fn overlays(&self) -> Vec<View<Message>> {
@@ -777,91 +790,110 @@ fn menu_view(menu: &Menu) -> View<Message> {
 fn dialog_view(dialog: &Dialog) -> View<Message> {
     let last = dialog.responses.len().saturating_sub(1);
     if let Some(text) = &dialog.field {
-        let can_accept =
-            (!dialog.require_field || !text.trim().is_empty()) && dialog.field_error.is_none();
-        let mut content: Vec<View<Message>> = Vec::new();
-        if !dialog.body.is_empty() {
-            content.push(
-                label(dialog.body.clone())
-                    .wrap()
-                    .opacity(meridian_toolkit::style::DIM)
-                    .into(),
-            );
-        }
-        let mut field = entry(text)
-            .on_input(Message::DialogText)
-            .key("dialog-field")
-            .focus_on_show();
-        if !dialog.placeholder.is_empty() {
-            field = field.placeholder(dialog.placeholder.clone());
-        }
-        if can_accept {
-            field = field.on_submit(Message::Respond(last));
-        }
-        let field_label = if dialog.field_label.is_empty() {
-            gettext("Name")
-        } else {
-            dialog.field_label.clone()
-        };
-        let mut row_view = entry_row(field_label, field);
-        if let Some(error) = &dialog.field_error {
-            row_view = row_view.error(error.clone());
-        }
-        content.push(section("").rows([row_view]).into());
-        if !dialog.swatches.is_empty() {
-            let swatches = dialog.swatches.iter().enumerate().map(|(index, &color)| {
-                let picked = dialog.picked == Some(index);
-                let name = sessions::color_name(index);
-                let tick = picked.then(|| {
-                    icon("object-select-symbolic", 16.0)
-                        .foreground([1.0, 1.0, 1.0, 1.0])
-                        .align(Align::Center, Align::Center)
-                });
-                overlay(tick)
-                    .min_size(32.0, 32.0)
-                    .max_width(32.0)
-                    .max_height(32.0)
-                    .radius(16.0)
-                    .background(rgba(color))
-                    .border(1.0, Paint::Foreground(0.15))
-                    .press_scale()
-                    .role(Role::RadioButton)
-                    .selected(picked)
-                    .toggled(picked)
-                    .accessible_name(name.clone())
-                    .tooltip(name)
-                    .focusable(true)
-                    .on_press(Message::Swatch(index))
-            });
-            content.push(
-                section(gettext("Colour"))
-                    .content(
-                        row(swatches.collect::<Vec<_>>())
-                            .spacing(8.0)
-                            .align(Align::Center, Align::Center)
-                            .role(Role::RadioGroup),
-                    )
-                    .into(),
-            );
-        }
-        let form = form_dialog(
-            dialog.heading.clone(),
-            column(content).spacing(16.0).margin(Insets {
-                top: 4.0,
-                right: 24.0,
-                bottom: 20.0,
-                left: 24.0,
-            }),
-        )
-        .cancel(dialog.responses[0].clone(), Message::Respond(0));
-        let accept = dialog.responses[last].clone();
-        let confirmed = can_accept.then_some(Message::Respond(last));
-        return match dialog.appearance {
-            Appearance::Destructive => form.destructive_confirm(accept, confirmed),
-            Appearance::Suggested => form.confirm(accept, confirmed),
-        }
-        .into();
+        return form_dialog_view(dialog, text, last);
     }
+    alert_dialog_view(dialog, last)
+}
+
+fn form_dialog_view(dialog: &Dialog, text: &str, last: usize) -> View<Message> {
+    let can_accept =
+        (!dialog.require_field || !text.trim().is_empty()) && dialog.field_error.is_none();
+    let mut content: Vec<View<Message>> = Vec::new();
+    if !dialog.body.is_empty() {
+        content.push(
+            label(dialog.body.clone())
+                .wrap()
+                .opacity(meridian_toolkit::style::DIM)
+                .into(),
+        );
+    }
+    content.push(dialog_field_section(dialog, text, last, can_accept));
+    if !dialog.swatches.is_empty() {
+        content.push(dialog_swatches_section(&dialog.swatches, dialog.picked));
+    }
+    let form = form_dialog(
+        dialog.heading.clone(),
+        column(content).spacing(16.0).margin(Insets {
+            top: 4.0,
+            right: 24.0,
+            bottom: 20.0,
+            left: 24.0,
+        }),
+    )
+    .cancel(dialog.responses[0].clone(), Message::Respond(0));
+    let accept = dialog.responses[last].clone();
+    let confirmed = can_accept.then_some(Message::Respond(last));
+    match dialog.appearance {
+        Appearance::Destructive => form.destructive_confirm(accept, confirmed),
+        Appearance::Suggested => form.confirm(accept, confirmed),
+    }
+    .into()
+}
+
+fn dialog_field_section(
+    dialog: &Dialog,
+    text: &str,
+    last: usize,
+    can_accept: bool,
+) -> View<Message> {
+    let mut field = entry(text)
+        .on_input(Message::DialogText)
+        .key("dialog-field")
+        .focus_on_show();
+    if !dialog.placeholder.is_empty() {
+        field = field.placeholder(dialog.placeholder.clone());
+    }
+    if can_accept {
+        field = field.on_submit(Message::Respond(last));
+    }
+    let field_label = if dialog.field_label.is_empty() {
+        gettext("Name")
+    } else {
+        dialog.field_label.clone()
+    };
+    let mut row_view = entry_row(field_label, field);
+    if let Some(error) = &dialog.field_error {
+        row_view = row_view.error(error.clone());
+    }
+    section("").rows([row_view]).into()
+}
+
+fn dialog_swatches_section(swatches: &[u32], picked_index: Option<usize>) -> View<Message> {
+    let items = swatches.iter().enumerate().map(|(index, &color)| {
+        let picked = picked_index == Some(index);
+        let name = sessions::color_name(index);
+        let tick = picked.then(|| {
+            icon("object-select-symbolic", 16.0)
+                .foreground([1.0, 1.0, 1.0, 1.0])
+                .align(Align::Center, Align::Center)
+        });
+        overlay(tick)
+            .min_size(32.0, 32.0)
+            .max_width(32.0)
+            .max_height(32.0)
+            .radius(16.0)
+            .background(rgba(color))
+            .border(1.0, Paint::Foreground(0.15))
+            .press_scale()
+            .role(Role::RadioButton)
+            .selected(picked)
+            .toggled(picked)
+            .accessible_name(name.clone())
+            .tooltip(name)
+            .focusable(true)
+            .on_press(Message::Swatch(index))
+    });
+    section(gettext("Colour"))
+        .content(
+            row(items.collect::<Vec<_>>())
+                .spacing(8.0)
+                .align(Align::Center, Align::Center)
+                .role(Role::RadioGroup),
+        )
+        .into()
+}
+
+fn alert_dialog_view(dialog: &Dialog, last: usize) -> View<Message> {
     let answers = dialog.responses.iter().enumerate().map(|(index, label)| {
         let look = match (index == last && index > 0, dialog.appearance) {
             (false, _) => Answer::Plain,
@@ -893,12 +925,56 @@ pub(super) fn session_row_matches(row: &SessionRow, query: &str) -> bool {
 }
 
 fn sessions_dialog(sheet: &SessionsSheet) -> View<Message> {
+    let filtering = !sheet.selecting && !sheet.filter.trim().is_empty();
+    let groups = sessions_groups(sheet, filtering);
+    let mut body: Vec<View<Message>> = Vec::new();
+    if sheet.selecting {
+        body.push(sessions_selection_bar(sheet));
+    } else if !sheet.rows.is_empty() {
+        body.push(sessions_filter_bar(&sheet.filter));
+    }
+    let list = scroll(
+        Axis::Down,
+        column(groups).spacing(16.0).margin(Insets {
+            top: 4.0,
+            right: 24.0,
+            bottom: 12.0,
+            left: 24.0,
+        }),
+    )
+    .max_content_size(400.0);
+    body.push(list.into());
+    body.push(sessions_footer(sheet));
+    let mut content: View<Message> = column(body).into();
+    if sheet.selecting {
+        content = content.shortcut("Escape", Message::SessionSelectCancel);
+    }
+    dialog(gettext("Sessions"), Message::CloseSessions, content)
+        .width(540.0)
+        .dismiss_on_scrim()
+        .shortcut("<Control>a", Message::SessionSelectAll)
+        .into()
+}
+
+fn sessions_filter_bar(filter: &str) -> View<Message> {
+    search_entry(filter, gettext("Filter sessions"), Message::SessionFilter)
+        .on_submit(Message::SessionFilterSubmit)
+        .key("sessions-filter")
+        .margin(Insets {
+            top: 0.0,
+            right: 24.0,
+            bottom: 8.0,
+            left: 24.0,
+        })
+        .into()
+}
+
+fn sessions_groups(sheet: &SessionsSheet, filtering: bool) -> Vec<View<Message>> {
     let mut here = Vec::new();
     let mut elsewhere = Vec::new();
     let mut detached = Vec::new();
     let mut detached_ids = Vec::new();
     let mut idle_detached_ids = Vec::new();
-    let filtering = !sheet.selecting && !sheet.filter.trim().is_empty();
     for row_data in &sheet.rows {
         if filtering && !session_row_matches(row_data, &sheet.filter) {
             continue;
@@ -939,48 +1015,7 @@ fn sessions_dialog(sheet: &SessionsSheet) -> View<Message> {
     if groups.is_empty() {
         groups.push(sessions_empty_state(filtering));
     }
-    let mut body: Vec<View<Message>> = Vec::new();
-    if sheet.selecting {
-        body.push(sessions_selection_bar(sheet));
-    } else if !sheet.rows.is_empty() {
-        body.push(
-            search_entry(
-                &sheet.filter,
-                gettext("Filter sessions"),
-                Message::SessionFilter,
-            )
-            .on_submit(Message::SessionFilterSubmit)
-            .key("sessions-filter")
-            .margin(Insets {
-                top: 0.0,
-                right: 24.0,
-                bottom: 8.0,
-                left: 24.0,
-            })
-            .into(),
-        );
-    }
-    let list = scroll(
-        Axis::Down,
-        column(groups).spacing(16.0).margin(Insets {
-            top: 4.0,
-            right: 24.0,
-            bottom: 12.0,
-            left: 24.0,
-        }),
-    )
-    .max_content_size(400.0);
-    body.push(list.into());
-    body.push(sessions_footer(sheet));
-    let mut content: View<Message> = column(body).into();
-    if sheet.selecting {
-        content = content.shortcut("Escape", Message::SessionSelectCancel);
-    }
-    dialog(gettext("Sessions"), Message::CloseSessions, content)
-        .width(540.0)
-        .dismiss_on_scrim()
-        .shortcut("<Control>a", Message::SessionSelectAll)
-        .into()
+    groups
 }
 
 fn sessions_empty_state(filtering: bool) -> View<Message> {
@@ -1116,66 +1151,11 @@ fn sessions_selection_bar(sheet: &SessionsSheet) -> View<Message> {
 }
 
 fn sessions_footer(sheet: &SessionsSheet) -> View<Message> {
-    let mut footer: Vec<View<Message>> = Vec::new();
-    if sheet.selecting {
-        let selected_ids: Vec<SessionId> = sheet
-            .rows
-            .iter()
-            .filter(|row| sheet.selected.contains(&row.session))
-            .map(|row| row.session)
-            .collect();
-        let selected_here: Vec<SessionId> = sheet
-            .rows
-            .iter()
-            .filter(|row| {
-                row.placement == SessionPlacement::Here && sheet.selected.contains(&row.session)
-            })
-            .map(|row| row.session)
-            .collect();
-        let mut detach_button = button(gettext("Detach"));
-        if selected_here.is_empty() {
-            detach_button = detach_button.enabled(false);
-        } else {
-            detach_button = detach_button.on_press(Message::Chose(Box::new(
-                Choice::DetachSelectedSessions(selected_here),
-            )));
-        }
-        footer.push(detach_button.into());
-        footer.push(empty().expand_width());
-        let close_label = if selected_ids.is_empty() {
-            gettext("Close Selected")
-        } else {
-            gettext_f(
-                "Close Selected ({count})",
-                &[("count", &selected_ids.len().to_string())],
-            )
-        };
-        let close_button = if selected_ids.is_empty() {
-            button(close_label).enabled(false)
-        } else {
-            button(close_label)
-                .destructive()
-                .on_press(Message::Chose(Box::new(Choice::CloseSelectedSessions(
-                    selected_ids,
-                ))))
-        };
-        footer.push(close_button.into());
+    let footer = if sheet.selecting {
+        sessions_selection_footer(sheet)
     } else {
-        if !sheet.rows.is_empty() {
-            footer.push(
-                button(gettext("Select"))
-                    .on_press(Message::SessionSelectStart)
-                    .into(),
-            );
-        }
-        footer.push(empty().expand_width());
-        footer.push(
-            button(gettext("New Session"))
-                .suggested()
-                .on_press(Message::Chose(Box::new(Choice::Act(Action::NewSession))))
-                .into(),
-        );
-    }
+        sessions_default_footer(sheet)
+    };
     row(footer)
         .spacing(8.0)
         .margin(Insets {
@@ -1185,6 +1165,71 @@ fn sessions_footer(sheet: &SessionsSheet) -> View<Message> {
             left: 24.0,
         })
         .into()
+}
+
+fn sessions_selection_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
+    let selected_ids: Vec<SessionId> = sheet
+        .rows
+        .iter()
+        .filter(|row| sheet.selected.contains(&row.session))
+        .map(|row| row.session)
+        .collect();
+    let selected_here: Vec<SessionId> = sheet
+        .rows
+        .iter()
+        .filter(|row| {
+            row.placement == SessionPlacement::Here && sheet.selected.contains(&row.session)
+        })
+        .map(|row| row.session)
+        .collect();
+    let detach_button = if selected_here.is_empty() {
+        button(gettext("Detach")).enabled(false)
+    } else {
+        button(gettext("Detach")).on_press(Message::Chose(Box::new(
+            Choice::DetachSelectedSessions(selected_here),
+        )))
+    };
+    let close_label = if selected_ids.is_empty() {
+        gettext("Close Selected")
+    } else {
+        gettext_f(
+            "Close Selected ({count})",
+            &[("count", &selected_ids.len().to_string())],
+        )
+    };
+    let close_button = if selected_ids.is_empty() {
+        button(close_label).enabled(false)
+    } else {
+        button(close_label)
+            .destructive()
+            .on_press(Message::Chose(Box::new(Choice::CloseSelectedSessions(
+                selected_ids,
+            ))))
+    };
+    vec![
+        detach_button.into(),
+        empty().expand_width(),
+        close_button.into(),
+    ]
+}
+
+fn sessions_default_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
+    let mut footer: Vec<View<Message>> = Vec::new();
+    if !sheet.rows.is_empty() {
+        footer.push(
+            button(gettext("Select"))
+                .on_press(Message::SessionSelectStart)
+                .into(),
+        );
+    }
+    footer.push(empty().expand_width());
+    footer.push(
+        button(gettext("New Session"))
+            .suggested()
+            .on_press(Message::Chose(Box::new(Choice::Act(Action::NewSession))))
+            .into(),
+    );
+    footer
 }
 
 fn session_dialog_row(
@@ -1201,32 +1246,10 @@ fn session_dialog_row(
         item = item.prefix(check(selected));
     }
     if let Some(color) = data.color {
-        item = item.prefix(
-            swatch(rgba(color))
-                .min_size(10.0, 10.0)
-                .max_width(10.0)
-                .max_height(10.0)
-                .radius(5.0)
-                .align(Align::Center, Align::Center),
-        );
+        item = item.prefix(session_color_dot(color));
     }
-    if let Some(programs) = &data.programs {
-        if !programs.is_empty() {
-            let text = if programs.len() == 1 {
-                programs[0].clone()
-            } else {
-                let count = u32::try_from(programs.len()).unwrap_or(u32::MAX);
-                ngettext_f(
-                    "{count} running",
-                    "{count} running",
-                    count,
-                    &[("count", &count.to_string())],
-                )
-            };
-            item = item.suffix(badge(text, BadgeKind::Warning));
-        } else if !data.current && data.placement == SessionPlacement::Detached {
-            item = item.suffix(badge(gettext("Idle"), BadgeKind::Neutral));
-        }
+    if let Some(status_badge) = session_program_badge(data) {
+        item = item.suffix(status_badge);
     }
     if data.current {
         item = item.suffix(badge(gettext("Active"), BadgeKind::Accent));
@@ -1248,6 +1271,37 @@ fn session_dialog_row(
         row_view = row_view.background(paint::ACCENT_SOFT);
     }
     row_view
+}
+
+fn session_color_dot(color: u32) -> View<Message> {
+    swatch(rgba(color))
+        .min_size(10.0, 10.0)
+        .max_width(10.0)
+        .max_height(10.0)
+        .radius(5.0)
+        .align(Align::Center, Align::Center)
+}
+
+fn session_program_badge(data: &SessionRow) -> Option<View<Message>> {
+    let programs = data.programs.as_deref()?;
+    if !programs.is_empty() {
+        let text = if programs.len() == 1 {
+            programs[0].clone()
+        } else {
+            let count = u32::try_from(programs.len()).unwrap_or(u32::MAX);
+            ngettext_f(
+                "{count} running",
+                "{count} running",
+                count,
+                &[("count", &count.to_string())],
+            )
+        };
+        Some(badge(text, BadgeKind::Warning))
+    } else if !data.current && data.placement == SessionPlacement::Detached {
+        Some(badge(gettext("Idle"), BadgeKind::Neutral))
+    } else {
+        None
+    }
 }
 
 fn session_row_actions(data: &SessionRow, list_click: SessionListClick) -> View<Message> {

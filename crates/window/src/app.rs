@@ -257,8 +257,8 @@ pub(crate) struct App {
     confirming: Option<confirm::Confirm>,
     /// Re-open the Sessions dialog when the current confirmation/rename dialog closes.
     return_to_sessions: bool,
-    /// Re-open Preferences when the current confirmation dialog closes.
-    return_to_preferences: bool,
+    /// Re-open Preferences (with this `edit_profile` target) when the current confirmation closes.
+    return_to_preferences: Option<bool>,
     /// Counts the commands started, so that a command's timer marks only its own.
     commands: u32,
     /// The window is about to close once its tabs say whether programs run in them.
@@ -515,7 +515,7 @@ impl App {
                 searches: 0,
                 confirming: None,
                 return_to_sessions: false,
-                return_to_preferences: false,
+                return_to_preferences: None,
                 commands: 0,
                 closing: None,
                 fonts,
@@ -677,6 +677,20 @@ impl App {
     /// Closes the window, the program with it.
     fn quit(&self) {
         self.ui.close();
+    }
+
+    /// Returns keyboard focus to the terminal when no overlay or find bar is open.
+    pub(super) fn focus_terminal_if_clear(&self) {
+        if self.chrome.dialog.is_none()
+            && self.chrome.sessions.is_none()
+            && self.chrome.preferences.is_none()
+            && self.chrome.menu.is_none()
+            && self.chrome.search.is_none()
+            && !self.chrome.about
+            && !self.chrome.shortcut_list
+        {
+            self.ui.focus("terminal");
+        }
     }
 
     #[cfg_attr(
@@ -1065,11 +1079,19 @@ impl App {
             (Some(Asked::SessionList), Answer::SessionList { sessions }) => {
                 self.sessions_menu(&sessions);
             }
-            (Some(Asked::CloseDetached(sessions)), Answer::Programs { count }) => {
-                self.confirm_close_detached(sessions, Some(count));
+            (Some(Asked::CloseDetached(sessions)), answer) => {
+                let count = match answer {
+                    Answer::Programs { count } => Some(count),
+                    _ => None,
+                };
+                self.confirm_close_detached(sessions, count);
             }
-            (Some(Asked::CloseSelected(sessions)), Answer::Programs { count }) => {
-                self.confirm_close_selected(sessions, Some(count));
+            (Some(Asked::CloseSelected(sessions)), answer) => {
+                let count = match answer {
+                    Answer::Programs { count } => Some(count),
+                    _ => None,
+                };
+                self.confirm_close_selected(sessions, count);
             }
             (Some(Asked::CloseSession(session)), answer) => {
                 let programs = match &answer {
@@ -1090,6 +1112,7 @@ impl App {
                     | Asked::Pane
                     | Asked::Tab(..)
                     | Asked::Arranged
+                    | Asked::DetachedCount
                     | Asked::SessionPrograms(_),
                 )
                 | None,
@@ -1104,6 +1127,7 @@ impl App {
 
     /// Drops `session` from an open Sessions dialog and detaches its tabs if shown here.
     fn session_closed(&mut self, session: SessionId) {
+        self.session_counts.remove(&session);
         let was_detached_row = self.chrome.sessions.as_ref().is_some_and(|sheet| {
             sheet.rows.iter().any(|row| {
                 row.session == session && row.placement == view::SessionPlacement::Detached
