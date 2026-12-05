@@ -442,7 +442,9 @@ fn split_panes_divide_swap_and_pane_to_tab_sync_across_clients() {
     let (session, pane1) = first.open(&["cat"]);
     let mut second = server.connect(NEWEST);
     second.send(&Request::Attach { session });
+    let deadline = Instant::now() + PATIENCE;
     loop {
+        assert!(Instant::now() < deadline, "second client never attached");
         if matches!(second.next(), Message::Attached { session: s, .. } if s == session) {
             break;
         }
