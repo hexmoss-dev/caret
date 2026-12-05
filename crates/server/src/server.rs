@@ -404,7 +404,16 @@ impl Server {
                 for key in keys {
                     self.close_tab(key);
                 }
-                self.forget_if_empty(session);
+                if self.sessions.contains_key(&session) {
+                    self.broadcast(session, &Message::SessionClosed { session });
+                    if let Some(removed) = self.sessions.remove(&session) {
+                        for client in removed.clients {
+                            if let Some(state) = self.clients.get_mut(&client) {
+                                state.sessions.remove(&session);
+                            }
+                        }
+                    }
+                }
             }
             Request::CloseTab { terminal } => self.close_tab(terminal),
             Request::ClosePane { terminal } => self.close(terminal),
@@ -612,12 +621,13 @@ impl Server {
         Answer::ProgramNames { programs }
     }
 
-    /// Every session, with its name and how many panes and clients it has.
+    /// Every non-empty session, with its name and how many panes and clients it has.
     fn session_list(&self) -> Answer {
         Answer::SessionList {
             sessions: self
                 .sessions
                 .iter()
+                .filter(|(_, state)| !state.tabs.is_empty())
                 .map(|(&session, state)| SessionEntry {
                     session,
                     name: state.name.clone(),
