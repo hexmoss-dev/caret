@@ -6,7 +6,7 @@ use gettextrs::gettext;
 
 use super::confirm::format_tab_pane_counts;
 use super::menus::{Choice, Item, Menu, destructive_item, item, protect_tab_item};
-use super::view::{SessionLabel, TabLabel};
+use super::view::{SessionLabel, TabKey, TabLabel};
 use super::{App, Asked};
 use crate::config::{Config, SessionClick};
 
@@ -114,6 +114,7 @@ impl App {
                     format!("{} · {shown} ({counts})", self.session_label(session))
                 };
                 TabLabel {
+                    key: TabKey::Session(session),
                     title: format!("{short_tag} · {shown}"),
                     tooltip,
                     attention,
