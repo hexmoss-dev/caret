@@ -599,22 +599,29 @@ impl App {
                 self.retitle();
             }
             DragPhase::Ended => {
-                let Some(drag) = self.tab_drag.take() else {
-                    return;
-                };
-                if drag.moved
-                    && let TabKey::Tab(terminal) = drag.key
-                    && let Some(now) = self.tab_of(terminal)
-                {
-                    let session = self.tabs[now].session;
-                    let (start, _) = self.group(session);
-                    let at = now - start;
-                    if at != drag.origin {
-                        self.move_tab_to(terminal, session, at);
-                    }
+                if let Some(drag) = self.tab_drag.take() {
+                    self.commit_tab_drag(drag);
+                    self.retitle();
                 }
-                self.retitle();
             }
+        }
+    }
+
+    fn commit_tab_drag(&mut self, drag: TabDrag) {
+        if !drag.moved {
+            return;
+        }
+        let TabKey::Tab(terminal) = drag.key else {
+            return;
+        };
+        let Some(now) = self.tab_of(terminal) else {
+            return;
+        };
+        let session = self.tabs[now].session;
+        let (start, _) = self.group(session);
+        let at = now - start;
+        if at != drag.origin {
+            self.move_tab_to(terminal, session, at);
         }
     }
 
@@ -1124,22 +1131,7 @@ impl App {
     /// session's while the window shows several.
     pub(super) fn retitle(&mut self) {
         let shown = self.tabs.get(self.selected);
-        let (title, page_title, page_subtitle) = match shown {
-            None => ("Caret".to_owned(), None, None),
-            Some(tab) if self.grouped() => (
-                format!("{} · {}", self.session_label(tab.session), tab.label()),
-                Some(tab.label().to_owned()),
-                Some(self.session_label(tab.session)),
-            ),
-            Some(tab) => match self.session_names.get(&tab.session) {
-                Some(name) => (
-                    format!("{name} — {}", tab.label()),
-                    Some(tab.label().to_owned()),
-                    Some(name.clone()),
-                ),
-                None => (tab.label().to_owned(), Some(tab.label().to_owned()), None),
-            },
-        };
+        let (title, page_title, page_subtitle) = self.window_title_parts(shown);
         let current_protected = shown.is_some_and(|tab| tab.protected);
         if title != self.chrome.title
             || page_title != self.chrome.page_title
@@ -1161,41 +1153,7 @@ impl App {
                 .unwrap_or(0);
             (self.session_labels(), selected)
         } else {
-            let labels = self
-                .tabs
-                .iter()
-                .map(|tab| {
-                    let title = tab.label().to_owned();
-                    let panes = u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
-                    let tooltip = if panes > 1 {
-                        let pane_text = ngettext_f(
-                            "{count} pane",
-                            "{count} panes",
-                            panes,
-                            &[("count", &panes.to_string())],
-                        );
-                        if tab.protected {
-                            format!("{title} ({pane_text} · {})", gettext("Protected"))
-                        } else {
-                            format!("{title} ({pane_text})")
-                        }
-                    } else if tab.protected {
-                        format!("{title} · {}", gettext("Protected"))
-                    } else {
-                        title.clone()
-                    };
-                    TabLabel {
-                        key: TabKey::Tab(tab.key),
-                        title,
-                        tooltip,
-                        attention: tab.attention,
-                        busy: tab.busy(),
-                        protected: tab.protected,
-                        session: None,
-                    }
-                })
-                .collect();
-            (labels, self.selected)
+            (self.tabs.iter().map(tab_label).collect(), self.selected)
         };
         let dragged_tab = self.dragged_tab_index();
         if (&labels, selected, dragged_tab)
@@ -1213,5 +1171,55 @@ impl App {
         self.refresh_popup();
         self.dirty = true;
         self.draw();
+    }
+
+    fn window_title_parts(&self, shown: Option<&Tab>) -> (String, Option<String>, Option<String>) {
+        match shown {
+            None => ("Caret".to_owned(), None, None),
+            Some(tab) if self.grouped() => (
+                format!("{} · {}", self.session_label(tab.session), tab.label()),
+                Some(tab.label().to_owned()),
+                Some(self.session_label(tab.session)),
+            ),
+            Some(tab) => match self.session_names.get(&tab.session) {
+                Some(name) => (
+                    format!("{name} — {}", tab.label()),
+                    Some(tab.label().to_owned()),
+                    Some(name.clone()),
+                ),
+                None => (tab.label().to_owned(), Some(tab.label().to_owned()), None),
+            },
+        }
+    }
+}
+
+fn tab_label(tab: &Tab) -> TabLabel {
+    let title = tab.label().to_owned();
+    let panes = u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
+    let tooltip = if panes > 1 {
+        let pane_text = ngettext_f(
+            "{count} pane",
+            "{count} panes",
+            panes,
+            &[("count", &panes.to_string())],
+        );
+        if tab.protected {
+            format!("{title} ({pane_text} · {})", gettext("Protected"))
+        } else {
+            format!("{title} ({pane_text})")
+        }
+    } else if tab.protected {
+        format!("{title} · {}", gettext("Protected"))
+    } else {
+        title.clone()
+    };
+    TabLabel {
+        key: TabKey::Tab(tab.key),
+        title,
+        tooltip,
+        attention: tab.attention,
+        busy: tab.busy(),
+        protected: tab.protected,
+        session: None,
     }
 }

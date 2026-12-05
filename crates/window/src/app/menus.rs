@@ -183,8 +183,6 @@ impl App {
             ));
         }
         detach_items.push(item(&gettext("Detach Window"), Choice::Detach, true));
-        let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
-        fullscreen.0.checked = self.chrome.fullscreen;
         let mut session_section = vec![act_item(&gettext("Sessions"), Action::Sessions)];
         if let Some((key, protected)) = current_tab {
             session_section.push(protect_tab_item(key, protected));
@@ -198,11 +196,17 @@ impl App {
         sections.extend([
             session_section,
             vec![
-                fullscreen,
+                self.fullscreen_item(),
                 act_item(&gettext("Preferences"), Action::Preferences),
             ],
         ]);
         sections
+    }
+
+    fn fullscreen_item(&self) -> (Item, Choice) {
+        let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
+        fullscreen.0.checked = self.chrome.fullscreen;
+        fullscreen
     }
 
     /// The window menu at `at`, for a window without its toolbar.
@@ -256,6 +260,21 @@ impl App {
         window.push(act_item(&gettext("New Tab"), Action::NewTab));
         window.push(act_item(&gettext("Find"), Action::Find));
         sections.push(window);
+        sections.push(self.terminal_pane_items());
+        if !bar {
+            sections.push(vec![
+                act_item(&gettext("Show Title Bar"), Action::TitleBar),
+                self.fullscreen_item(),
+            ]);
+            sections.push(vec![
+                item(&gettext("Main Menu"), Choice::MainMenu, true),
+                destructive_item(&gettext("Quit"), Choice::Act(Action::CloseWindow), true),
+            ]);
+        }
+        self.show_menu(sections, at);
+    }
+
+    fn terminal_pane_items(&self) -> Vec<(Item, Choice)> {
         let mut panes = vec![
             act_item(&gettext("Split Right"), Action::SplitRight),
             act_item(&gettext("Split Down"), Action::SplitDown),
@@ -270,20 +289,7 @@ impl App {
                 !tab.protected,
             ));
         }
-        sections.push(panes);
-        if !bar {
-            let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
-            fullscreen.0.checked = self.chrome.fullscreen;
-            sections.push(vec![
-                act_item(&gettext("Show Title Bar"), Action::TitleBar),
-                fullscreen,
-            ]);
-            sections.push(vec![
-                item(&gettext("Main Menu"), Choice::MainMenu, true),
-                destructive_item(&gettext("Quit"), Choice::Act(Action::CloseWindow), true),
-            ]);
-        }
-        self.show_menu(sections, at);
+        panes
     }
 
     /// The menu of the tab at `index`, at `at`.
@@ -879,8 +885,8 @@ impl App {
         self.show_menu(sections, at);
     }
 
-    /// Says how many sessions are detached, if any, with a button that lists them.
-    pub(super) fn hint_detached(&mut self, sessions: &[SessionInfo]) {
+    /// Updates the toolbar's detached-session count from `sessions` and returns it.
+    pub(super) fn update_detached_count(&mut self, sessions: &[SessionInfo]) -> u32 {
         let count = sessions
             .iter()
             .filter(|session| session.clients == 0 && !session.tabs.is_empty())
@@ -889,6 +895,12 @@ impl App {
             self.chrome.detached = count;
             self.changed();
         }
+        count
+    }
+
+    /// Says how many sessions are detached, if any, with a button that lists them.
+    pub(super) fn hint_detached(&mut self, sessions: &[SessionInfo]) {
+        let count = self.update_detached_count(sessions);
         if count == 0 || !self.config.detached_hint {
             return;
         }
