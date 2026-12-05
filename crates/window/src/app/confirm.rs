@@ -535,6 +535,7 @@ impl App {
                 self.tab_of(terminal) == Some(target)
             }
             Some(Confirm::CloseSession(session)) => session == target_session,
+            Some(Confirm::CloseSessions(ref sessions)) => sessions.contains(&target_session),
             _ => false,
         };
         if matches {
@@ -610,6 +611,10 @@ impl App {
             return;
         }
         let program = self.closing_tabs.remove(at).program;
+        self.finish_tab_close(key, program);
+    }
+
+    fn finish_tab_close(&mut self, key: TerminalId, program: Option<String>) {
         let Some(index) = self.tab_of(key) else {
             return;
         };
@@ -865,6 +870,10 @@ impl App {
             self.end_keeping(false, &shown_elsewhere);
             return;
         };
+        self.confirm_window_close(&body, several, shown_elsewhere);
+    }
+
+    fn confirm_window_close(&mut self, body: &str, several: bool, shown_elsewhere: Vec<SessionId>) {
         let close = if several {
             gettext("Close All")
         } else {
@@ -872,7 +881,7 @@ impl App {
         };
         let cancel = gettext("Cancel");
         let detach = gettext("Detach");
-        let mut dialog = Dialog::new(&gettext("Close Window?"), &body, [&cancel, &close]);
+        let mut dialog = Dialog::new(&gettext("Close Window?"), body, [&cancel, &close]);
         dialog.responses.insert(1, detach);
         self.confirm(dialog, Confirm::CloseWindow(shown_elsewhere));
     }

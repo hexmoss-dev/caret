@@ -2318,13 +2318,30 @@ fn session_closed_does_not_retain_protected_tabs_and_protection_cancels_close_se
         Some(super::confirm::Confirm::CloseSession(SessionId(1)))
     )));
 
-    // Protecting a tab in session 1 dismisses the open CloseSession confirmation.
+    // Protecting a tab in session 1 dismisses an open CloseSession confirmation.
     h.deliver(Message::TabProtected {
         terminal: TerminalId(1),
         protected: true,
     });
     assert!(h.with_app(|app| app.confirming.is_none() && app.chrome.dialog.is_none()));
     assert!(h.with_app(|app| app.session_is_protected(SessionId(1))));
+
+    // Protecting a tab in session 2 also dismisses an open bulk CloseSessions confirmation.
+    h.with_app_mut(|app| {
+        app.confirm_close_selected(vec![SessionId(1), SessionId(2)], 0, None);
+    });
+    assert!(h.with_app(|app| matches!(
+        app.confirming,
+        Some(super::confirm::Confirm::CloseSessions(_))
+    )));
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(2),
+        protected: true,
+    });
+    assert!(
+        h.with_app(|app| app.confirming.is_none() && app.chrome.dialog.is_none()),
+        "protecting a tab in a targeted session must dismiss an open CloseSessions dialog"
+    );
 
     // Closing session 1 clears its protected state instead of re-inserting it on teardown.
     h.deliver(Message::SessionClosed {
