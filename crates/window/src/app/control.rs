@@ -219,7 +219,7 @@ impl App {
             y,
             width,
             height,
-            color: super::view::ACCENT & !0xff | 0x40,
+            color: self.accent & !0xff | 0x40,
             ..Quad::default()
         })
     }

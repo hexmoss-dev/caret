@@ -645,10 +645,176 @@ fn starter() -> String {
     text
 }
 
+/// Every top-level setting key written by Caret's Preferences UI.
+const SETTING_KEYS: &[&str] = &[
+    "font",
+    "font-features",
+    "ligatures",
+    "color-scheme",
+    "light-scheme",
+    "dark-scheme",
+    "opacity",
+    "cursor-shape",
+    "scrollback-lines",
+    "custom-command",
+    "scroll-on-output",
+    "scroll-on-keystroke",
+    "scroll-under-pointer",
+    "scroll-speed",
+    "smooth-scroll",
+    "scroll-bars",
+    "program-clipboard",
+    "program-notifications",
+    "audible-bell",
+    "close-detaches",
+    "title-bar",
+    "session-click",
+    "session-list-click",
+    "session-colors",
+    "rounded-pane-ring",
+    "pane-line-width",
+    "active-pane-color",
+    "detached-hint",
+    "middle-click-detach",
+];
+
 /// Sets `key` to `value` in `config.toml`, keeping the rest of the file as it is.
 pub fn write(key: &str, value: impl Into<Value>) {
+    let _ = write_in(None, key, value);
+}
+
+/// Sets `key` to `value` in `config.toml` (globally or under `[profiles.<profile>]`),
+/// keeping the rest of the file intact.
+pub fn write_in(profile: Option<&str>, key: &str, value: impl Into<Value>) -> bool {
     let value = toml_edit::value(value);
-    edit(|document| document[key] = value);
+    edit(|document| match profile {
+        None => document[key] = value,
+        Some(name) => {
+            if !document.contains_key("profiles") || !document["profiles"].is_table_like() {
+                let mut profiles = Table::new();
+                profiles.set_implicit(true);
+                document["profiles"] = Item::Table(profiles);
+            }
+            if let Some(profiles) = document["profiles"].as_table_like_mut() {
+                if !profiles.contains_key(name) {
+                    profiles.insert(name, Item::Table(Table::new()));
+                }
+                if let Some(table) = profiles.get_mut(name).and_then(Item::as_table_like_mut) {
+                    table.insert(key, value);
+                }
+            }
+        }
+    })
+}
+
+/// Removes `key` from `config.toml` (globally or under `[profiles.<profile>]`) so it falls
+/// back to its default.
+pub fn remove_in(profile: Option<&str>, key: &str) -> bool {
+    edit(|document| match profile {
+        None => {
+            document.remove(key);
+        }
+        Some(name) => {
+            if let Some(table) = document
+                .get_mut("profiles")
+                .and_then(Item::as_table_like_mut)
+                .and_then(|profiles| profiles.get_mut(name))
+                .and_then(Item::as_table_like_mut)
+            {
+                table.remove(key);
+            }
+        }
+    })
+}
+
+/// Removes all Caret setting keys from `config.toml` (globally or for `profile`), keeping
+/// `[keys]`, other `[profiles]`, and comments intact.
+pub fn reset_settings(profile: Option<&str>) -> bool {
+    edit(|document| match profile {
+        None => {
+            for key in SETTING_KEYS {
+                document.remove(key);
+            }
+        }
+        Some(name) => {
+            if let Some(table) = document
+                .get_mut("profiles")
+                .and_then(Item::as_table_like_mut)
+                .and_then(|profiles| profiles.get_mut(name))
+                .and_then(Item::as_table_like_mut)
+            {
+                for key in SETTING_KEYS {
+                    table.remove(key);
+                }
+            }
+        }
+    })
+}
+
+/// Formats an optional font family and size as Caret's `font` setting string.
+pub fn format_font(family: Option<&str>, size: Option<f32>) -> String {
+    let size = size.map(|points| {
+        if (points - points.round()).abs() < 0.01 {
+            format!("{:.0}", points.round())
+        } else {
+            format!("{points:.1}")
+        }
+    });
+    match (family.filter(|f| !f.trim().is_empty()), size) {
+        (Some(family), Some(size)) => format!("{} {size}", family.trim()),
+        (Some(family), None) => family.trim().to_owned(),
+        (None, Some(size)) => size,
+        (None, None) => String::new(),
+    }
+}
+
+/// Formats parsed OpenType features back into Caret's `font-features` string syntax.
+pub fn format_features(features: &[Feature]) -> String {
+    features
+        .iter()
+        .map(|feature| {
+            if feature.value == 1 {
+                feature.tag.to_string()
+            } else {
+                format!("{}={}", feature.tag, feature.value)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parses OpenType features from `text`, returning `None` if any token is invalid.
+pub fn parse_features(text: &str) -> Option<Vec<Feature>> {
+    features(text)
+}
+
+/// Parses `"Family Size"` into `(family, size)` the same way `config.toml` does.
+pub fn parse_font(text: &str) -> (Option<String>, Option<f32>) {
+    font(text)
+}
+
+/// Available colour schemes: Caret's built-in `"caret"` followed by sorted `.toml` scheme
+/// files in `~/.config/caret/schemes/`.
+pub fn available_schemes() -> Vec<String> {
+    let mut names = vec![palette::OWN.to_owned()];
+    let Some(directory) = path().and_then(|path| Some(path.parent()?.join("schemes"))) else {
+        return names;
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return names;
+    };
+    let mut extra: Vec<String> = entries
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|file| file.extension().is_some_and(|ext| ext == "toml"))
+        .filter_map(|file| {
+            let stem = file.file_stem()?.to_str()?;
+            (stem != palette::OWN && valid_preset_name(stem)).then(|| stem.to_owned())
+        })
+        .collect();
+    extra.sort();
+    extra.dedup();
+    names.extend(extra);
+    names
 }
 
 /// Writes the preset `name` to its file; whether it is there now. One already there stays.
@@ -727,7 +893,10 @@ fn edit(change: impl FnOnce(&mut DocumentMut)) -> bool {
     change(&mut document);
     // Written beside it and renamed over it, so that no reader sees half a file.
     let written = path.with_extension("toml.new");
-    let saved = std::fs::write(&written, document.to_string())
+    let saved = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&written, document.to_string()))
         .and_then(|()| std::fs::rename(&written, &path));
     if let Err(error) = saved {
         tracing::warn!("writing {}: {error}", path.display());
@@ -1172,5 +1341,24 @@ mod tests {
             Config::default()
         );
         assert_eq!(config.keys.len(), shortcuts::defaults().count());
+    }
+
+    #[test]
+    fn font_and_feature_formatting_round_trips() {
+        assert_eq!(
+            format_font(Some("Adwaita Mono"), Some(12.0)),
+            "Adwaita Mono 12"
+        );
+        assert_eq!(
+            format_font(Some("Adwaita Mono"), Some(12.5)),
+            "Adwaita Mono 12.5"
+        );
+        assert_eq!(format_font(Some("Adwaita Mono"), None), "Adwaita Mono");
+        assert_eq!(format_font(None, Some(14.0)), "14");
+        assert_eq!(format_font(None, None), "");
+
+        let parsed = parse_features("zero, ss01, calt=0").expect("valid features");
+        assert_eq!(format_features(&parsed), "zero, ss01, calt=0");
+        assert!(parse_features("zero, =").is_none());
     }
 }

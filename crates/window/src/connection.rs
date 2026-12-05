@@ -21,7 +21,8 @@ pub enum Received {
 }
 
 pub struct Connection {
-    writer: mpsc::Sender<Vec<u8>>,
+    writer: Option<mpsc::Sender<Vec<u8>>>,
+    writer_thread: Option<std::thread::JoinHandle<()>>,
     /// The protocol version the server speaks with the window.
     pub version: u16,
     next_question: u32,
@@ -39,7 +40,7 @@ impl Connection {
             caret_protocol::client::connect(app_id, caret_protocol::NEWEST)?;
         let mut out = stream.try_clone().map_err(ConnectError::Greet)?;
         let (writer, written) = mpsc::channel::<Vec<u8>>();
-        std::thread::Builder::new()
+        let writer_thread = std::thread::Builder::new()
             .name("server writer".to_owned())
             .spawn(move || {
                 for bytes in written {
@@ -69,7 +70,8 @@ impl Connection {
             .map_err(ConnectError::Greet)?;
         Ok((
             Self {
-                writer,
+                writer: Some(writer),
+                writer_thread: Some(writer_thread),
                 version,
                 next_question: 1,
             },
@@ -77,11 +79,34 @@ impl Connection {
         ))
     }
 
+    /// Connects to an in-memory request sink for headless tests.
+    #[cfg(test)]
+    pub fn from_channels(writer: mpsc::Sender<Vec<u8>>, version: u16) -> Self {
+        Self {
+            writer: Some(writer),
+            writer_thread: None,
+            version,
+            next_question: 1,
+        }
+    }
+
     pub fn send(&self, request: &Request) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
         // Fails only for a message past 4 GiB, and pieces of input are far shorter.
         let bytes = caret_protocol::message(request).unwrap_or_default();
         // Fails once the writer has ended, which the reader then reports.
-        let _ = self.writer.send(bytes);
+        let _ = writer.send(bytes);
+    }
+
+    /// Closes the outgoing queue and waits for the writer thread to flush every queued
+    /// request (such as `CloseSession` or `Detach`) before the process exits.
+    pub fn finish(&mut self) {
+        self.writer.take();
+        if let Some(thread) = self.writer_thread.take() {
+            let _ = thread.join();
+        }
     }
 
     /// Sends what is typed or pasted for `terminal`'s program.
@@ -104,6 +129,12 @@ impl Connection {
     }
 }
 
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,7 +143,8 @@ mod tests {
     fn a_paste_longer_than_a_message_goes_in_pieces() {
         let (writer, written) = mpsc::channel();
         let connection = Connection {
-            writer,
+            writer: Some(writer),
+            writer_thread: None,
             version: caret_protocol::NEWEST,
             next_question: 1,
         };

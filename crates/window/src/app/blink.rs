@@ -24,7 +24,7 @@ impl App {
             self.dirty = true;
             self.draw();
         }
-        let blinks = self.focused && !self.desktop.steady_cursor;
+        let blinks = self.focused && !self.suspended && !self.desktop.steady_cursor;
         self.blink.since = blinks.then(Instant::now);
         // A timer going on sees the new start.
         if blinks && self.blink.timer.is_none() {

@@ -1,11 +1,13 @@
 //! The window's menus: the window menu on the toolbar, and the terminal's from a right
 //! click, with what it can do where it was clicked.
 
-use caret_protocol::{Question, SessionEntry, SessionId, SessionInfo, TerminalId};
+use caret_protocol::{Question, Request, SessionEntry, SessionId, SessionInfo, TerminalId};
 use gettextrs::gettext;
 
+use super::confirm::format_tab_pane_counts;
+use super::view::{SessionPlacement, SessionRow, SessionsSheet};
 use super::{App, Asked};
-use crate::config::{self, SessionListClick};
+use crate::config::SessionListClick;
 use crate::i18n::{gettext_f, ngettext_f};
 use crate::shortcuts::Action;
 
@@ -22,16 +24,27 @@ pub enum Choice {
     /// A new window with the settings of a profile.
     Profile(String),
     Detach,
-    Reattach,
     RenameSession(SessionId),
     DetachSession(SessionId),
     CloseSession(SessionId),
-    /// A row of the Sessions list, which goes to the session.
+    /// A row of the Sessions dialog, which goes to the session.
     ListedSession(SessionId),
-    /// Shows the session in place of the shown one.
-    ReplaceWith(SessionId),
+    /// Replaces the currently shown session in this window with this session.
+    ReplaceSession(SessionId),
+    /// Opens every detached session in a window of its own.
+    OpenDetached(Vec<SessionId>),
     /// Ends these detached sessions, asking first.
     CloseDetached(Vec<SessionId>),
+    /// Immediately closes idle unnamed detached sessions verified to have no running programs.
+    CloseIdleDetached(Vec<SessionId>),
+    /// Enters selection mode in the Sessions dialog and selects `session`.
+    SelectSession(SessionId),
+    /// Selects all sessions in the Sessions dialog.
+    SelectAllSessions,
+    /// Detaches the selected attached sessions from this window.
+    DetachSelectedSessions(Vec<SessionId>),
+    /// Closes the selected sessions, asking first.
+    CloseSelectedSessions(Vec<SessionId>),
     /// A line naming the items after it.
     Title,
     /// Asks for a name to save the tab's layout under.
@@ -43,12 +56,18 @@ pub enum Choice {
     NewTabIn(SessionId),
     /// The window menu, for a window without its toolbar.
     MainMenu,
+    /// Shows the About Caret dialog (used from the hidden-toolbar menu).
+    About,
     OpenLink(String),
     CopyLink(String),
 }
 
 /// An item of a menu.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent menu-item attribute"
+)]
 pub struct Item {
     pub label: String,
     pub enabled: bool,
@@ -58,6 +77,8 @@ pub struct Item {
     pub checked: bool,
     /// It names the items after it and cannot be chosen.
     pub title: bool,
+    /// Styled in the destructive colour for actions that close or remove.
+    pub destructive: bool,
     /// A drawing of a layout before the label: rectangles in a square of side 1.
     pub picture: Option<Vec<[f32; 4]>>,
     /// It opens these items beside it.
@@ -86,6 +107,13 @@ pub(super) fn item(label: &str, choice: Choice, enabled: bool) -> (Item, Choice)
 
 fn act_item(label: &str, action: Action) -> (Item, Choice) {
     item(label, Choice::Act(action), true)
+}
+
+/// An item styled in the destructive colour for closing or removing something.
+pub(super) fn destructive_item(label: &str, choice: Choice, enabled: bool) -> (Item, Choice) {
+    let mut built = item(label, choice, enabled);
+    built.0.destructive = true;
+    built
 }
 
 /// A line naming the rows after it.
@@ -132,11 +160,13 @@ impl App {
             ));
         }
         detach_items.push(item(&gettext("Detach Window"), Choice::Detach, true));
+        let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
+        fullscreen.0.checked = self.chrome.fullscreen;
         sections.extend([
             vec![
-                act_item(&gettext("Sessions…"), Action::Sessions),
+                act_item(&gettext("Sessions"), Action::Sessions),
                 item(
-                    &gettext("Rename Session…"),
+                    &gettext("Rename Session"),
                     Choice::RenameSession(session.unwrap_or(SessionId(0))),
                     session.is_some(),
                 ),
@@ -145,7 +175,7 @@ impl App {
             .chain(detach_items)
             .collect(),
             vec![
-                act_item(&gettext("Full Screen"), Action::Fullscreen),
+                fullscreen,
                 act_item(&gettext("Preferences"), Action::Preferences),
             ],
         ]);
@@ -155,10 +185,11 @@ impl App {
     /// The window menu at `at`, for a window without its toolbar.
     pub(super) fn open_main_menu(&mut self, at: (f32, f32)) {
         let mut sections = self.main_sections();
-        sections.push(vec![act_item(
-            &gettext("Keyboard Shortcuts"),
-            Action::ShortcutList,
-        )]);
+        sections.push(vec![
+            act_item(&gettext("Keyboard Shortcuts"), Action::ShortcutList),
+            item(&gettext("About Caret"), Choice::About, true),
+        ]);
+        sections.push(vec![act_item(&gettext("Quit"), Action::CloseWindow)]);
         self.show_menu(sections, at);
     }
 
@@ -200,7 +231,7 @@ impl App {
             window.push(act_item(&gettext("New Window"), Action::NewWindow));
         }
         window.push(act_item(&gettext("New Tab"), Action::NewTab));
-        window.push(act_item(&gettext("Find…"), Action::Find));
+        window.push(act_item(&gettext("Find"), Action::Find));
         sections.push(window);
         let mut panes = vec![
             act_item(&gettext("Split Right"), Action::SplitRight),
@@ -212,17 +243,23 @@ impl App {
             .get(self.selected)
             .is_some_and(|tab| tab.panes.len() > 1)
         {
-            panes.push(act_item(&gettext("Close Pane"), Action::ClosePane));
+            panes.push(destructive_item(
+                &gettext("Close Pane"),
+                Choice::Act(Action::ClosePane),
+                true,
+            ));
         }
         sections.push(panes);
         if !bar {
+            let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
+            fullscreen.0.checked = self.chrome.fullscreen;
             sections.push(vec![
-                act_item(&gettext("Title Bar"), Action::TitleBar),
-                act_item(&gettext("Full Screen"), Action::Fullscreen),
+                act_item(&gettext("Show Title Bar"), Action::TitleBar),
+                fullscreen,
             ]);
             sections.push(vec![
-                act_item(&gettext("Close Window"), Action::CloseWindow),
                 item(&gettext("Main Menu"), Choice::MainMenu, true),
+                destructive_item(&gettext("Quit"), Choice::Act(Action::CloseWindow), true),
             ]);
         }
         self.show_menu(sections, at);
@@ -275,7 +312,7 @@ impl App {
             targets.push(item);
         }
         let mut sections = vec![vec![item(
-            &gettext("Rename Tab…"),
+            &gettext("Rename Tab"),
             Choice::RenameTab(key),
             true,
         )]];
@@ -284,7 +321,7 @@ impl App {
             section.extend(targets);
             sections.push(section);
         }
-        sections.push(vec![item(
+        sections.push(vec![destructive_item(
             &gettext("Close Tab"),
             Choice::CloseTab(key),
             true,
@@ -296,13 +333,60 @@ impl App {
         self.popup = None;
         if self.chrome.menu.take().is_some() {
             self.changed();
+            if self.chrome.dialog.is_none()
+                && self.chrome.sessions.is_none()
+                && self.chrome.search.is_none()
+            {
+                self.ui.focus("terminal");
+            }
         }
     }
 
-    /// Closes the menu and does what `choice` says.
+    /// Closes the menu (and Sessions dialog unless the choice stays in Sessions) and does
+    /// what `choice` says.
     pub(super) fn choose(&mut self, choice: Choice) {
         let at = self.chrome.menu.as_ref().map(|menu| menu.at);
+        let from_sessions = self.chrome.sessions.is_some();
         self.close_menu();
+        match choice {
+            Choice::SelectSession(session) => {
+                self.select_session_row(session);
+                return;
+            }
+            Choice::SelectAllSessions => {
+                self.select_all_sessions();
+                return;
+            }
+            Choice::CloseIdleDetached(sessions) => {
+                self.close_idle_detached(&sessions);
+                return;
+            }
+            Choice::DetachSelectedSessions(sessions) => {
+                self.detach_selected_sessions(sessions);
+                return;
+            }
+            Choice::DetachSession(session) if from_sessions => {
+                let closing_window = self.sessions == [session];
+                self.detach_session(session);
+                if !closing_window {
+                    self.ask_sessions();
+                }
+                return;
+            }
+            _ => {}
+        }
+        let returns_to_sessions = from_sessions
+            && matches!(
+                choice,
+                Choice::RenameSession(_)
+                    | Choice::CloseSession(_)
+                    | Choice::CloseDetached(_)
+                    | Choice::CloseSelectedSessions(_)
+            );
+        self.close_sessions_dialog();
+        if returns_to_sessions {
+            self.return_to_sessions = true;
+        }
         match choice {
             Choice::Act(action) => {
                 self.act(action);
@@ -326,8 +410,14 @@ impl App {
             Choice::DetachSession(session) => self.detach_session(session),
             Choice::CloseSession(session) => self.close_session(session),
             Choice::ListedSession(session) => self.go_to_listed(session),
-            Choice::ReplaceWith(session) => self.replace_session(session),
+            Choice::ReplaceSession(session) => self.replace_session(session),
+            Choice::OpenDetached(sessions) => {
+                for session in sessions {
+                    self.open_window(&["--session".into(), session.0.to_string()]);
+                }
+            }
             Choice::CloseDetached(sessions) => self.close_detached(sessions),
+            Choice::CloseSelectedSessions(sessions) => self.close_selected_sessions(sessions),
             Choice::ShowSession(session) => self.show_session(session),
             Choice::SessionWindow(session) => {
                 self.open_window(&["--session".into(), session.0.to_string()]);
@@ -341,24 +431,34 @@ impl App {
                 self.show_session_tab(session);
                 self.new_tab();
             }
-            Choice::Reattach => {
-                let id = self.server.ask(Question::Sessions);
-                self.asked.insert(id, Asked::Reattach);
-            }
             Choice::MainMenu => {
                 let at = at.unwrap_or_else(|| self.keyed_menu_at());
                 self.open_main_menu(at);
             }
+            Choice::About => self.open_about(),
             Choice::SavePreset => self.ask_preset_name(),
-            Choice::Title => {}
+            Choice::Title
+            | Choice::SelectSession(_)
+            | Choice::SelectAllSessions
+            | Choice::CloseIdleDetached(_)
+            | Choice::DetachSelectedSessions(_) => {}
         }
     }
 
-    /// Opens the settings file with the program the desktop has for it.
-    pub(super) fn open_preferences(&mut self) {
-        match config::editable() {
-            Some(path) => self.ui.open_file(path),
-            None => self.toast(gettext("Could not make the settings file")),
+    /// Opens the About Caret dialog (used from the hidden-toolbar menu).
+    pub(super) fn open_about(&mut self) {
+        self.close_menu();
+        self.chrome.about = true;
+        self.changed();
+    }
+
+    /// Closes the About Caret dialog and returns focus to the terminal.
+    pub(super) fn close_about(&mut self) {
+        if std::mem::take(&mut self.chrome.about) {
+            self.changed();
+            if self.chrome.search.is_none() {
+                self.ui.focus("terminal");
+            }
         }
     }
 
@@ -395,88 +495,221 @@ impl App {
         (self.placed.0 + x, self.placed.1 + 8.0)
     }
 
-    /// The Sessions list: where each session is, then New Session. Each session opens what
-    /// can be done with it, going to it first.
-    pub(super) fn sessions_menu(&mut self, sessions: &[SessionEntry]) {
-        self.learn_sessions(sessions);
-        let shown = self.shown_session();
-        let (mut here, mut elsewhere, mut detached) = (Vec::new(), Vec::new(), Vec::new());
-        let mut detached_sessions = Vec::new();
-        for entry in sessions {
-            let mut row = self.session_row(entry);
-            row.0.checked = Some(entry.session) == shown;
-            if self.sessions.contains(&entry.session) {
-                here.push(row);
-            } else if entry.clients > 0 {
-                elsewhere.push(row);
-            } else {
-                detached.push(row);
-                detached_sessions.push(entry.session);
+    /// Closes the Sessions dialog and returns focus to the terminal when nothing else is open.
+    pub(super) fn close_sessions_dialog(&mut self) {
+        if self.chrome.sessions.take().is_some() {
+            self.changed();
+            if self.chrome.dialog.is_none()
+                && self.chrome.menu.is_none()
+                && self.chrome.search.is_none()
+            {
+                self.ui.focus("terminal");
             }
         }
-        let mut sections = Vec::new();
-        for (title, rows) in [
-            (gettext("In This Window"), here),
-            (gettext("In Other Windows"), elsewhere),
-            (gettext("Detached"), detached),
-        ] {
-            if !rows.is_empty() {
-                let mut section = vec![title_item(&title)];
-                section.extend(rows);
-                sections.push(section);
-            }
-        }
-        if detached_sessions.len() > 1 {
-            sections.push(vec![
-                item(&gettext("Open All Detached"), Choice::Reattach, true),
-                item(
-                    &gettext("Close All Detached…"),
-                    Choice::CloseDetached(detached_sessions),
-                    true,
-                ),
-            ]);
-        }
-        sections.push(vec![act_item(&gettext("New Session"), Action::NewSession)]);
-        let at = self.keyed_menu_at();
-        self.show_menu(sections, at);
     }
 
-    /// `entry`'s row in the Sessions list: its name, title and tabs, opening what can be
-    /// done with it.
-    fn session_row(&self, entry: &SessionEntry) -> (Item, Choice) {
-        let tabs = entry.tabs.len() as u32;
-        let count = ngettext_f(
-            "{count} tab",
-            "{count} tabs",
-            tabs,
-            &[("count", &tabs.to_string())],
+    /// Updates the filter text in the open Sessions dialog.
+    pub(super) fn session_filter_changed(&mut self, filter: String) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && sheet.filter != filter
+        {
+            sheet.filter = filter;
+            self.changed();
+        }
+    }
+
+    /// Opens the first session matching the current Sessions filter on Enter.
+    pub(super) fn session_filter_submit(&mut self) {
+        let first = self.chrome.sessions.as_ref().and_then(|sheet| {
+            [
+                SessionPlacement::Here,
+                SessionPlacement::Elsewhere,
+                SessionPlacement::Detached,
+            ]
+            .into_iter()
+            .find_map(|placement| {
+                sheet.rows.iter().find_map(|row| {
+                    (row.placement == placement
+                        && super::view::session_row_matches(row, &sheet.filter))
+                    .then_some(row.session)
+                })
+            })
+        });
+        if let Some(session) = first {
+            self.choose(Choice::ListedSession(session));
+        }
+    }
+
+    /// Enters selection mode in the open Sessions dialog.
+    pub(super) fn start_session_selection(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && !sheet.selecting
+        {
+            sheet.selecting = true;
+            sheet.filter.clear();
+            sheet.selected.clear();
+            self.changed();
+        }
+    }
+
+    /// Leaves selection mode and clears the selection in the open Sessions dialog.
+    pub(super) fn exit_session_selection(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && (sheet.selecting || !sheet.selected.is_empty())
+        {
+            sheet.selecting = false;
+            sheet.selected.clear();
+            self.changed();
+        }
+    }
+
+    /// Toggles `session` in the Sessions dialog selection.
+    pub(super) fn toggle_session_selection(&mut self, session: SessionId) {
+        if let Some(sheet) = &mut self.chrome.sessions {
+            sheet.selecting = true;
+            if !sheet.selected.remove(&session) {
+                sheet.selected.insert(session);
+            }
+            self.changed();
+        }
+    }
+
+    fn select_session_row(&mut self, session: SessionId) {
+        if let Some(sheet) = &mut self.chrome.sessions {
+            sheet.selecting = true;
+            sheet.filter.clear();
+            sheet.selected.insert(session);
+            self.changed();
+        }
+    }
+
+    /// Selects every session listed in the open Sessions dialog.
+    pub(super) fn select_all_sessions(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && !sheet.rows.is_empty()
+        {
+            sheet.selecting = true;
+            sheet.filter.clear();
+            sheet.selected = sheet.rows.iter().map(|row| row.session).collect();
+            self.changed();
+        }
+    }
+
+    /// Clears the selection while keeping selection mode open.
+    pub(super) fn deselect_all_sessions(&mut self) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && !sheet.selected.is_empty()
+        {
+            sheet.selected.clear();
+            self.changed();
+        }
+    }
+
+    /// Detaches all selected sessions that are currently attached to this window.
+    fn detach_selected_sessions(&mut self, sessions: Vec<SessionId>) {
+        let here: Vec<SessionId> = sessions
+            .into_iter()
+            .filter(|session| self.sessions.contains(session))
+            .collect();
+        for session in here {
+            if !self.sessions.contains(&session) {
+                continue;
+            }
+            self.detach_session(session);
+            if self.sessions.is_empty() {
+                return;
+            }
+        }
+        self.exit_session_selection();
+        if self.chrome.sessions.is_some() {
+            self.ask_sessions();
+        }
+    }
+
+    /// Updates running program names for `session` while the Sessions dialog is open.
+    pub(super) fn session_programs(&mut self, session: SessionId, programs: Vec<String>) {
+        if let Some(sheet) = &mut self.chrome.sessions
+            && let Some(row) = sheet.rows.iter_mut().find(|row| row.session == session)
+        {
+            row.programs = Some(programs);
+            self.changed();
+        }
+    }
+
+    /// Closes idle unnamed detached sessions that have no running programs.
+    fn close_idle_detached(&mut self, sessions: &[SessionId]) {
+        if sessions.is_empty() {
+            return;
+        }
+        let count = u32::try_from(sessions.len()).unwrap_or(u32::MAX);
+        for &session in sessions {
+            self.server.send(&Request::CloseSession { session });
+        }
+        if let Some(sheet) = &mut self.chrome.sessions {
+            sheet.rows.retain(|row| !sessions.contains(&row.session));
+            sheet.selected.retain(|session| !sessions.contains(session));
+        }
+        self.chrome.detached = self.chrome.detached.saturating_sub(count);
+        self.changed();
+        let message = ngettext_f(
+            "Closed {count} idle session",
+            "Closed {count} idle sessions",
+            count,
+            &[("count", &count.to_string())],
         );
-        let count = if entry.panes == tabs {
-            count
-        } else {
-            let panes = ngettext_f(
-                "{count} pane",
-                "{count} panes",
-                entry.panes,
-                &[("count", &entry.panes.to_string())],
-            );
-            gettext_f("{tabs}, {panes}", &[("tabs", &count), ("panes", &panes)])
-        };
-        let label = gettext_f(
-            "{session} · {title}",
-            &[
-                ("session", &self.session_label(entry.session)),
-                ("title", &self.listed_title(entry)),
-            ],
-        );
-        let mut row = item(
-            &format!("{label} ({count})"),
-            Choice::ListedSession(entry.session),
-            true,
-        );
-        row.0.dot = self.session_color(entry.session);
-        row.0.submenu = Some(self.session_menu(entry.session));
-        row
+        self.toast(message);
+    }
+
+    /// Opens the Sessions switcher dialog and queries running programs per session.
+    pub(super) fn sessions_menu(&mut self, sessions: &[SessionEntry]) {
+        self.learn_sessions(sessions);
+        self.close_menu();
+        let shown = self.shown_session();
+        let rows: Vec<SessionRow> = sessions
+            .iter()
+            .map(|entry| {
+                let placement = if self.sessions.contains(&entry.session) {
+                    SessionPlacement::Here
+                } else if entry.clients > 0 {
+                    SessionPlacement::Elsewhere
+                } else {
+                    SessionPlacement::Detached
+                };
+                let tabs = u32::try_from(entry.tabs.len()).unwrap_or(u32::MAX);
+                let counts = format_tab_pane_counts(tabs, entry.panes);
+                let listed_title = self.listed_title(entry);
+                let subtitle = if listed_title.is_empty() {
+                    counts
+                } else {
+                    format!("{listed_title} · {counts}")
+                };
+                SessionRow {
+                    session: entry.session,
+                    title: self.session_label(entry.session),
+                    subtitle,
+                    color: self.session_color(entry.session),
+                    current: Some(entry.session) == shown,
+                    placement,
+                    named: entry.name.as_ref().is_some_and(|name| !name.is_empty()),
+                    programs: None,
+                }
+            })
+            .collect();
+        let ids: Vec<SessionId> = rows.iter().map(|row| row.session).collect();
+        self.chrome.sessions = Some(SessionsSheet {
+            rows,
+            filter: String::new(),
+            selecting: false,
+            selected: std::collections::BTreeSet::new(),
+            list_click: self.config.session_list_click,
+        });
+        self.changed();
+        if self.server.version >= 5 {
+            for session in ids {
+                let id = self.server.ask(Question::ProgramNames { session });
+                self.asked.insert(id, Asked::SessionPrograms(session));
+            }
+        }
     }
 
     /// The title `entry` is listed with: of the tab the window shows of it, as its tab on
@@ -502,8 +735,9 @@ impl App {
         }
     }
 
-    /// Keeps the names and colours the server lists, for sessions not shown here too.
+    /// Keeps the names, colours, counts, and detached total the server lists.
     fn learn_sessions(&mut self, sessions: &[SessionEntry]) {
+        let mut detached = 0_u32;
         for entry in sessions {
             match &entry.name {
                 Some(name) => self.session_names.insert(entry.session, name.clone()),
@@ -513,6 +747,15 @@ impl App {
                 Some(color) => self.session_colors.insert(entry.session, color),
                 None => self.session_colors.remove(&entry.session),
             };
+            self.session_counts
+                .insert(entry.session, (entry.tabs.len() as u32, entry.panes));
+            if entry.clients == 0 && !entry.tabs.is_empty() {
+                detached += 1;
+            }
+        }
+        if self.chrome.detached != detached {
+            self.chrome.detached = detached;
+            self.changed();
         }
     }
 
@@ -520,6 +763,9 @@ impl App {
     pub(super) fn new_session(&mut self) {
         if self.server.version < 2 {
             self.toast(gettext("New sessions need a newer terminal server"));
+            return;
+        }
+        if self.grid_size.is_none() {
             return;
         }
         let id = self.server.ask(Question::NewSession);
@@ -562,55 +808,16 @@ impl App {
         self.show_menu(sections, at);
     }
 
-    /// What can be done with `session`: going to it as the setting has it first.
-    fn session_menu(&self, session: SessionId) -> Vec<Vec<(Item, Choice)>> {
-        let here = self.sessions.contains(&session);
-        let (go, other_action) = match self.config.session_list_click {
-            SessionListClick::Add => (
-                item(&gettext("Show"), Choice::ShowSession(session), true),
-                item(
-                    &gettext("Replace This Window"),
-                    Choice::ReplaceWith(session),
-                    !here,
-                ),
-            ),
-            SessionListClick::Replace => (
-                item(&gettext("Show"), Choice::ReplaceWith(session), true),
-                item(
-                    &gettext("Add to This Window"),
-                    Choice::ShowSession(session),
-                    !here,
-                ),
-            ),
-        };
-        vec![
-            vec![
-                go,
-                item(
-                    &gettext("Open in New Window"),
-                    Choice::SessionWindow(session),
-                    true,
-                ),
-                other_action,
-            ],
-            vec![item(
-                &gettext("Rename…"),
-                Choice::RenameSession(session),
-                true,
-            )],
-            vec![
-                item(&gettext("Detach"), Choice::DetachSession(session), here),
-                item(&gettext("Close…"), Choice::CloseSession(session), true),
-            ],
-        ]
-    }
-
     /// Says how many sessions are detached, if any, with a button that lists them.
     pub(super) fn hint_detached(&mut self, sessions: &[SessionInfo]) {
         let count = sessions
             .iter()
             .filter(|session| session.clients == 0 && !session.tabs.is_empty())
             .count() as u32;
+        if self.chrome.detached != count {
+            self.chrome.detached = count;
+            self.changed();
+        }
         if count == 0 || !self.config.detached_hint {
             return;
         }
@@ -621,19 +828,5 @@ impl App {
             &[("count", &count.to_string())],
         );
         self.toast_sessions(text, gettext("Show"));
-    }
-
-    /// Opens a window for each session no window shows, or says there is none.
-    pub(super) fn reattach(&mut self, sessions: &[SessionInfo]) {
-        let mut detached = sessions
-            .iter()
-            .filter(|session| session.clients == 0 && !session.tabs.is_empty())
-            .peekable();
-        if detached.peek().is_none() {
-            self.toast(gettext("No windows were detached"));
-        }
-        for session in detached {
-            self.open_window(&["--session".into(), session.session.0.to_string()]);
-        }
     }
 }

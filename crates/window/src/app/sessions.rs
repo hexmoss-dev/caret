@@ -4,7 +4,8 @@
 use caret_protocol::{Question, Request, SessionId, TerminalId};
 use gettextrs::gettext;
 
-use super::menus::{Choice, Item, Menu, item};
+use super::confirm::format_tab_pane_counts;
+use super::menus::{Choice, Item, Menu, destructive_item, item};
 use super::view::{SessionLabel, TabLabel};
 use super::{App, Asked};
 use crate::config::{Config, SessionClick};
@@ -24,6 +25,21 @@ pub const COLORS: [u32; 9] = [
 
 /// The colour of the focused pane's ring and a tab's mark, where sessions have none.
 pub const ACCENT: u32 = COLORS[0];
+
+/// Localized name of the session colour at `index`, for tooltips and assistive tech.
+pub fn color_name(index: usize) -> String {
+    match index % COLORS.len() {
+        0 => gettext("Blue"),
+        1 => gettext("Teal"),
+        2 => gettext("Green"),
+        3 => gettext("Yellow"),
+        4 => gettext("Orange"),
+        5 => gettext("Red"),
+        6 => gettext("Pink"),
+        7 => gettext("Purple"),
+        _ => gettext("Slate"),
+    }
+}
 
 /// The colour of `session`, `picked` for it or else the one by its number.
 pub fn session_color(session: SessionId, picked: Option<u8>) -> u32 {
@@ -64,16 +80,36 @@ impl App {
         self.sessions
             .iter()
             .map(|&session| {
-                let tabs = self.tabs.iter().filter(|tab| tab.session == session);
+                let mut tab_count = 0_usize;
+                let mut pane_count = 0_u32;
+                let mut attention = false;
+                let mut busy = false;
+                for tab in self.tabs.iter().filter(|tab| tab.session == session) {
+                    tab_count += 1;
+                    pane_count += u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
+                    attention |= tab.attention;
+                    busy |= tab.busy();
+                }
                 let shown = self
                     .session_tab(session)
                     .map_or("", |index| self.tabs[index].label());
+                let short_tag = self
+                    .session_names
+                    .get(&session)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{}", session.0));
+                let counts = format_tab_pane_counts(
+                    u32::try_from(tab_count).unwrap_or(u32::MAX),
+                    pane_count,
+                );
+                let tooltip = format!("{} · {shown} ({counts})", self.session_label(session));
                 TabLabel {
-                    title: format!("{} · {shown}", self.session_label(session)),
-                    attention: tabs.clone().any(|tab| tab.attention),
-                    busy: tabs.clone().any(super::tabs::Tab::busy),
+                    title: format!("{short_tag} · {shown}"),
+                    tooltip,
+                    attention,
+                    busy,
                     session: Some(SessionLabel {
-                        tabs: tabs.count(),
+                        tabs: tab_count,
                         color: self.session_color(session),
                     }),
                 }
@@ -221,9 +257,10 @@ impl App {
         self.changed();
     }
 
-    /// `session`'s tabs, then what can be done with it.
+    /// `session`'s tabs, then actions for its active tab and for the session itself.
     fn popup_sections(&self, session: SessionId) -> Vec<Vec<(Item, Choice)>> {
         let shown = self.tabs.get(self.selected).map(|tab| tab.key);
+        let active_key = self.session_tab(session).map(|index| self.tabs[index].key);
         let tabs: Vec<(Item, Choice)> = self
             .tabs
             .iter()
@@ -239,12 +276,21 @@ impl App {
                 (item, Choice::ShowTab(tab.key))
             })
             .collect();
+        let mut tab_actions = vec![item(&gettext("New Tab"), Choice::NewTabIn(session), true)];
+        if let Some(key) = active_key {
+            tab_actions.push(item(&gettext("Rename Tab"), Choice::RenameTab(key), true));
+            tab_actions.push(destructive_item(
+                &gettext("Close Tab"),
+                Choice::CloseTab(key),
+                true,
+            ));
+        }
         vec![
             tabs,
-            vec![item(&gettext("New Tab"), Choice::NewTabIn(session), true)],
+            tab_actions,
             vec![
                 item(
-                    &gettext("Rename Session…"),
+                    &gettext("Rename Session"),
                     Choice::RenameSession(session),
                     true,
                 ),
@@ -253,12 +299,12 @@ impl App {
                     Choice::DetachSession(session),
                     true,
                 ),
-                item(
-                    &gettext("Close Session…"),
-                    Choice::CloseSession(session),
-                    true,
-                ),
             ],
+            vec![destructive_item(
+                &gettext("Close Session"),
+                Choice::CloseSession(session),
+                true,
+            )],
         ]
     }
 
@@ -317,6 +363,10 @@ impl App {
 
     /// Moves `key`'s tab into `session`, new, and opens a window on it.
     pub(super) fn tab_into_window(&mut self, key: TerminalId, session: SessionId) {
+        if self.tab_of(key).is_none() {
+            self.server.send(&Request::CloseSession { session });
+            return;
+        }
         self.move_tab_to(key, session, 0);
         self.open_window(&["--session".into(), session.0.to_string()]);
     }
