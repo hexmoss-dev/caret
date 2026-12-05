@@ -9,6 +9,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use caret_protocol::layout::{Node, Plan, WHOLE};
 use caret_protocol::{
     Answer, Bytes, CursorShape, Frame, GlyphText, Message, NEWEST, Options, Palette, Question,
     Request, Rgb, Scroll, SessionId, Size, TerminalId, greet, receive, send,
@@ -432,4 +433,334 @@ fn a_client_that_stops_reading_holds_up_no_one_else() {
     stopped.send(&Request::Frame { terminal });
     client.sees(terminal, "finished");
     drop(stopped);
+}
+
+#[test]
+fn split_panes_divide_swap_and_pane_to_tab_sync_across_clients() {
+    let server = Server::start();
+    let mut first = server.connect(NEWEST);
+    let (session, pane1) = first.open(&["cat"]);
+    let mut second = server.connect(NEWEST);
+    second.send(&Request::Attach { session });
+    loop {
+        if matches!(second.next(), Message::Attached { session: s, .. } if s == session) {
+            break;
+        }
+    }
+
+    // Split pane1 vertically to create pane2.
+    let Answer::Opened { terminal: pane2 } = first.ask(Question::Split {
+        terminal: pane1,
+        vertical: true,
+        command: caret_protocol::Command {
+            argv: vec!["cat".to_owned()],
+            ..caret_protocol::Command::default()
+        },
+        size: SIZE,
+    }) else {
+        panic!("split failed");
+    };
+
+    // Resize the divider (identified by the first pane of its second branch) and swap panes.
+    let custom_share = WHOLE / 3;
+    first.send(&Request::Divide {
+        terminal: pane2,
+        share: custom_share,
+    });
+    first.send(&Request::SwapPanes {
+        terminal: pane1,
+        other: pane2,
+    });
+    let deadline = Instant::now() + PATIENCE;
+    let swapped = loop {
+        assert!(Instant::now() < deadline, "swapped layout never arrived");
+        if let Message::Layout {
+            session: s,
+            tab,
+            root,
+        } = second.next()
+            && s == session
+            && tab == pane1
+            && matches!(
+                &root,
+                Node::Split {
+                    vertical: true,
+                    share,
+                    first,
+                    second,
+                } if *share == custom_share
+                    && first.panes() == [pane2]
+                    && second.panes() == [pane1]
+            )
+        {
+            break root;
+        }
+    };
+    assert_eq!(swapped.panes(), [pane2, pane1]);
+
+    // Both panes handle independent PTY I/O.
+    first.type_into(pane1, "pane-one-io\n");
+    first.type_into(pane2, "pane-two-io\n");
+    first.sees(pane1, "pane-one-io");
+    first.sees(pane2, "pane-two-io");
+
+    // Promote pane2 to its own tab; second client receives TabOpened + Layout for pane2.
+    first.send(&Request::PaneToTab { terminal: pane2 });
+    let deadline = Instant::now() + PATIENCE;
+    let mut new_tab_key = None;
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "promoted tab for pane2 never arrived"
+        );
+        match second.next() {
+            Message::TabOpened {
+                session: s, tab, ..
+            } if s == session => {
+                new_tab_key = Some(tab.terminal);
+            }
+            Message::Layout {
+                session: s,
+                tab,
+                root,
+            } if s == session && Some(tab) == new_tab_key && root.panes() == [pane2] => {
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn preset_arrange_splits_tab_while_keeping_running_program() {
+    let server = Server::start();
+    let mut client = server.connect(NEWEST);
+    let (session, kept) = client.open(&["sh", "-c", "echo kept-alive; exec cat"]);
+    client.sees(kept, "kept-alive");
+
+    let plan = Plan::Split {
+        vertical: true,
+        share: WHOLE / 2,
+        first: Box::new(Plan::Kept),
+        second: Box::new(Plan::Run {
+            command: caret_protocol::Command {
+                argv: vec![
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    "echo spawned-pane; exec cat".to_owned(),
+                ],
+                ..caret_protocol::Command::default()
+            },
+            size: SIZE,
+        }),
+    };
+    let answer = client.ask(Question::Arrange {
+        terminal: kept,
+        plan,
+    });
+    assert_eq!(answer, Answer::Opened { terminal: kept });
+
+    // Wait for Layout with two panes (kept + newly spawned).
+    let deadline = Instant::now() + PATIENCE;
+    let other = loop {
+        assert!(Instant::now() < deadline, "arranged layout never arrived");
+        if let Message::Layout {
+            session: s,
+            tab,
+            root,
+        } = client.next()
+            && s == session
+            && tab == kept
+            && root.panes().len() == 2
+        {
+            break root
+                .panes()
+                .into_iter()
+                .find(|&id| id != kept)
+                .expect("second pane");
+        }
+    };
+    client.sees(other, "spawned-pane");
+    // Original program is still running and accepts input.
+    client.type_into(kept, "still-interactive\n");
+    client.sees(kept, "still-interactive");
+}
+
+#[test]
+fn session_metadata_remembered_state_search_resize_and_tab_move_survive_reattach() {
+    let server = Server::start();
+    let mut first = server.connect(NEWEST);
+    let (session1, tab1) = first.open(&["sh", "-c", "seq 1 30; echo FINDME_TOKEN; exec cat"]);
+    first.sees(tab1, "FINDME_TOKEN");
+
+    // Open a second tab in session1 and name + colour the session.
+    let Answer::Opened { terminal: tab2 } = first.ask(Question::OpenTab {
+        session: session1,
+        index: 1,
+        command: caret_protocol::Command {
+            argv: vec!["cat".to_owned()],
+            ..caret_protocol::Command::default()
+        },
+        size: SIZE,
+    }) else {
+        panic!("open second tab failed");
+    };
+    first.send(&Request::NameSession {
+        session: session1,
+        name: Some("dev".to_owned()),
+    });
+    first.send(&Request::ColorSession {
+        session: session1,
+        color: Some(3),
+    });
+
+    // Search history in tab1 and resize it.
+    assert_eq!(
+        first.ask(Question::Find {
+            terminal: tab1,
+            text: "FINDME_TOKEN".to_owned(),
+            upwards: true,
+        }),
+        Answer::Found { found: true }
+    );
+    assert_eq!(
+        first.ask(Question::Find {
+            terminal: tab1,
+            text: "NO_SUCH_TEXT_XYZ".to_owned(),
+            upwards: true,
+        }),
+        Answer::Found { found: false }
+    );
+    first.send(&Request::Resize {
+        terminal: tab1,
+        size: Size {
+            columns: 60,
+            lines: 10,
+            cell_width: 8,
+            cell_height: 16,
+        },
+    });
+    first.frame_until(tab1, |frame, _| frame.columns == 60 && frame.lines == 10);
+
+    // Create session2 and move tab2 into it.
+    let Answer::Session { session: session2 } = first.ask(Question::NewSession) else {
+        panic!("new session failed");
+    };
+    first.send(&Request::MoveTab {
+        terminal: tab2,
+        session: session2,
+        index: 0,
+    });
+
+    // Remember tab1 + profile on detach, then drop first client.
+    first.send(&Request::RememberSession {
+        session: session1,
+        tab: Some(tab1),
+        profile: Some("work".to_owned()),
+    });
+    first.send(&Request::Detach { session: session1 });
+    drop(first);
+
+    // Reattach a fresh client and verify session name, colour, remembered state, and output.
+    let mut next = server.connect(NEWEST);
+    next.send(&Request::Attach { session: session1 });
+    expect_reattached_metadata(
+        &mut next,
+        session1,
+        "dev",
+        Some(3),
+        Some(tab1),
+        Some("work"),
+    );
+    next.sees(tab1, "FINDME_TOKEN");
+    // Session2 still holds moved tab2.
+    let Answer::SessionList { sessions } = next.ask(Question::SessionList) else {
+        panic!("SessionList failed");
+    };
+    let s2 = sessions
+        .iter()
+        .find(|s| s.session == session2)
+        .expect("session2 present");
+    assert_eq!(s2.tabs.len(), 1);
+    assert_eq!(s2.tabs[0].terminal, tab2);
+}
+
+fn expect_reattached_metadata(
+    client: &mut Client,
+    target: SessionId,
+    expected_name: &str,
+    expected_color: Option<u8>,
+    expected_tab: Option<TerminalId>,
+    expected_profile: Option<&str>,
+) {
+    let (mut saw_name, mut saw_color, mut saw_remembered) = (false, false, false);
+    let deadline = Instant::now() + PATIENCE;
+    while !(saw_name && saw_color && saw_remembered) {
+        assert!(
+            Instant::now() < deadline,
+            "missing state on reattach: name={saw_name} color={saw_color} remembered={saw_remembered}"
+        );
+        match client.next() {
+            Message::SessionNamed { session, name } if session == target => {
+                assert_eq!(name.as_deref(), Some(expected_name));
+                saw_name = true;
+            }
+            Message::SessionColored { session, color } if session == target => {
+                assert_eq!(color, expected_color);
+                saw_color = true;
+            }
+            Message::SessionRemembered {
+                session,
+                tab,
+                profile,
+            } if session == target => {
+                assert_eq!(tab, expected_tab);
+                assert_eq!(profile.as_deref(), expected_profile);
+                saw_remembered = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn empty_zero_tab_sessions_stay_out_of_session_list_and_close_cleanly() {
+    let server = Server::start();
+    let mut client = server.connect(NEWEST);
+    let Answer::Session { session: empty } = client.ask(Question::NewSession) else {
+        panic!("NewSession failed");
+    };
+    client.send(&Request::Attach { session: empty });
+    assert!(
+        matches!(client.next(), Message::Attached { session, tabs } if session == empty && tabs.is_empty())
+    );
+
+    // A 0-tab session must not appear as a blank entry in SessionList.
+    let Answer::SessionList { sessions } = client.ask(Question::SessionList) else {
+        panic!("SessionList failed");
+    };
+    assert!(
+        sessions.is_empty(),
+        "0-tab session leaked into SessionList: {sessions:?}"
+    );
+
+    // Request::CloseSession must remove an attached 0-tab session and notify its client.
+    client.send(&Request::CloseSession { session: empty });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "SessionClosed not received for empty session"
+        );
+        if matches!(client.next(), Message::SessionClosed { session } if session == empty) {
+            break;
+        }
+    }
+    let Answer::Sessions { sessions } = client.ask(Question::Sessions) else {
+        panic!("Sessions failed");
+    };
+    assert!(
+        sessions.is_empty(),
+        "empty session remained after CloseSession: {sessions:?}"
+    );
 }
