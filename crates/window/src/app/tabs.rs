@@ -320,7 +320,7 @@ impl App {
             return;
         }
         self.leave_session(session);
-        self.session_gone(session);
+        self.session_gone(session, true);
         if !self.sessions.is_empty() && self.chrome.sessions.is_none() {
             let id = self.server.ask(Question::Sessions);
             self.asked.insert(id, Asked::DetachedCount);
@@ -328,7 +328,7 @@ impl App {
     }
 
     /// Lets go of `session`'s tabs, which the window no longer shows.
-    pub(super) fn session_gone(&mut self, session: SessionId) {
+    pub(super) fn session_gone(&mut self, session: SessionId, keep_protected: bool) {
         let keys: Vec<(TerminalId, bool)> = self
             .tabs
             .iter()
@@ -337,7 +337,7 @@ impl App {
             .collect();
         for (key, protected) in keys {
             self.tab_closed(key);
-            if protected {
+            if keep_protected && protected {
                 self.protected_tabs.insert((session, key));
             }
         }

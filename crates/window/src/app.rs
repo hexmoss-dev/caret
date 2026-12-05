@@ -1182,7 +1182,7 @@ impl App {
             self.changed();
         }
         if self.sessions.contains(&session) {
-            self.session_gone(session);
+            self.session_gone(session, false);
         } else {
             let id = self.server.ask(Question::Sessions);
             self.asked.insert(id, Asked::DetachedCount);
@@ -1924,7 +1924,7 @@ impl App {
             Action::ZoomReset => self.zoom(None),
             Action::Fullscreen => self.ui.fullscreen(!self.chrome.fullscreen),
             // The file being watched, the window takes the change from there.
-            Action::TitleBar => config::write("title-bar", !self.config.title_bar),
+            Action::TitleBar => self.set_title_bar(!self.config.title_bar),
             Action::NewTab => self.new_tab(),
             Action::NewSession => self.new_session(),
             Action::Find => self.open_search(),

@@ -293,12 +293,7 @@ impl App {
                 }
                 self.changed();
             }
-            PrefMsg::TitleBar(on) => {
-                self.config.title_bar = on;
-                self.chrome.header_bar = on;
-                self.persist_setting("title-bar", on);
-                self.changed();
-            }
+            PrefMsg::TitleBar(on) => self.set_title_bar(on),
             PrefMsg::CursorShape(index) => {
                 let (shape, name) = match index {
                     1 => (CursorShape::Beam, "beam"),
@@ -466,10 +461,11 @@ impl App {
                     prefs.custom_command_error.clone_from(&error);
                 }
                 if error.is_none() {
-                    self.config.custom_command.clone_from(&text);
                     if trimmed.is_empty() {
+                        self.config.custom_command.clear();
                         self.remove_setting("custom-command");
                     } else {
+                        self.config.custom_command.clone_from(&text);
                         self.persist_setting("custom-command", text);
                     }
                 }
@@ -589,6 +585,13 @@ impl App {
         );
         self.return_to_preferences = Some(edit_profile);
         self.confirm(dialog, Confirm::ResetSettings(target));
+    }
+
+    pub(super) fn set_title_bar(&mut self, on: bool) {
+        self.config.title_bar = on;
+        self.chrome.header_bar = on;
+        self.persist_setting("title-bar", on);
+        self.changed();
     }
 
     fn persist_font(&mut self) {

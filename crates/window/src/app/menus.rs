@@ -678,8 +678,9 @@ impl App {
             if !self.sessions.contains(&session) {
                 continue;
             }
+            let closing_window = self.sessions == [session];
             self.detach_session(session);
-            if self.sessions.is_empty() {
+            if closing_window {
                 return;
             }
         }
