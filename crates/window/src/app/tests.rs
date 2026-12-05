@@ -4,7 +4,7 @@
 //! Runs with no Wayland compositor, no Vulkan device, and no physical display.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -72,6 +72,7 @@ impl Harness {
                     session_names: HashMap::new(),
                     session_colors: HashMap::new(),
                     session_counts: HashMap::new(),
+                    protected_tabs: BTreeSet::new(),
                     last_tabs: HashMap::new(),
                     popup: None,
                     arriving: None,
@@ -1687,7 +1688,7 @@ fn close_selected_gone_answer_opens_confirmation_without_quitting() {
     h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
     let _ = h.drain_requests();
 
-    h.with_app_mut(|app| app.close_selected_sessions(vec![SessionId(2), SessionId(3)]));
+    h.with_app_mut(|app| app.close_selected_sessions(vec![SessionId(2), SessionId(3)], 0));
     let (ask_id, _) = h.last_ask_id().expect("Programs asked");
     h.deliver(Message::Answer {
         id: ask_id,
@@ -1695,4 +1696,321 @@ fn close_selected_gone_answer_opens_confirmation_without_quitting() {
     });
     assert!(!h.driver.closed());
     assert!(h.driver.shows("Close Selected Sessions?"));
+}
+
+#[test]
+fn tab_protection_blocks_tab_pane_session_and_window_close_with_detach_only() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    let _ = h.drain_requests();
+
+    // Toggling protection sends ProtectTab and reflects in single-tab toolbar indicator.
+    h.driver.send(view::Message::Act(Action::ProtectTab));
+    assert!(h.drain_requests().contains(&Request::ProtectTab {
+        terminal: TerminalId(1),
+        protected: true,
+    }));
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(1),
+        protected: true,
+    });
+    assert!(h.with_app(|app| app.chrome.current_protected));
+    assert!(h.driver.shows("Unprotect Tab"));
+
+    // CloseTab, ClosePane, and CloseSession are blocked without sending close requests.
+    h.driver.send(view::Message::Act(Action::CloseTab));
+    h.driver.send(view::Message::Act(Action::ClosePane));
+    h.with_app_mut(|app| app.close_session(SessionId(1)));
+    let requests = h.drain_requests();
+    assert!(
+        requests.is_empty(),
+        "protected close sent requests: {requests:?}"
+    );
+
+    // Closing the window warns and offers only Cancel and Detach (no Close Window).
+    h.driver.send(view::Message::Close);
+    let asks = h.drain_requests();
+    for req in asks {
+        if let Request::Ask { id, question } = req {
+            let answer = match question {
+                Question::Busy { .. } => Answer::Busy { program: None },
+                Question::Sessions => Answer::Sessions {
+                    sessions: vec![SessionInfo {
+                        session: SessionId(1),
+                        tabs: vec![WireTab {
+                            terminal: TerminalId(1),
+                            title: "alpha".to_owned(),
+                            name: None,
+                        }],
+                        clients: 1,
+                    }],
+                },
+                other => panic!("unexpected question: {other:?}"),
+            };
+            h.deliver(Message::Answer { id, answer });
+        }
+    }
+    assert!(h.driver.shows("Protected Tab Open"));
+    assert!(h.driver.shows("Cancel"));
+    assert!(h.driver.shows("Detach"));
+    assert!(!h.driver.shows("Close Window"));
+    assert!(!h.driver.shows("Close All"));
+
+    // Cancel keeps the window open; opening again and pressing Detach detaches instead of closing.
+    h.driver.press("Cancel");
+    assert!(!h.driver.closed());
+    h.driver.send(view::Message::Close);
+    for req in h.drain_requests() {
+        if let Request::Ask { id, question } = req {
+            let answer = match question {
+                Question::Busy { .. } => Answer::Busy { program: None },
+                Question::Sessions => Answer::Sessions {
+                    sessions: vec![SessionInfo {
+                        session: SessionId(1),
+                        tabs: vec![WireTab {
+                            terminal: TerminalId(1),
+                            title: "alpha".to_owned(),
+                            name: None,
+                        }],
+                        clients: 1,
+                    }],
+                },
+                other => panic!("unexpected question: {other:?}"),
+            };
+            h.deliver(Message::Answer { id, answer });
+        }
+    }
+    h.driver.press("Detach");
+    let requests = h.drain_requests();
+    assert!(requests.contains(&Request::Detach {
+        session: SessionId(1),
+    }));
+    assert!(
+        !requests
+            .iter()
+            .any(|r| matches!(r, Request::CloseSession { .. }))
+    );
+    assert!(h.driver.closed());
+}
+
+#[test]
+fn sessions_dialog_marks_protected_sessions_and_skips_them_in_bulk_close() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    let _ = h.drain_requests();
+
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let asks = h.drain_requests();
+    let mut protected_id = None;
+    let mut list_id = None;
+    for req in asks {
+        match req {
+            Request::Ask {
+                id,
+                question: Question::ProtectedTabs,
+            } => protected_id = Some(id),
+            Request::Ask {
+                id,
+                question: Question::SessionList,
+            } => list_id = Some(id),
+            _ => {}
+        }
+    }
+    h.deliver(Message::Answer {
+        id: protected_id.expect("ProtectedTabs asked"),
+        answer: Answer::ProtectedTabs {
+            tabs: vec![(SessionId(2), TerminalId(2))],
+        },
+    });
+    h.deliver(Message::Answer {
+        id: list_id.expect("SessionList asked"),
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(0), 1, 1, "tab-a"),
+                session_entry(2, None, None, 0, 2, "bg-protected"),
+                session_entry(3, None, None, 0, 3, "bg-idle"),
+            ],
+        },
+    });
+    for req in h.drain_requests() {
+        if let Request::Ask {
+            id,
+            question: Question::ProgramNames { .. },
+        } = req
+        {
+            h.deliver(Message::Answer {
+                id,
+                answer: Answer::ProgramNames {
+                    programs: Vec::new(),
+                },
+            });
+        }
+    }
+
+    // Session 2 is marked Protected and excluded from Close Idle (only Session 3 is idle-closable).
+    assert!(h.driver.shows("Protected"));
+    assert!(h.driver.shows("Close 1 Idle"));
+    assert!(!h.driver.shows("Close 2 Idle"));
+
+    // Selecting both detached sessions skips the protected one in Close Selected confirmation.
+    h.driver.send(view::Message::SessionSelectStart);
+    h.driver.send(view::Message::SessionToggle(SessionId(2)));
+    h.driver.send(view::Message::SessionToggle(SessionId(3)));
+    assert!(h.driver.shows("Close Selected (1)"));
+    h.driver.press("Close Selected (1)");
+    let (ask_id, _) = h.last_ask_id().expect("Programs asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Programs { count: 0 },
+    });
+    assert!(h.driver.shows("Close Selected Sessions?"));
+    assert!(
+        h.driver
+            .shows("1 selected session will end. 1 protected session will stay open.")
+    );
+}
+
+#[test]
+fn sessions_dialog_search_is_hidden_by_default_and_opens_on_typing_and_shortcuts() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let asks = h.drain_requests();
+    for req in asks {
+        match req {
+            Request::Ask {
+                id,
+                question: Question::ProtectedTabs,
+            } => h.deliver(Message::Answer {
+                id,
+                answer: Answer::ProtectedTabs { tabs: Vec::new() },
+            }),
+            Request::Ask {
+                id,
+                question: Question::SessionList,
+            } => h.deliver(Message::Answer {
+                id,
+                answer: Answer::SessionList {
+                    sessions: vec![
+                        session_entry(1, Some("alpha"), Some(0), 1, 1, "tab-a"),
+                        session_entry(2, Some("beta"), Some(1), 0, 2, "tab-b"),
+                    ],
+                },
+            }),
+            _ => {}
+        }
+    }
+    let _ = h.drain_requests();
+
+    // Search bar is hidden by default when Sessions opens.
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| !s.search_open)));
+    assert!(!h.driver.shows("Filter sessions"));
+
+    // Default search shortcut (Action::Find / Ctrl+Shift+F) opens Sessions search, not terminal Find.
+    h.driver.send(view::Message::Act(Action::Find));
+    assert!(h.with_app(|app| app.chrome.search.is_none()));
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| s.search_open)));
+    assert!(h.driver.shows("Filter sessions"));
+
+    // Closing search hides the bar while keeping Sessions open.
+    h.driver.send(view::Message::SessionSearchClose);
+    assert!(h.with_app(|app| app.chrome.sessions.as_ref().is_some_and(|s| !s.search_open)));
+    assert!(!h.driver.shows("Filter sessions"));
+
+    // Typing opens search automatically, appends characters, and filters the list.
+    h.driver
+        .send(view::Message::SessionSearchType("b".to_owned()));
+    h.driver
+        .send(view::Message::SessionSearchType("e".to_owned()));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .sessions
+            .as_ref()
+            .is_some_and(|s| s.search_open && s.filter == "be")
+    }));
+    assert!(h.driver.shows("Filter sessions"));
+    assert!(h.driver.shows("beta"));
+    assert!(!h.driver.shows("Rename alpha"));
+
+    // Closing search clears the filter and restores all rows.
+    h.driver.send(view::Message::SessionSearchClose);
+    assert!(h.driver.shows("Rename alpha"));
+    assert!(h.driver.shows("beta"));
+}
+
+#[test]
+fn sessions_dialog_key_routes_typing_and_escape_without_stealing_space_or_modifiers() {
+    let key = |keysym, text: &str, modifiers: Held| Keystroke {
+        keysym,
+        plain: keysym,
+        latin_keysym: None,
+        keycode: 0,
+        text: text.to_owned(),
+        modifiers,
+        pressed: true,
+        repeat: false,
+    };
+    let none = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+
+    assert!(matches!(
+        view::sessions_dialog_key(&key(Keysym::b, "b", none), false, false, true),
+        Some(view::Message::SessionSearchType(ref s)) if s == "b"
+    ));
+    // Space, modifier combos, and navigation keys do not open search.
+    assert!(
+        view::sessions_dialog_key(&key(Keysym::space, " ", none), false, false, true).is_none()
+    );
+    assert!(view::sessions_dialog_key(&key(Keysym::f, "f", ctrl), false, false, true).is_none());
+    assert!(view::sessions_dialog_key(&key(Keysym::Down, "", none), false, false, true).is_none());
+    // Escape cancels selection first, then closes search, then lets the dialog close.
+    assert!(matches!(
+        view::sessions_dialog_key(&key(Keysym::Escape, "", none), true, false, false),
+        Some(view::Message::SessionSelectCancel)
+    ));
+    assert!(matches!(
+        view::sessions_dialog_key(&key(Keysym::Escape, "", none), false, true, true),
+        Some(view::Message::SessionSearchClose)
+    ));
+    assert!(
+        view::sessions_dialog_key(&key(Keysym::Escape, "", none), false, false, true).is_none()
+    );
+}
+
+#[test]
+fn detaching_or_moving_protected_tab_retains_protection_state() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "beta".to_owned(),
+            name: None,
+        }],
+    });
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(2),
+        protected: true,
+    });
+    let _ = h.drain_requests();
+
+    // Detaching session 2 keeps its protected status known so CloseSession stays blocked.
+    h.with_app_mut(|app| app.detach_session(SessionId(2)));
+    assert!(h.with_app(|app| app.session_is_protected(SessionId(2))));
+    let _ = h.drain_requests();
+    h.with_app_mut(|app| app.close_session(SessionId(2)));
+    assert!(h.drain_requests().is_empty());
+
+    // Moving a protected tab into a non-attached session tracks protection on the destination.
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(1),
+        protected: true,
+    });
+    h.with_app_mut(|app| app.move_tab_to(TerminalId(1), SessionId(3), 0));
+    assert!(h.with_app(|app| app.session_is_protected(SessionId(3))));
 }

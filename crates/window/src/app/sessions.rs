@@ -5,7 +5,7 @@ use caret_protocol::{Question, Request, SessionId, TerminalId};
 use gettextrs::gettext;
 
 use super::confirm::format_tab_pane_counts;
-use super::menus::{Choice, Item, Menu, destructive_item, item};
+use super::menus::{Choice, Item, Menu, destructive_item, item, protect_tab_item};
 use super::view::{SessionLabel, TabLabel};
 use super::{App, Asked};
 use crate::config::{Config, SessionClick};
@@ -84,11 +84,13 @@ impl App {
                 let mut pane_count = 0_u32;
                 let mut attention = false;
                 let mut busy = false;
+                let mut protected = false;
                 for tab in self.tabs.iter().filter(|tab| tab.session == session) {
                     tab_count += 1;
                     pane_count += u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
                     attention |= tab.attention;
                     busy |= tab.busy();
+                    protected |= tab.protected;
                 }
                 let shown = self
                     .session_tab(session)
@@ -102,12 +104,21 @@ impl App {
                     u32::try_from(tab_count).unwrap_or(u32::MAX),
                     pane_count,
                 );
-                let tooltip = format!("{} · {shown} ({counts})", self.session_label(session));
+                let tooltip = if protected {
+                    format!(
+                        "{} · {shown} ({counts} · {})",
+                        self.session_label(session),
+                        gettext("Protected")
+                    )
+                } else {
+                    format!("{} · {shown} ({counts})", self.session_label(session))
+                };
                 TabLabel {
                     title: format!("{short_tag} · {shown}"),
                     tooltip,
                     attention,
                     busy,
+                    protected,
                     session: Some(SessionLabel {
                         tabs: tab_count,
                         color: self.session_color(session),
@@ -271,6 +282,7 @@ impl App {
                     enabled: true,
                     dot: tab.attention.then_some(ACCENT),
                     checked: Some(tab.key) == shown,
+                    protected: tab.protected,
                     ..Item::default()
                 };
                 (item, Choice::ShowTab(tab.key))
@@ -278,13 +290,18 @@ impl App {
             .collect();
         let mut tab_actions = vec![item(&gettext("New Tab"), Choice::NewTabIn(session), true)];
         if let Some(key) = active_key {
+            let active_protected = self
+                .tab_of(key)
+                .is_some_and(|index| self.tabs[index].protected);
             tab_actions.push(item(&gettext("Rename Tab"), Choice::RenameTab(key), true));
+            tab_actions.push(protect_tab_item(key, active_protected));
             tab_actions.push(destructive_item(
                 &gettext("Close Tab"),
                 Choice::CloseTab(key),
-                true,
+                !active_protected,
             ));
         }
+        let session_protected = self.session_is_protected(session);
         vec![
             tabs,
             tab_actions,
@@ -303,7 +320,7 @@ impl App {
             vec![destructive_item(
                 &gettext("Close Session"),
                 Choice::CloseSession(session),
-                true,
+                !session_protected,
             )],
         ]
     }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: caret 0.3.3\n"
 "Report-Msgid-Bugs-To: https://github.com/sachesi/caret/issues\n"
-"POT-Creation-Date: 2026-12-05 17:34+0200\n"
+"POT-Creation-Date: 2026-12-05 18:10+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,15 +18,15 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: crates/window/src/app.rs:425
+#: crates/window/src/app.rs:435
 msgid "Terminal multiplexer for Wayland"
 msgstr ""
 
-#: crates/window/src/app.rs:886
+#: crates/window/src/app.rs:897
 msgid "This terminal could not run its program"
 msgstr ""
 
-#: crates/window/src/app.rs:1179
+#: crates/window/src/app.rs:1218
 #, rust-format
 msgid "The settings file cannot be read and is not used: {why}"
 msgstr ""
@@ -43,248 +43,283 @@ msgstr ""
 msgid "The text is too long to paste"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:273 crates/window/src/app/menus.rs:315
-#: crates/window/src/app/sessions.rs:281
+#: crates/window/src/app/confirm.rs:279 crates/window/src/app/menus.rs:339
+#: crates/window/src/app/sessions.rs:296
 msgid "Rename Tab"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:274
+#: crates/window/src/app/confirm.rs:280
 msgid "Without a name, the tab shows the program’s title."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:275 crates/window/src/app/confirm.rs:297
-#: crates/window/src/app/confirm.rs:338 crates/window/src/app/confirm.rs:403
-#: crates/window/src/app/confirm.rs:456 crates/window/src/app/confirm.rs:551
-#: crates/window/src/app/confirm.rs:571 crates/window/src/app/confirm.rs:631
-#: crates/window/src/app/confirm.rs:666 crates/window/src/app/confirm.rs:790
-#: crates/window/src/app/confirm.rs:806
+#: crates/window/src/app/confirm.rs:281 crates/window/src/app/confirm.rs:303
+#: crates/window/src/app/confirm.rs:351 crates/window/src/app/confirm.rs:444
+#: crates/window/src/app/confirm.rs:498 crates/window/src/app/confirm.rs:615
+#: crates/window/src/app/confirm.rs:635 crates/window/src/app/confirm.rs:707
+#: crates/window/src/app/confirm.rs:742 crates/window/src/app/confirm.rs:848
+#: crates/window/src/app/confirm.rs:891 crates/window/src/app/confirm.rs:907
 #: crates/window/src/app/preferences.rs:588
 #: crates/window/src/app/presets.rs:227
 msgid "Cancel"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:275 crates/window/src/app/confirm.rs:297
+#: crates/window/src/app/confirm.rs:281 crates/window/src/app/confirm.rs:303
 msgid "Rename"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:278 crates/window/src/app/confirm.rs:300
-#: crates/window/src/app/presets.rs:230 crates/window/src/app/view.rs:850
+#: crates/window/src/app/confirm.rs:284 crates/window/src/app/confirm.rs:306
+#: crates/window/src/app/presets.rs:230 crates/window/src/app/view.rs:900
 msgid "Name"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:286
+#: crates/window/src/app/confirm.rs:292
 msgid "Naming sessions needs a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:295 crates/window/src/app/menus.rs:169
-#: crates/window/src/app/sessions.rs:293
+#: crates/window/src/app/confirm.rs:301 crates/window/src/app/menus.rs:193
+#: crates/window/src/app/sessions.rs:310
 msgid "Rename Session"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:296
+#: crates/window/src/app/confirm.rs:302
 msgid "Without a name, the session is known by its number."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:301 crates/window/src/app/tabs.rs:244
-#: crates/window/src/text.rs:1006
+#: crates/window/src/app/confirm.rs:307 crates/window/src/app/tabs.rs:249
+#: crates/window/src/text.rs:1030
 #, rust-format
 msgid "Session {number}"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:339 crates/window/src/app/confirm.rs:667
-#: crates/window/src/app/sessions.rs:304
+#: crates/window/src/app/confirm.rs:329
+msgid "This session has a protected tab. Unprotect it before closing."
+msgstr ""
+
+#: crates/window/src/app/confirm.rs:352 crates/window/src/app/confirm.rs:743
+#: crates/window/src/app/sessions.rs:321
 msgid "Close Session"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:340
+#: crates/window/src/app/confirm.rs:353
 #, rust-format
 msgid "Close “{session}”?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:343 crates/window/src/app/confirm.rs:669
-#: crates/window/src/app/confirm.rs:791 crates/window/src/app/view.rs:1186
-#: crates/window/src/app/view.rs:1188
+#: crates/window/src/app/confirm.rs:356 crates/window/src/app/confirm.rs:745
+#: crates/window/src/app/confirm.rs:848 crates/window/src/app/confirm.rs:892
+#: crates/window/src/app/view.rs:1320 crates/window/src/app/view.rs:1322
 msgid "Detach"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:383
+#: crates/window/src/app/confirm.rs:395
+msgid "Protected sessions cannot be closed. Unprotect their tabs first."
+msgstr ""
+
+#: crates/window/src/app/confirm.rs:435
 #, rust-format
 msgid "{count} detached session will end."
 msgid_plural "{count} detached sessions will end."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:391 crates/window/src/app/confirm.rs:444
-#: crates/window/src/app/confirm.rs:907
-#, rust-format
-msgid "{count} program in them will be stopped."
-msgid_plural "{count} programs in them will be stopped."
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/window/src/app/confirm.rs:401
+#: crates/window/src/app/confirm.rs:442
 msgid "Close All Detached?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:403 crates/window/src/app/confirm.rs:786
+#: crates/window/src/app/confirm.rs:444 crates/window/src/app/confirm.rs:887
 msgid "Close All"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:436
+#: crates/window/src/app/confirm.rs:489
 #, rust-format
 msgid "{count} selected session will end."
 msgid_plural "{count} selected sessions will end."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:454
+#: crates/window/src/app/confirm.rs:496
 msgid "Close Selected Sessions?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:456 crates/window/src/app/view.rs:1193
+#: crates/window/src/app/confirm.rs:498 crates/window/src/app/view.rs:1327
 msgid "Close Selected"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:549 crates/window/src/app/confirm.rs:569
-#: crates/window/src/app/confirm.rs:624
+#: crates/window/src/app/confirm.rs:543 crates/window/src/app/confirm.rs:656
+msgid "This tab is protected. Unprotect it before closing."
+msgstr ""
+
+#: crates/window/src/app/confirm.rs:613 crates/window/src/app/confirm.rs:633
+#: crates/window/src/app/confirm.rs:700
 msgid "Close Tab?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:551 crates/window/src/app/confirm.rs:571
-#: crates/window/src/app/confirm.rs:624 crates/window/src/app/menus.rs:325
-#: crates/window/src/app/sessions.rs:283
-#: crates/window/src/app/shortcut_list.rs:137
+#: crates/window/src/app/confirm.rs:615 crates/window/src/app/confirm.rs:635
+#: crates/window/src/app/confirm.rs:700 crates/window/src/app/menus.rs:348
+#: crates/window/src/app/sessions.rs:299
+#: crates/window/src/app/shortcut_list.rs:138
 msgid "Close Tab"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:563
+#: crates/window/src/app/confirm.rs:627
 #, rust-format
 msgid "{count} pane in this tab will be closed."
 msgid_plural "{count} panes in this tab will be closed."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:626 crates/window/src/app/menus.rs:247
-#: crates/window/src/app/shortcut_list.rs:150
+#: crates/window/src/app/confirm.rs:702 crates/window/src/app/menus.rs:268
+#: crates/window/src/app/shortcut_list.rs:152
 msgid "Close Pane"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:626
+#: crates/window/src/app/confirm.rs:702
 msgid "Close Pane?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:654
+#: crates/window/src/app/confirm.rs:730
 #, rust-format
 msgid ""
 "“{program}” is still running, and the session “{session}” will end with its "
 "last tab."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:658
+#: crates/window/src/app/confirm.rs:734
 #, rust-format
 msgid ""
 "A program is still running, and the session “{session}” will end with its "
 "last tab."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:662
+#: crates/window/src/app/confirm.rs:738
 #, rust-format
 msgid "The session “{session}” will end with its last tab."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:668
+#: crates/window/src/app/confirm.rs:744
 msgid "Close Session?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:788
-#: crates/window/src/app/shortcut_list.rs:134
+#: crates/window/src/app/confirm.rs:837
+msgid "Protected Tab Open"
+msgid_plural "Protected Tabs Open"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/window/src/app/confirm.rs:843
+#, rust-format
+msgid ""
+"{count} protected tab prevents closing this window. Detach to keep it "
+"running, or unprotect the tab first."
+msgid_plural ""
+"{count} protected tabs prevent closing this window. Detach to keep them "
+"running, or unprotect the tabs first."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/window/src/app/confirm.rs:889
+#: crates/window/src/app/shortcut_list.rs:135
 msgid "Close Window"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:792
+#: crates/window/src/app/confirm.rs:893
 msgid "Close Window?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:802
+#: crates/window/src/app/confirm.rs:903
 msgid "Paste Several Lines?"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:804
+#: crates/window/src/app/confirm.rs:905
 msgid ""
 "The program here does not mark pasted text, so each line runs as if typed "
 "and entered."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:806 crates/window/src/app/menus.rs:213
-#: crates/window/src/app/shortcut_list.rs:181
+#: crates/window/src/app/confirm.rs:907 crates/window/src/app/menus.rs:236
+#: crates/window/src/app/shortcut_list.rs:183
 msgid "Paste"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:821
+#: crates/window/src/app/confirm.rs:922
 #, rust-format
 msgid ""
 "“{session}” ({summary}) is running {programs}. Closing it will stop them."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:829
+#: crates/window/src/app/confirm.rs:930
 #, rust-format
 msgid "“{session}” is running {programs}. Closing it will stop them."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:836
+#: crates/window/src/app/confirm.rs:937
 #, rust-format
 msgid "“{session}” ({summary}) has no running programs and will be closed."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:840
+#: crates/window/src/app/confirm.rs:941
 #, rust-format
 msgid "“{session}” has no running programs and will be closed."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:844
+#: crates/window/src/app/confirm.rs:945
 #, rust-format
 msgid "The programs in “{session}” ({summary}) will be stopped."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:848
+#: crates/window/src/app/confirm.rs:949
 #, rust-format
 msgid "The programs in the tabs of “{session}” will be stopped."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:867 crates/window/src/app/confirm.rs:901
+#: crates/window/src/app/confirm.rs:961 crates/window/src/app/confirm.rs:1036
+#, rust-format
+msgid "{count} program in them will be stopped."
+msgid_plural "{count} programs in them will be stopped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/window/src/app/confirm.rs:972
+#, rust-format
+msgid "{count} protected session will stay open."
+msgid_plural "{count} protected sessions will stay open."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/window/src/app/confirm.rs:996 crates/window/src/app/confirm.rs:1030
 #, rust-format
 msgid "{count} session will end with this window."
 msgid_plural "{count} sessions will end with this window."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:875 crates/window/src/app/confirm.rs:916
+#: crates/window/src/app/confirm.rs:1004 crates/window/src/app/confirm.rs:1045
 #, rust-format
 msgid "The session “{session}” will end with this window."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:881
+#: crates/window/src/app/confirm.rs:1010
 #, rust-format
 msgid "{count} tab in this window will be closed."
 msgid_plural "{count} tabs in this window will be closed."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:889
+#: crates/window/src/app/confirm.rs:1018
 #, rust-format
 msgid "{count} pane in this window will be closed."
 msgid_plural "{count} panes in this window will be closed."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:920
+#: crates/window/src/app/confirm.rs:1049
 #, rust-format
 msgid "A program running in it will be stopped."
 msgid_plural "{count} programs running in it will be stopped."
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:928
+#: crates/window/src/app/confirm.rs:1057
 #, rust-format
 msgid "A program is still running in this window and will be stopped."
 msgid_plural ""
@@ -292,44 +327,44 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:938
+#: crates/window/src/app/confirm.rs:1067
 #, rust-format
 msgid "{count} tab"
 msgid_plural "{count} tabs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:947 crates/window/src/app/tabs.rs:987
+#: crates/window/src/app/confirm.rs:1076 crates/window/src/app/tabs.rs:1076
 #, rust-format
 msgid "{count} pane"
 msgid_plural "{count} panes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/confirm.rs:953
+#: crates/window/src/app/confirm.rs:1082
 #, rust-format
 msgid "{tabs}, {panes}"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:968
+#: crates/window/src/app/confirm.rs:1097
 #, rust-format
 msgid "{programs} and {more} more"
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:978
+#: crates/window/src/app/confirm.rs:1107
 msgid "A program is still running in this tab and will be stopped."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:979
+#: crates/window/src/app/confirm.rs:1108
 msgid "A program is still running in this pane and will be stopped."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:981
+#: crates/window/src/app/confirm.rs:1110
 #, rust-format
 msgid "“{program}” is still running in this tab and will be stopped."
 msgstr ""
 
-#: crates/window/src/app/confirm.rs:985
+#: crates/window/src/app/confirm.rs:1114
 #, rust-format
 msgid "“{program}” is still running in this pane and will be stopped."
 msgstr ""
@@ -344,150 +379,159 @@ msgstr ""
 msgid "Moving panes needs a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:139 crates/window/src/app/menus.rs:231
-#: crates/window/src/app/shortcut_list.rs:133
+#: crates/window/src/app/menus.rs:131 crates/window/src/app/view.rs:434
+msgid "Unprotect Tab"
+msgstr ""
+
+#: crates/window/src/app/menus.rs:133
+#: crates/window/src/app/shortcut_list.rs:139
+msgid "Protect Tab"
+msgstr ""
+
+#: crates/window/src/app/menus.rs:158 crates/window/src/app/menus.rs:254
+#: crates/window/src/app/shortcut_list.rs:134
 #: data/io.github.sachesi.caret.desktop:17
 msgid "New Window"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:140 crates/window/src/app/menus.rs:233
-#: crates/window/src/app/sessions.rs:279
-#: crates/window/src/app/shortcut_list.rs:135 crates/window/src/app/view.rs:354
+#: crates/window/src/app/menus.rs:159 crates/window/src/app/menus.rs:256
+#: crates/window/src/app/sessions.rs:291
+#: crates/window/src/app/shortcut_list.rs:136 crates/window/src/app/view.rs:366
 msgid "New Tab"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:141 crates/window/src/app/menus.rs:299
-#: crates/window/src/app/menus.rs:789
-#: crates/window/src/app/shortcut_list.rs:136
-#: crates/window/src/app/view.rs:1227
+#: crates/window/src/app/menus.rs:160 crates/window/src/app/menus.rs:320
+#: crates/window/src/app/menus.rs:875
+#: crates/window/src/app/shortcut_list.rs:137
+#: crates/window/src/app/view.rs:1362
 msgid "New Session"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:146
+#: crates/window/src/app/menus.rs:165
 #, rust-format
 msgid "New “{profile}” Window"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:157 crates/window/src/app/sessions.rs:298
+#: crates/window/src/app/menus.rs:180 crates/window/src/app/sessions.rs:315
 msgid "Detach Session"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:162
+#: crates/window/src/app/menus.rs:185
 msgid "Detach Window"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:163 crates/window/src/app/menus.rs:254
-#: crates/window/src/app/shortcut_list.rs:141
+#: crates/window/src/app/menus.rs:186 crates/window/src/app/menus.rs:275
+#: crates/window/src/app/shortcut_list.rs:143
 msgid "Full Screen"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:167 crates/window/src/app/preferences.rs:612
+#: crates/window/src/app/menus.rs:188 crates/window/src/app/preferences.rs:612
 #: crates/window/src/app/preferences.rs:923
-#: crates/window/src/app/shortcut_list.rs:168
-#: crates/window/src/app/shortcut_list.rs:170 crates/window/src/app/view.rs:397
-#: crates/window/src/app/view.rs:952
+#: crates/window/src/app/shortcut_list.rs:170
+#: crates/window/src/app/shortcut_list.rs:172 crates/window/src/app/view.rs:412
+#: crates/window/src/app/view.rs:1016
 msgid "Sessions"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:179 crates/window/src/app/preferences.rs:608
-#: crates/window/src/app/shortcut_list.rs:197
+#: crates/window/src/app/menus.rs:202 crates/window/src/app/preferences.rs:608
+#: crates/window/src/app/shortcut_list.rs:199
 msgid "Preferences"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:189
-#: crates/window/src/app/shortcut_list.rs:198
+#: crates/window/src/app/menus.rs:212
+#: crates/window/src/app/shortcut_list.rs:200
 msgid "Keyboard Shortcuts"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:190
+#: crates/window/src/app/menus.rs:213
 msgid "About Caret"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:192 crates/window/src/app/menus.rs:262
-#: crates/window/src/app/view.rs:338
+#: crates/window/src/app/menus.rs:215 crates/window/src/app/menus.rs:283
+#: crates/window/src/app/view.rs:350
 msgid "Quit"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:212
-#: crates/window/src/app/shortcut_list.rs:180
+#: crates/window/src/app/menus.rs:235
+#: crates/window/src/app/shortcut_list.rs:182
 msgid "Copy"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:214
-#: crates/window/src/app/shortcut_list.rs:182
-#: crates/window/src/app/view.rs:1119 crates/window/src/app/view.rs:1422
+#: crates/window/src/app/menus.rs:237
+#: crates/window/src/app/shortcut_list.rs:184
+#: crates/window/src/app/view.rs:1247 crates/window/src/app/view.rs:1563
 msgid "Select All"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:216
-#: crates/window/src/app/shortcut_list.rs:183
+#: crates/window/src/app/menus.rs:239
+#: crates/window/src/app/shortcut_list.rs:185
 msgid "Deselect"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:223
+#: crates/window/src/app/menus.rs:246
 msgid "Open Link"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:224
+#: crates/window/src/app/menus.rs:247
 msgid "Copy Link Address"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:234
-#: crates/window/src/app/shortcut_list.rs:184 crates/window/src/app/view.rs:420
-#: crates/window/src/app/view.rs:663
+#: crates/window/src/app/menus.rs:257
+#: crates/window/src/app/shortcut_list.rs:186 crates/window/src/app/view.rs:444
+#: crates/window/src/app/view.rs:711
 msgid "Find"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:237
-#: crates/window/src/app/shortcut_list.rs:148
+#: crates/window/src/app/menus.rs:260
+#: crates/window/src/app/shortcut_list.rs:150
 msgid "Split Right"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:238
-#: crates/window/src/app/shortcut_list.rs:149
+#: crates/window/src/app/menus.rs:261
+#: crates/window/src/app/shortcut_list.rs:151
 msgid "Split Down"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:257 crates/window/src/app/preferences.rs:691
+#: crates/window/src/app/menus.rs:278 crates/window/src/app/preferences.rs:691
 msgid "Show Title Bar"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:261
+#: crates/window/src/app/menus.rs:282
 msgid "Main Menu"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:320
+#: crates/window/src/app/menus.rs:343
 msgid "Move to Session"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:472
+#: crates/window/src/app/menus.rs:502
 msgid "Listing sessions needs a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:639
+#: crates/window/src/app/menus.rs:723
 #, rust-format
 msgid "Closed {count} idle session"
 msgid_plural "Closed {count} idle sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/menus.rs:749
+#: crates/window/src/app/menus.rs:835
 msgid "New sessions need a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:777
+#: crates/window/src/app/menus.rs:863
 #, rust-format
 msgid "Show {session} · {title}"
 msgstr ""
 
-#: crates/window/src/app/menus.rs:809
+#: crates/window/src/app/menus.rs:895
 #, rust-format
 msgid "{count} detached session"
 msgid_plural "{count} detached sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/menus.rs:814 crates/window/src/notifications.rs:97
+#: crates/window/src/app/menus.rs:900 crates/window/src/notifications.rs:97
 msgid "Show"
 msgstr ""
 
@@ -539,7 +583,7 @@ msgid "Appearance"
 msgstr ""
 
 #: crates/window/src/app/preferences.rs:611
-#: crates/window/src/app/shortcut_list.rs:178
+#: crates/window/src/app/shortcut_list.rs:180
 #: data/io.github.sachesi.caret.desktop:3
 msgid "Terminal"
 msgstr ""
@@ -760,11 +804,11 @@ msgstr ""
 msgid "Switch to Session"
 msgstr ""
 
-#: crates/window/src/app/preferences.rs:916 crates/window/src/app/view.rs:1404
+#: crates/window/src/app/preferences.rs:916 crates/window/src/app/view.rs:1545
 msgid "Add to This Window"
 msgstr ""
 
-#: crates/window/src/app/preferences.rs:917 crates/window/src/app/view.rs:1400
+#: crates/window/src/app/preferences.rs:917 crates/window/src/app/view.rs:1541
 msgid "Replace Current Session"
 msgstr ""
 
@@ -805,7 +849,7 @@ msgid "Assign each session an accent colour on tabs and borders"
 msgstr ""
 
 #: crates/window/src/app/preferences.rs:975
-#: crates/window/src/app/shortcut_list.rs:146
+#: crates/window/src/app/shortcut_list.rs:148
 msgid "Panes"
 msgstr ""
 
@@ -922,7 +966,7 @@ msgid "Save Layout as Preset"
 msgstr ""
 
 #: crates/window/src/app/presets.rs:63
-#: crates/window/src/app/shortcut_list.rs:159
+#: crates/window/src/app/shortcut_list.rs:161
 msgid "Presets"
 msgstr ""
 
@@ -1010,316 +1054,334 @@ msgstr ""
 msgid "Slate"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:131
+#: crates/window/src/app/sessions.rs:111 crates/window/src/app/tabs.rs:1082
+#: crates/window/src/app/tabs.rs:1087 crates/window/src/app/view.rs:971
+#: crates/window/src/app/view.rs:1387
+msgid "Protected"
+msgstr ""
+
+#: crates/window/src/app/shortcut_list.rs:132
 msgid "Windows and Tabs"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:138
+#: crates/window/src/app/shortcut_list.rs:140
 msgid "Next Tab"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:139
+#: crates/window/src/app/shortcut_list.rs:141
 msgid "Previous Tab"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:140
+#: crates/window/src/app/shortcut_list.rs:142
 msgid "Switch to Tab 1 to 9"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:142
+#: crates/window/src/app/shortcut_list.rs:144
 msgid "Toggle Title Bar"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:151
+#: crates/window/src/app/shortcut_list.rs:153
 msgid "Focus Pane Left"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:152
+#: crates/window/src/app/shortcut_list.rs:154
 msgid "Focus Pane Right"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:153
+#: crates/window/src/app/shortcut_list.rs:155
 msgid "Focus Pane Above"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:154
+#: crates/window/src/app/shortcut_list.rs:156
 msgid "Focus Pane Below"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:155
+#: crates/window/src/app/shortcut_list.rs:157
 msgid "Move and Resize Panes"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:171
+#: crates/window/src/app/shortcut_list.rs:173
 msgid "Session Tabs"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:172
+#: crates/window/src/app/shortcut_list.rs:174
 msgid "Next Session"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:173
+#: crates/window/src/app/shortcut_list.rs:175
 msgid "Previous Session"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:174
+#: crates/window/src/app/shortcut_list.rs:176
 msgid "Switch to Session 1 to 9"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:185
+#: crates/window/src/app/shortcut_list.rs:187
 msgid "Zoom In"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:186
+#: crates/window/src/app/shortcut_list.rs:188
 msgid "Zoom Out"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:187
+#: crates/window/src/app/shortcut_list.rs:189
 msgid "Original Size"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:188
+#: crates/window/src/app/shortcut_list.rs:190
 msgid "Scroll Page Up"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:189
+#: crates/window/src/app/shortcut_list.rs:191
 msgid "Scroll Page Down"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:190
+#: crates/window/src/app/shortcut_list.rs:192
 msgid "Previous Prompt"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:191
+#: crates/window/src/app/shortcut_list.rs:193
 msgid "Next Prompt"
 msgstr ""
 
-#: crates/window/src/app/shortcut_list.rs:195
+#: crates/window/src/app/shortcut_list.rs:197
 msgid "General"
 msgstr ""
 
-#: crates/window/src/app/tabs.rs:251
+#: crates/window/src/app/tabs.rs:256
 msgid "Showing sessions together needs a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/tabs.rs:779
+#: crates/window/src/app/tabs.rs:612
+msgid "Protecting tabs needs a newer terminal server"
+msgstr ""
+
+#: crates/window/src/app/tabs.rs:865
 msgid "Splitting needs a newer terminal server"
 msgstr ""
 
-#: crates/window/src/app/tabs.rs:787
+#: crates/window/src/app/tabs.rs:873
 msgid "This tab cannot be split any further"
 msgstr ""
 
-#: crates/window/src/app/view.rs:391
+#: crates/window/src/app/view.rs:406
 #, rust-format
 msgid "Sessions ({count} detached)"
 msgid_plural "Sessions ({count} detached)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/view.rs:649
+#: crates/window/src/app/view.rs:697
 msgid "Find Previous"
 msgstr ""
 
-#: crates/window/src/app/view.rs:654
+#: crates/window/src/app/view.rs:702
 msgid "Find Next"
 msgstr ""
 
-#: crates/window/src/app/view.rs:659
+#: crates/window/src/app/view.rs:707
 msgid "Close Find"
 msgstr ""
 
-#: crates/window/src/app/view.rs:666 crates/window/src/app/view.rs:667
+#: crates/window/src/app/view.rs:714 crates/window/src/app/view.rs:715
 msgid "No matches"
 msgstr ""
 
-#: crates/window/src/app/view.rs:886
+#: crates/window/src/app/view.rs:936
 msgid "Colour"
 msgstr ""
 
-#: crates/window/src/app/view.rs:960
+#: crates/window/src/app/view.rs:1066
 msgid "Filter sessions"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1000
+#: crates/window/src/app/view.rs:1117
 msgid "In This Window"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1003
+#: crates/window/src/app/view.rs:1120
 msgid "In Other Windows"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1006
+#: crates/window/src/app/view.rs:1123
 msgid "Detached"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1023
+#: crates/window/src/app/view.rs:1145
 msgid "No Matching Sessions"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1025
+#: crates/window/src/app/view.rs:1147
 msgid "Try a different session name, tab title, or running program."
 msgstr ""
 
-#: crates/window/src/app/view.rs:1028
+#: crates/window/src/app/view.rs:1150
 msgid "Clear Filter"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1032
+#: crates/window/src/app/view.rs:1154
 msgid "No Active Sessions"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1033
+#: crates/window/src/app/view.rs:1155
 msgid "Start a new session to run programs in the background."
 msgstr ""
 
-#: crates/window/src/app/view.rs:1047
+#: crates/window/src/app/view.rs:1171
 #, rust-format
 msgid "Close {count} Idle"
 msgid_plural "Close {count} Idle"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/view.rs:1068
+#: crates/window/src/app/view.rs:1192
 msgid "Detached Session Actions"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1077
+#: crates/window/src/app/view.rs:1201
 msgid "Open All Detached"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1082
+#: crates/window/src/app/view.rs:1206
 msgid "Close All Detached"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1101
+#: crates/window/src/app/view.rs:1229
 msgid "Select Sessions"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1104
+#: crates/window/src/app/view.rs:1232
 #, rust-format
 msgid "{count} Selected"
 msgid_plural "{count} Selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/view.rs:1128
+#: crates/window/src/app/view.rs:1256
 msgid "Deselect All"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1136
+#: crates/window/src/app/view.rs:1264
 msgid "Done"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1196
+#: crates/window/src/app/view.rs:1330
 #, rust-format
 msgid "Close Selected ({count})"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1220 crates/window/src/app/view.rs:1418
+#: crates/window/src/app/view.rs:1355 crates/window/src/app/view.rs:1559
 msgid "Select"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1255
+#: crates/window/src/app/view.rs:1393
 msgid "Active"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1293
+#: crates/window/src/app/view.rs:1431
 #, rust-format
 msgid "{count} running"
 msgid_plural "{count} running"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/window/src/app/view.rs:1301
+#: crates/window/src/app/view.rs:1439
 msgid "Idle"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1312
+#: crates/window/src/app/view.rs:1450
 #, rust-format
 msgid "Rename {session}"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1323
+#: crates/window/src/app/view.rs:1461
 #, rust-format
 msgid "Detach {session}"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1334
+#: crates/window/src/app/view.rs:1470
+msgid "Protected tab prevents closing"
+msgstr ""
+
+#: crates/window/src/app/view.rs:1472
 #, rust-format
 msgid "Close {session}"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1344
+#: crates/window/src/app/view.rs:1485
 #, rust-format
 msgid "More Actions for {session}"
 msgstr ""
 
-#: crates/window/src/app/view.rs:1411
+#: crates/window/src/app/view.rs:1552
 msgid "Open in New Window"
 msgstr ""
 
-#: crates/window/src/text.rs:1044
+#: crates/window/src/text.rs:1068
 msgid "CONTROL"
 msgstr ""
 
-#: crates/window/src/text.rs:1046
+#: crates/window/src/text.rs:1070
 msgid "arrows"
 msgstr ""
 
-#: crates/window/src/text.rs:1046
+#: crates/window/src/text.rs:1070
 msgid "focus"
 msgstr ""
 
-#: crates/window/src/text.rs:1047
+#: crates/window/src/text.rs:1071
 msgid "shift"
 msgstr ""
 
-#: crates/window/src/text.rs:1047
+#: crates/window/src/text.rs:1071
 msgid "swap"
 msgstr ""
 
-#: crates/window/src/text.rs:1048
+#: crates/window/src/text.rs:1072
 msgid "ctrl"
 msgstr ""
 
-#: crates/window/src/text.rs:1048
+#: crates/window/src/text.rs:1072
 msgid "resize"
 msgstr ""
 
-#: crates/window/src/text.rs:1049
+#: crates/window/src/text.rs:1073
 msgid "tab"
 msgstr ""
 
-#: crates/window/src/text.rs:1050
+#: crates/window/src/text.rs:1074
 msgid "split"
 msgstr ""
 
-#: crates/window/src/text.rs:1051
+#: crates/window/src/text.rs:1075
 msgid "close"
 msgstr ""
 
-#: crates/window/src/text.rs:1052
+#: crates/window/src/text.rs:1076
+msgid "protect"
+msgstr ""
+
+#: crates/window/src/text.rs:1077
 msgid "zoom"
 msgstr ""
 
-#: crates/window/src/text.rs:1053
+#: crates/window/src/text.rs:1078
 msgid "to tab"
 msgstr ""
 
-#: crates/window/src/text.rs:1054
+#: crates/window/src/text.rs:1079
 msgid "detach"
 msgstr ""
 
-#: crates/window/src/text.rs:1055
+#: crates/window/src/text.rs:1080
 msgid "leave"
 msgstr ""
 
-#: crates/window/src/text.rs:1118
+#: crates/window/src/text.rs:1143
 msgid "zoomed"
 msgstr ""
 
-#: crates/window/src/text.rs:1120
+#: crates/window/src/text.rs:1145
 msgid "control"
 msgstr ""
 

@@ -3,7 +3,7 @@
 //! toolkit, which makes the rest of the window.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
@@ -114,9 +114,17 @@ enum Asked {
     /// The sessions, to refresh the toolbar detached indicator without showing a toast.
     DetachedCount,
     /// How many programs run in these detached sessions, to ask before closing them.
-    CloseDetached(Vec<SessionId>),
+    CloseDetached {
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    },
     /// How many programs run in these selected sessions, to ask before closing them.
-    CloseSelected(Vec<SessionId>),
+    CloseSelected {
+        sessions: Vec<SessionId>,
+        skipped_protected: u32,
+    },
+    /// The tabs protected from closing across every session.
+    ProtectedTabs,
     /// What programs run in this session, to show before closing it.
     CloseSession(SessionId),
     /// What programs run in this session, to display in the Sessions dialog.
@@ -223,6 +231,8 @@ pub(crate) struct App {
     session_colors: HashMap<SessionId, u8>,
     /// Last known `(tabs, panes)` counts for sessions listed by the server.
     session_counts: HashMap<SessionId, (u32, u32)>,
+    /// Tabs known to be protected from closing, across every session.
+    protected_tabs: BTreeSet<(SessionId, TerminalId)>,
     /// The key of each session's tab shown last, to show again when the session is.
     last_tabs: HashMap<SessionId, TerminalId>,
     /// The session whose tabs the menu open lists.
@@ -498,6 +508,7 @@ impl App {
                 session_names: HashMap::new(),
                 session_colors: HashMap::new(),
                 session_counts: HashMap::new(),
+                protected_tabs: BTreeSet::new(),
                 last_tabs: HashMap::new(),
                 popup: None,
                 arriving: None,
@@ -900,6 +911,10 @@ impl App {
                 self.command_finished(terminal, seconds, status);
             }
             Message::TabNamed { terminal, name } => self.tab_named(terminal, name),
+            Message::TabProtected {
+                terminal,
+                protected,
+            } => self.tab_protected(terminal, protected),
             Message::TabMoved {
                 session,
                 terminal,
@@ -1079,19 +1094,41 @@ impl App {
             (Some(Asked::SessionList), Answer::SessionList { sessions }) => {
                 self.sessions_menu(&sessions);
             }
-            (Some(Asked::CloseDetached(sessions)), answer) => {
-                let count = match answer {
-                    Answer::Programs { count } => Some(count),
-                    _ => None,
-                };
-                self.confirm_close_detached(sessions, count);
+            (Some(Asked::ProtectedTabs), Answer::ProtectedTabs { tabs }) => {
+                self.protected_tabs = tabs.into_iter().collect();
+                if let Some(mut sheet) = self.chrome.sessions.take() {
+                    for row in &mut sheet.rows {
+                        row.protected_tabs = self.session_protected_count(row.session);
+                    }
+                    self.chrome.sessions = Some(sheet);
+                    self.changed();
+                }
             }
-            (Some(Asked::CloseSelected(sessions)), answer) => {
+            (
+                Some(Asked::CloseDetached {
+                    sessions,
+                    skipped_protected,
+                }),
+                answer,
+            ) => {
                 let count = match answer {
                     Answer::Programs { count } => Some(count),
                     _ => None,
                 };
-                self.confirm_close_selected(sessions, count);
+                self.confirm_close_detached(sessions, skipped_protected, count);
+            }
+            (
+                Some(Asked::CloseSelected {
+                    sessions,
+                    skipped_protected,
+                }),
+                answer,
+            ) => {
+                let count = match answer {
+                    Answer::Programs { count } => Some(count),
+                    _ => None,
+                };
+                self.confirm_close_selected(sessions, skipped_protected, count);
             }
             (Some(Asked::CloseSession(session)), answer) => {
                 let programs = match &answer {
@@ -1113,6 +1150,7 @@ impl App {
                     | Asked::Tab(..)
                     | Asked::Arranged
                     | Asked::DetachedCount
+                    | Asked::ProtectedTabs
                     | Asked::SessionPrograms(_),
                 )
                 | None,
@@ -1128,6 +1166,7 @@ impl App {
     /// Drops `session` from an open Sessions dialog and detaches its tabs if shown here.
     fn session_closed(&mut self, session: SessionId) {
         self.session_counts.remove(&session);
+        self.protected_tabs.retain(|&(listed, _)| listed != session);
         let was_detached_row = self.chrome.sessions.as_ref().is_some_and(|sheet| {
             sheet.rows.iter().any(|row| {
                 row.session == session && row.placement == view::SessionPlacement::Detached
@@ -1297,7 +1336,7 @@ impl App {
         }
         .save();
         for session in self.sessions.clone() {
-            if detach || shown_elsewhere.contains(&session) {
+            if detach || shown_elsewhere.contains(&session) || self.session_is_protected(session) {
                 self.leave_session(session);
             } else {
                 self.server.send(&Request::CloseSession { session });
@@ -1890,6 +1929,7 @@ impl App {
             Action::NewSession => self.new_session(),
             Action::Find => self.open_search(),
             Action::CloseTab => self.close_tab(self.selected),
+            Action::ProtectTab => self.toggle_protect_tab(),
             Action::SplitRight => self.split(true),
             Action::SplitDown => self.split(false),
             Action::ClosePane => {

@@ -237,6 +237,9 @@ pub enum Question {
     ProgramNames {
         session: SessionId,
     },
+    /// Since version 7. The tabs protected from closing across every session: answered with
+    /// `ProtectedTabs`.
+    ProtectedTabs,
 }
 variants!(Question {
     0 => Sessions,
@@ -255,6 +258,7 @@ variants!(Question {
     13 => Foreground { terminal },
     14 => SessionOf { terminal },
     15 => ProgramNames { session },
+    16 => ProtectedTabs,
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +301,10 @@ pub enum Answer {
     ProgramNames {
         programs: Vec<String>,
     },
+    /// Since version 7. The sessions and keys of every tab currently protected from closing.
+    ProtectedTabs {
+        tabs: Vec<(SessionId, TerminalId)>,
+    },
 }
 variants!(Answer {
     0 => Sessions { sessions },
@@ -312,6 +320,7 @@ variants!(Answer {
     10 => SessionList { sessions },
     11 => Programs { count },
     12 => ProgramNames { programs },
+    13 => ProtectedTabs { tabs },
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,6 +504,12 @@ pub enum Request {
     DetachEveryone {
         session: SessionId,
     },
+    /// Since version 7. Marks the tab `terminal` is in as protected from closing, or clears
+    /// its protection.
+    ProtectTab {
+        terminal: TerminalId,
+        protected: bool,
+    },
 }
 variants!(Request {
     0 => Look { palette, options },
@@ -523,6 +538,7 @@ variants!(Request {
     23 => ColorSession { session, color },
     24 => RememberSession { session, tab, profile },
     25 => DetachEveryone { session },
+    26 => ProtectTab { terminal, protected },
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -636,6 +652,12 @@ pub enum Message {
         tab: Option<TerminalId>,
         profile: Option<String>,
     },
+    /// Since version 7. Whether the tab whose key is `terminal` is protected from closing;
+    /// sent after `Attached` for protected tabs and whenever a tab's protection changes.
+    TabProtected {
+        terminal: TerminalId,
+        protected: bool,
+    },
 }
 variants!(Message {
     0 => Answer { id, answer },
@@ -660,4 +682,5 @@ variants!(Message {
     19 => SessionColored { session, color },
     20 => SessionRemembered { session, tab, profile },
     21 => DetachSession { session },
+    22 => TabProtected { terminal, protected },
 });

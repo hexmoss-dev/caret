@@ -9,6 +9,10 @@ use super::{App, Asked};
 impl App {
     /// Opens the find bar, or gives its field the keys if it is open.
     pub(super) fn open_search(&mut self) {
+        if self.chrome.sessions.is_some() {
+            self.open_session_search();
+            return;
+        }
         if self.chrome.search.is_none() {
             self.chrome.search = Some(Search {
                 found: true,

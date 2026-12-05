@@ -235,6 +235,7 @@ struct TextTab {
     focused: TerminalId,
     title: String,
     name: Option<String>,
+    protected: bool,
 }
 
 struct Client {
@@ -535,6 +536,14 @@ impl Client {
                     tab.name = name;
                 }
             }
+            Message::TabProtected {
+                terminal,
+                protected,
+            } => {
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.key == terminal) {
+                    tab.protected = protected;
+                }
+            }
             Message::Layout { session, tab, root } if session == self.session => {
                 self.laid_out(tab, root);
             }
@@ -626,6 +635,7 @@ impl Client {
                 focused: tab.terminal,
                 title: tab.title,
                 name: tab.name,
+                protected: false,
             },
         );
     }
@@ -800,8 +810,18 @@ impl Client {
                 b'v' => self.split(true),
                 b's' => self.split(false),
                 b'x' => {
-                    if let Some(terminal) = self.focused() {
+                    if !self.tab().is_some_and(|tab| tab.protected)
+                        && let Some(terminal) = self.focused()
+                    {
                         self.send(&Request::ClosePane { terminal });
+                    }
+                }
+                b'P' => {
+                    if let Some(tab) = self.tab() {
+                        self.send(&Request::ProtectTab {
+                            terminal: tab.key,
+                            protected: !tab.protected,
+                        });
                     }
                 }
                 b'z' => {
@@ -995,7 +1015,11 @@ impl Client {
             .map(|(index, tab)| {
                 let title = tab.name.as_deref().unwrap_or(&tab.title);
                 let title = status::shortened(title, TAB_TITLE);
-                format!(" {} {title} ", index + 1)
+                if tab.protected {
+                    format!(" {} * {title} ", index + 1)
+                } else {
+                    format!(" {} {title} ", index + 1)
+                }
             })
             .collect()
     }
@@ -1049,6 +1073,7 @@ impl Client {
                 hint("n p", &gettext("tab")),
                 hint("v s", &gettext("split")),
                 hint("x", &gettext("close")),
+                hint("P", &gettext("protect")),
                 hint("z", &gettext("zoom")),
                 hint("t", &gettext("to tab")),
                 hint("d", &gettext("detach")),

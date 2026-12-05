@@ -23,6 +23,8 @@ pub enum Action {
     /// A session of its own, in this window.
     NewSession,
     CloseTab,
+    /// Protects the shown tab from closing, or clears its protection.
+    ProtectTab,
     SplitRight,
     SplitDown,
     ClosePane,
@@ -84,6 +86,7 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::NewTab, "new-tab", &["Ctrl+Shift+T"]),
     (Action::NewSession, "new-session", &["Ctrl+Shift+Alt+T"]),
     (Action::CloseTab, "close-tab", &[]),
+    (Action::ProtectTab, "protect-tab", &["Ctrl+Shift+P"]),
     (Action::SplitRight, "split-right", &["Ctrl+Shift+E"]),
     (Action::SplitDown, "split-down", &["Ctrl+Shift+O"]),
     (Action::ClosePane, "close-pane", &["Ctrl+Shift+W"]),

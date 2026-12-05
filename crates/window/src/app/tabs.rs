@@ -23,6 +23,9 @@ use crate::panes::{self, Direction, Placed, Rect};
 /// The first protocol version with split panes.
 const PANES: u16 = 2;
 
+/// The first protocol version with close protection on tabs.
+const PROTECT_TABS: u16 = 7;
+
 /// How long a command runs before its tab is marked, so that quick ones do not flicker.
 const MARKED_AFTER: Duration = Duration::from_secs(1);
 
@@ -72,6 +75,8 @@ pub struct Tab {
     pub attention: bool,
     /// The focused pane takes the whole tab, the others hidden.
     pub zoomed: bool,
+    /// The tab (and its session) cannot be closed until protection is cleared.
+    pub protected: bool,
 }
 
 impl Tab {
@@ -316,14 +321,17 @@ impl App {
 
     /// Lets go of `session`'s tabs, which the window no longer shows.
     pub(super) fn session_gone(&mut self, session: SessionId) {
-        let keys: Vec<TerminalId> = self
+        let keys: Vec<(TerminalId, bool)> = self
             .tabs
             .iter()
             .filter(|tab| tab.session == session)
-            .map(|tab| tab.key)
+            .map(|tab| (tab.key, tab.protected))
             .collect();
-        for key in keys {
+        for (key, protected) in keys {
             self.tab_closed(key);
+            if protected {
+                self.protected_tabs.insert((session, key));
+            }
         }
         self.sessions.retain(|&shown| shown != session);
         self.session_names.remove(&session);
@@ -352,6 +360,7 @@ impl App {
                 name: tab.name,
                 attention: false,
                 zoomed: false,
+                protected: false,
             },
         );
         self.resize_panes(index);
@@ -367,6 +376,7 @@ impl App {
             return;
         };
         let closed = self.tabs.remove(index);
+        self.protected_tabs.remove(&(closed.session, closed.key));
         for pane in closed.panes.keys() {
             self.forget_confirming(*pane);
         }
@@ -543,13 +553,22 @@ impl App {
         }
         // The server tells only the other clients of a tab moved between sessions.
         if !self.sessions.contains(&session) {
+            let (key, protected) = (self.tabs[from].key, self.tabs[from].protected);
             self.tab_closed(terminal);
+            if protected {
+                self.protected_tabs.insert((session, key));
+            }
             self.retitle();
             return;
         }
         let shown = self.tabs.get(self.selected).map(|tab| tab.key);
         let mut tab = self.tabs.remove(from);
+        let old_session = tab.session;
         tab.session = session;
+        if tab.protected {
+            self.protected_tabs.remove(&(old_session, tab.key));
+            self.protected_tabs.insert((session, tab.key));
+        }
         let (start, count) = self.group(session);
         self.tabs.insert(start + index.min(count), tab);
         if let Some(index) = shown.and_then(|shown| self.tab_of(shown)) {
@@ -563,6 +582,73 @@ impl App {
             self.tabs[index].name = name;
             self.retitle();
         }
+    }
+
+    pub(super) fn tab_protected(&mut self, terminal: TerminalId, protected: bool) {
+        if let Some(index) = self.tab_of(terminal) {
+            let tab = &mut self.tabs[index];
+            tab.protected = protected;
+            let (session, key) = (tab.session, tab.key);
+            if protected {
+                self.protected_tabs.insert((session, key));
+                self.cancel_protected_close(key);
+            } else {
+                self.protected_tabs.remove(&(session, key));
+            }
+            let count = self.session_protected_count(session);
+            if let Some(sheet) = &mut self.chrome.sessions
+                && let Some(row) = sheet.rows.iter_mut().find(|row| row.session == session)
+            {
+                row.protected_tabs = count;
+                self.changed();
+            }
+            self.retitle();
+        }
+    }
+
+    /// Sets or clears close protection on the tab `terminal` names.
+    pub(super) fn protect_tab(&mut self, terminal: TerminalId, protected: bool) {
+        if self.server.version < PROTECT_TABS {
+            self.toast(gettext("Protecting tabs needs a newer terminal server"));
+            return;
+        }
+        self.server.send(&Request::ProtectTab {
+            terminal,
+            protected,
+        });
+    }
+
+    /// Toggles close protection on the currently shown tab.
+    pub(super) fn toggle_protect_tab(&mut self) {
+        if let Some(tab) = self.tabs.get(self.selected) {
+            self.protect_tab(tab.key, !tab.protected);
+        }
+    }
+
+    /// How many protected tabs `session` has, using live tab state while attached.
+    pub(super) fn session_protected_count(&self, session: SessionId) -> u32 {
+        if self.sessions.contains(&session) {
+            u32::try_from(
+                self.tabs
+                    .iter()
+                    .filter(|tab| tab.session == session && tab.protected)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+        } else {
+            u32::try_from(
+                self.protected_tabs
+                    .iter()
+                    .filter(|&&(listed, _)| listed == session)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+        }
+    }
+
+    /// Whether `session` has at least one protected tab and therefore cannot be closed.
+    pub(super) fn session_is_protected(&self, session: SessionId) -> bool {
+        self.session_protected_count(session) > 0
     }
 
     /// Marks `terminal`'s tab once the command started in it has run a while, unless
@@ -958,13 +1044,16 @@ impl App {
                 None => (tab.label().to_owned(), Some(tab.label().to_owned()), None),
             },
         };
+        let current_protected = shown.is_some_and(|tab| tab.protected);
         if title != self.chrome.title
             || page_title != self.chrome.page_title
             || page_subtitle != self.chrome.page_subtitle
+            || current_protected != self.chrome.current_protected
         {
             self.chrome.title = title;
             self.chrome.page_title = page_title;
             self.chrome.page_subtitle = page_subtitle;
+            self.chrome.current_protected = current_protected;
             self.changed();
         }
         let (labels, selected) = if self.grouped() {
@@ -989,7 +1078,13 @@ impl App {
                             panes,
                             &[("count", &panes.to_string())],
                         );
-                        format!("{title} ({pane_text})")
+                        if tab.protected {
+                            format!("{title} ({pane_text} · {})", gettext("Protected"))
+                        } else {
+                            format!("{title} ({pane_text})")
+                        }
+                    } else if tab.protected {
+                        format!("{title} · {}", gettext("Protected"))
                     } else {
                         title.clone()
                     };
@@ -998,6 +1093,7 @@ impl App {
                         tooltip,
                         attention: tab.attention,
                         busy: tab.busy(),
+                        protected: tab.protected,
                         session: None,
                     }
                 })

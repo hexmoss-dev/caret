@@ -488,3 +488,32 @@ fn the_wheel_scrolls_the_history_and_a_key_brings_it_back() {
     shown.sees("100");
     shown.detach();
 }
+
+#[test]
+fn protected_tab_blocks_cli_close_and_control_mode_close_until_unprotected() {
+    let sandbox = Sandbox::new();
+    let session = sandbox.new_session(&["sh", "-c", "echo guarded; exec cat"]);
+    let mut shown = sandbox.show(&session);
+    shown.sees("guarded");
+
+    // Protect the tab from control mode (P).
+    shown.type_keys(CONTROL_MODE);
+    shown.sees("CONTROL");
+    shown.type_keys(b"P");
+    sandbox.eventually(|listed| listed.contains("protected"));
+    let json = sandbox.says(&["session", "--json"]);
+    assert!(json.contains(r#""protected":true"#), "{json}");
+
+    // Closing via CLI (even with --force) and via control mode x both refuse.
+    sandbox.fails(&["session", "close", "--force", &session], 1, "protected");
+    shown.type_keys(b"x");
+    assert!(sandbox.says(&["session"]).contains("protected"));
+
+    // Unprotect via P, detach, and close succeeds.
+    shown.type_keys(b"P");
+    sandbox.eventually(|listed| !listed.contains("protected") && listed.contains("1 tab"));
+    shown.type_keys(b"d");
+    assert!(shown.ended().success());
+    sandbox.says(&["session", "close", "--force", &session]);
+    assert_eq!(sandbox.says(&["session"]), "");
+}
