@@ -333,12 +333,7 @@ impl App {
         self.popup = None;
         if self.chrome.menu.take().is_some() {
             self.changed();
-            if self.chrome.dialog.is_none()
-                && self.chrome.sessions.is_none()
-                && self.chrome.search.is_none()
-            {
-                self.ui.focus("terminal");
-            }
+            self.focus_terminal_if_clear();
         }
     }
 
@@ -348,33 +343,9 @@ impl App {
         let at = self.chrome.menu.as_ref().map(|menu| menu.at);
         let from_sessions = self.chrome.sessions.is_some();
         self.close_menu();
-        match choice {
-            Choice::SelectSession(session) => {
-                self.select_session_row(session);
-                return;
-            }
-            Choice::SelectAllSessions => {
-                self.select_all_sessions();
-                return;
-            }
-            Choice::CloseIdleDetached(sessions) => {
-                self.close_idle_detached(&sessions);
-                return;
-            }
-            Choice::DetachSelectedSessions(sessions) => {
-                self.detach_selected_sessions(sessions);
-                return;
-            }
-            Choice::DetachSession(session) if from_sessions => {
-                let closing_window = self.sessions == [session];
-                self.detach_session(session);
-                if !closing_window {
-                    self.ask_sessions();
-                }
-                return;
-            }
-            _ => {}
-        }
+        let Some(choice) = self.choose_in_sessions(choice, from_sessions) else {
+            return;
+        };
         let returns_to_sessions = from_sessions
             && matches!(
                 choice,
@@ -384,9 +355,29 @@ impl App {
                     | Choice::CloseSelectedSessions(_)
             );
         self.close_sessions_dialog();
-        if returns_to_sessions {
-            self.return_to_sessions = true;
+        self.return_to_sessions = returns_to_sessions;
+        self.choose_action(choice, at);
+    }
+
+    fn choose_in_sessions(&mut self, choice: Choice, from_sessions: bool) -> Option<Choice> {
+        match choice {
+            Choice::SelectSession(session) => self.select_session_row(session),
+            Choice::SelectAllSessions => self.select_all_sessions(),
+            Choice::CloseIdleDetached(sessions) => self.close_idle_detached(&sessions),
+            Choice::DetachSelectedSessions(sessions) => self.detach_selected_sessions(sessions),
+            Choice::DetachSession(session) if from_sessions => {
+                let closing_window = self.sessions == [session];
+                self.detach_session(session);
+                if !closing_window {
+                    self.ask_sessions();
+                }
+            }
+            other => return Some(other),
         }
+        None
+    }
+
+    fn choose_action(&mut self, choice: Choice, at: Option<(f32, f32)>) {
         match choice {
             Choice::Act(action) => {
                 self.act(action);
@@ -456,9 +447,7 @@ impl App {
     pub(super) fn close_about(&mut self) {
         if std::mem::take(&mut self.chrome.about) {
             self.changed();
-            if self.chrome.search.is_none() {
-                self.ui.focus("terminal");
-            }
+            self.focus_terminal_if_clear();
         }
     }
 
@@ -499,12 +488,7 @@ impl App {
     pub(super) fn close_sessions_dialog(&mut self) {
         if self.chrome.sessions.take().is_some() {
             self.changed();
-            if self.chrome.dialog.is_none()
-                && self.chrome.menu.is_none()
-                && self.chrome.search.is_none()
-            {
-                self.ui.focus("terminal");
-            }
+            self.focus_terminal_if_clear();
         }
     }
 

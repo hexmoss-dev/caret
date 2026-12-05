@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: caret\n"
 "Report-Msgid-Bugs-To: https://github.com/sachesi/caret/issues\n"
-"POT-Creation-Date: 2026-11-12 16:21+0200\n"
+"POT-Creation-Date: 2026-12-05 17:34+0200\n"
 "PO-Revision-Date: 2026-11-04 22:10+0200\n"
 "Last-Translator: sachesi\n"
 "Language-Team: Russian\n"
@@ -20,11 +20,11 @@ msgstr ""
 msgid "Terminal multiplexer for Wayland"
 msgstr "Терминальный мультиплексор для Wayland"
 
-#: crates/window/src/app.rs:872
+#: crates/window/src/app.rs:886
 msgid "This terminal could not run its program"
 msgstr "Этот терминал не смог запустить программу"
 
-#: crates/window/src/app.rs:1155
+#: crates/window/src/app.rs:1179
 #, rust-format
 msgid "The settings file cannot be read and is not used: {why}"
 msgstr "Файл настроек не удаётся прочитать, и он не используется: {why}"
@@ -41,103 +41,71 @@ msgstr "Команда завершилась с ошибкой"
 msgid "The text is too long to paste"
 msgstr "Текст слишком длинный для вставки"
 
-#: crates/window/src/app/confirm.rs:259 crates/window/src/app/menus.rs:315
+#: crates/window/src/app/confirm.rs:273 crates/window/src/app/menus.rs:315
 #: crates/window/src/app/sessions.rs:281
 msgid "Rename Tab"
 msgstr "Переименовать вкладку"
 
-#: crates/window/src/app/confirm.rs:260
+#: crates/window/src/app/confirm.rs:274
 msgid "Without a name, the tab shows the program’s title."
 msgstr "Без имени вкладка показывает заголовок программы."
 
-#: crates/window/src/app/confirm.rs:261 crates/window/src/app/confirm.rs:282
-#: crates/window/src/app/confirm.rs:360 crates/window/src/app/confirm.rs:425
-#: crates/window/src/app/confirm.rs:477 crates/window/src/app/confirm.rs:572
-#: crates/window/src/app/confirm.rs:590 crates/window/src/app/confirm.rs:610
-#: crates/window/src/app/confirm.rs:665 crates/window/src/app/confirm.rs:688
-#: crates/window/src/app/confirm.rs:819 crates/window/src/app/confirm.rs:835
-#: crates/window/src/app/preferences.rs:512
+#: crates/window/src/app/confirm.rs:275 crates/window/src/app/confirm.rs:297
+#: crates/window/src/app/confirm.rs:338 crates/window/src/app/confirm.rs:403
+#: crates/window/src/app/confirm.rs:456 crates/window/src/app/confirm.rs:551
+#: crates/window/src/app/confirm.rs:571 crates/window/src/app/confirm.rs:631
+#: crates/window/src/app/confirm.rs:666 crates/window/src/app/confirm.rs:790
+#: crates/window/src/app/confirm.rs:806
+#: crates/window/src/app/preferences.rs:588
 #: crates/window/src/app/presets.rs:227
 msgid "Cancel"
 msgstr "Отмена"
 
-#: crates/window/src/app/confirm.rs:261 crates/window/src/app/confirm.rs:282
+#: crates/window/src/app/confirm.rs:275 crates/window/src/app/confirm.rs:297
 msgid "Rename"
 msgstr "Переименовать"
 
-#: crates/window/src/app/confirm.rs:264 crates/window/src/app/confirm.rs:285
-#: crates/window/src/app/presets.rs:230 crates/window/src/app/view.rs:802
+#: crates/window/src/app/confirm.rs:278 crates/window/src/app/confirm.rs:300
+#: crates/window/src/app/presets.rs:230 crates/window/src/app/view.rs:850
 msgid "Name"
 msgstr "Название"
 
-#: crates/window/src/app/confirm.rs:271
+#: crates/window/src/app/confirm.rs:286
 msgid "Naming sessions needs a newer terminal server"
 msgstr "Для имён сеансов нужен более новый терминальный сервер"
 
-#: crates/window/src/app/confirm.rs:280 crates/window/src/app/menus.rs:169
+#: crates/window/src/app/confirm.rs:295 crates/window/src/app/menus.rs:169
 #: crates/window/src/app/sessions.rs:293
 msgid "Rename Session"
 msgstr "Переименовать сеанс"
 
-#: crates/window/src/app/confirm.rs:281
+#: crates/window/src/app/confirm.rs:296
 msgid "Without a name, the session is known by its number."
 msgstr "Без имени сеанс называется по номеру."
 
-#: crates/window/src/app/confirm.rs:286 crates/window/src/app/tabs.rs:244
+#: crates/window/src/app/confirm.rs:301 crates/window/src/app/tabs.rs:244
 #: crates/window/src/text.rs:1006
 #, rust-format
 msgid "Session {number}"
 msgstr "Сеанс {number}"
 
-#: crates/window/src/app/confirm.rs:326
-#, rust-format
-msgid ""
-"“{session}” ({summary}) is running {programs}. Closing it will stop them."
-msgstr ""
-"В «{session}» ({summary}) работают {programs}. Закрытие прервёт их работу."
-
-#: crates/window/src/app/confirm.rs:334
-#, rust-format
-msgid "“{session}” is running {programs}. Closing it will stop them."
-msgstr "В «{session}» работают {programs}. Закрытие прервёт их работу."
-
-#: crates/window/src/app/confirm.rs:341
-#, rust-format
-msgid "“{session}” ({summary}) has no running programs and will be closed."
-msgstr "В «{session}» ({summary}) нет запущенных программ; сеанс будет закрыт."
-
-#: crates/window/src/app/confirm.rs:345
-#, rust-format
-msgid "“{session}” has no running programs and will be closed."
-msgstr "В «{session}» нет запущенных программ; сеанс будет закрыт."
-
-#: crates/window/src/app/confirm.rs:351
-#, rust-format
-msgid "The programs in “{session}” ({summary}) will be stopped."
-msgstr "Работа программ в «{session}» ({summary}) будет прервана."
-
-#: crates/window/src/app/confirm.rs:355
-#, rust-format
-msgid "The programs in the tabs of “{session}” will be stopped."
-msgstr "Работа программ во вкладках «{session}» будет прервана."
-
-#: crates/window/src/app/confirm.rs:361 crates/window/src/app/confirm.rs:573
-#: crates/window/src/app/confirm.rs:666 crates/window/src/app/sessions.rs:304
+#: crates/window/src/app/confirm.rs:339 crates/window/src/app/confirm.rs:667
+#: crates/window/src/app/sessions.rs:304
 msgid "Close Session"
 msgstr "Закрыть сеанс"
 
-#: crates/window/src/app/confirm.rs:362
+#: crates/window/src/app/confirm.rs:340
 #, rust-format
 msgid "Close “{session}”?"
 msgstr "Закрыть «{session}»?"
 
-#: crates/window/src/app/confirm.rs:365 crates/window/src/app/confirm.rs:575
-#: crates/window/src/app/confirm.rs:668 crates/window/src/app/confirm.rs:820
-#: crates/window/src/app/view.rs:1131
+#: crates/window/src/app/confirm.rs:343 crates/window/src/app/confirm.rs:669
+#: crates/window/src/app/confirm.rs:791 crates/window/src/app/view.rs:1186
+#: crates/window/src/app/view.rs:1188
 msgid "Detach"
 msgstr "Отсоединить"
 
-#: crates/window/src/app/confirm.rs:405
+#: crates/window/src/app/confirm.rs:383
 #, rust-format
 msgid "{count} detached session will end."
 msgid_plural "{count} detached sessions will end."
@@ -145,8 +113,8 @@ msgstr[0] "{count} отсоединённый сеанс будет заверш
 msgstr[1] "{count} отсоединённых сеанса будут завершены."
 msgstr[2] "{count} отсоединённых сеансов будут завершены."
 
-#: crates/window/src/app/confirm.rs:413 crates/window/src/app/confirm.rs:465
-#: crates/window/src/app/confirm.rs:865
+#: crates/window/src/app/confirm.rs:391 crates/window/src/app/confirm.rs:444
+#: crates/window/src/app/confirm.rs:907
 #, rust-format
 msgid "{count} program in them will be stopped."
 msgid_plural "{count} programs in them will be stopped."
@@ -154,15 +122,15 @@ msgstr[0] "Работа {count} программы в них будет прер
 msgstr[1] "Работа {count} программ в них будет прервана."
 msgstr[2] "Работа {count} программ в них будет прервана."
 
-#: crates/window/src/app/confirm.rs:423
+#: crates/window/src/app/confirm.rs:401
 msgid "Close All Detached?"
 msgstr "Закрыть все отсоединённые?"
 
-#: crates/window/src/app/confirm.rs:425 crates/window/src/app/confirm.rs:815
+#: crates/window/src/app/confirm.rs:403 crates/window/src/app/confirm.rs:786
 msgid "Close All"
 msgstr "Закрыть все"
 
-#: crates/window/src/app/confirm.rs:457
+#: crates/window/src/app/confirm.rs:436
 #, rust-format
 msgid "{count} selected session will end."
 msgid_plural "{count} selected sessions will end."
@@ -170,15 +138,44 @@ msgstr[0] "{count} выбранный сеанс будет завершён."
 msgstr[1] "{count} выбранных сеанса будут завершены."
 msgstr[2] "{count} выбранных сеансов будут завершены."
 
-#: crates/window/src/app/confirm.rs:475
+#: crates/window/src/app/confirm.rs:454
 msgid "Close Selected Sessions?"
 msgstr "Закрыть выбранные сеансы?"
 
-#: crates/window/src/app/confirm.rs:477 crates/window/src/app/view.rs:1142
+#: crates/window/src/app/confirm.rs:456 crates/window/src/app/view.rs:1193
 msgid "Close Selected"
 msgstr "Закрыть выбранные"
 
-#: crates/window/src/app/confirm.rs:560 crates/window/src/app/confirm.rs:653
+#: crates/window/src/app/confirm.rs:549 crates/window/src/app/confirm.rs:569
+#: crates/window/src/app/confirm.rs:624
+msgid "Close Tab?"
+msgstr "Закрыть вкладку?"
+
+#: crates/window/src/app/confirm.rs:551 crates/window/src/app/confirm.rs:571
+#: crates/window/src/app/confirm.rs:624 crates/window/src/app/menus.rs:325
+#: crates/window/src/app/sessions.rs:283
+#: crates/window/src/app/shortcut_list.rs:137
+msgid "Close Tab"
+msgstr "Закрыть вкладку"
+
+#: crates/window/src/app/confirm.rs:563
+#, rust-format
+msgid "{count} pane in this tab will be closed."
+msgid_plural "{count} panes in this tab will be closed."
+msgstr[0] "{count} панель в этой вкладке будет закрыта."
+msgstr[1] "{count} панели в этой вкладке будут закрыты."
+msgstr[2] "{count} панелей в этой вкладке будут закрыты."
+
+#: crates/window/src/app/confirm.rs:626 crates/window/src/app/menus.rs:247
+#: crates/window/src/app/shortcut_list.rs:150
+msgid "Close Pane"
+msgstr "Закрыть панель"
+
+#: crates/window/src/app/confirm.rs:626
+msgid "Close Pane?"
+msgstr "Закрыть панель?"
+
+#: crates/window/src/app/confirm.rs:654
 #, rust-format
 msgid ""
 "“{program}” is still running, and the session “{session}” will end with its "
@@ -187,7 +184,7 @@ msgstr ""
 "«{program}» ещё работает, а сеанс «{session}» завершится с последней "
 "вкладкой."
 
-#: crates/window/src/app/confirm.rs:564 crates/window/src/app/confirm.rs:657
+#: crates/window/src/app/confirm.rs:658
 #, rust-format
 msgid ""
 "A program is still running, and the session “{session}” will end with its "
@@ -195,58 +192,29 @@ msgid ""
 msgstr ""
 "Программа ещё работает, а сеанс «{session}» завершится с последней вкладкой."
 
-#: crates/window/src/app/confirm.rs:568 crates/window/src/app/confirm.rs:661
+#: crates/window/src/app/confirm.rs:662
 #, rust-format
 msgid "The session “{session}” will end with its last tab."
 msgstr "Сеанс «{session}» завершится с последней вкладкой."
 
-#: crates/window/src/app/confirm.rs:574 crates/window/src/app/confirm.rs:667
+#: crates/window/src/app/confirm.rs:668
 msgid "Close Session?"
 msgstr "Закрыть сеанс?"
 
-#: crates/window/src/app/confirm.rs:588 crates/window/src/app/confirm.rs:608
-#: crates/window/src/app/confirm.rs:681
-msgid "Close Tab?"
-msgstr "Закрыть вкладку?"
-
-#: crates/window/src/app/confirm.rs:590 crates/window/src/app/confirm.rs:610
-#: crates/window/src/app/confirm.rs:681 crates/window/src/app/menus.rs:325
-#: crates/window/src/app/sessions.rs:283
-#: crates/window/src/app/shortcut_list.rs:139
-msgid "Close Tab"
-msgstr "Закрыть вкладку"
-
-#: crates/window/src/app/confirm.rs:602
-#, rust-format
-msgid "{count} pane in this tab will be closed."
-msgid_plural "{count} panes in this tab will be closed."
-msgstr[0] "{count} панель в этой вкладке будет закрыта."
-msgstr[1] "{count} панели в этой вкладке будут закрыты."
-msgstr[2] "{count} панелей в этой вкладке будут закрыты."
-
-#: crates/window/src/app/confirm.rs:683 crates/window/src/app/menus.rs:247
-#: crates/window/src/app/shortcut_list.rs:152
-msgid "Close Pane"
-msgstr "Закрыть панель"
-
-#: crates/window/src/app/confirm.rs:683
-msgid "Close Pane?"
-msgstr "Закрыть панель?"
-
-#: crates/window/src/app/confirm.rs:817
-#: crates/window/src/app/shortcut_list.rs:136
+#: crates/window/src/app/confirm.rs:788
+#: crates/window/src/app/shortcut_list.rs:134
 msgid "Close Window"
 msgstr "Закрыть окно"
 
-#: crates/window/src/app/confirm.rs:821
+#: crates/window/src/app/confirm.rs:792
 msgid "Close Window?"
 msgstr "Закрыть окно?"
 
-#: crates/window/src/app/confirm.rs:831
+#: crates/window/src/app/confirm.rs:802
 msgid "Paste Several Lines?"
 msgstr "Вставить несколько строк?"
 
-#: crates/window/src/app/confirm.rs:833
+#: crates/window/src/app/confirm.rs:804
 msgid ""
 "The program here does not mark pasted text, so each line runs as if typed "
 "and entered."
@@ -254,12 +222,44 @@ msgstr ""
 "Эта программа не отмечает вставленный текст, поэтому каждая строка "
 "выполнится, как если бы её набрали и нажали Enter."
 
-#: crates/window/src/app/confirm.rs:835 crates/window/src/app/menus.rs:213
-#: crates/window/src/app/shortcut_list.rs:183
+#: crates/window/src/app/confirm.rs:806 crates/window/src/app/menus.rs:213
+#: crates/window/src/app/shortcut_list.rs:181
 msgid "Paste"
 msgstr "Вставить"
 
-#: crates/window/src/app/confirm.rs:859 crates/window/src/app/confirm.rs:897
+#: crates/window/src/app/confirm.rs:821
+#, rust-format
+msgid ""
+"“{session}” ({summary}) is running {programs}. Closing it will stop them."
+msgstr ""
+"В «{session}» ({summary}) работают {programs}. Закрытие прервёт их работу."
+
+#: crates/window/src/app/confirm.rs:829
+#, rust-format
+msgid "“{session}” is running {programs}. Closing it will stop them."
+msgstr "В «{session}» работают {programs}. Закрытие прервёт их работу."
+
+#: crates/window/src/app/confirm.rs:836
+#, rust-format
+msgid "“{session}” ({summary}) has no running programs and will be closed."
+msgstr "В «{session}» ({summary}) нет запущенных программ; сеанс будет закрыт."
+
+#: crates/window/src/app/confirm.rs:840
+#, rust-format
+msgid "“{session}” has no running programs and will be closed."
+msgstr "В «{session}» нет запущенных программ; сеанс будет закрыт."
+
+#: crates/window/src/app/confirm.rs:844
+#, rust-format
+msgid "The programs in “{session}” ({summary}) will be stopped."
+msgstr "Работа программ в «{session}» ({summary}) будет прервана."
+
+#: crates/window/src/app/confirm.rs:848
+#, rust-format
+msgid "The programs in the tabs of “{session}” will be stopped."
+msgstr "Работа программ во вкладках «{session}» будет прервана."
+
+#: crates/window/src/app/confirm.rs:867 crates/window/src/app/confirm.rs:901
 #, rust-format
 msgid "{count} session will end with this window."
 msgid_plural "{count} sessions will end with this window."
@@ -267,12 +267,28 @@ msgstr[0] "{count} сеанс завершится вместе с этим ок
 msgstr[1] "{count} сеанса завершатся вместе с этим окном."
 msgstr[2] "{count} сеансов завершатся вместе с этим окном."
 
-#: crates/window/src/app/confirm.rs:876 crates/window/src/app/confirm.rs:905
+#: crates/window/src/app/confirm.rs:875 crates/window/src/app/confirm.rs:916
 #, rust-format
 msgid "The session “{session}” will end with this window."
 msgstr "Сеанс «{session}» завершится вместе с этим окном."
 
-#: crates/window/src/app/confirm.rs:880
+#: crates/window/src/app/confirm.rs:881
+#, rust-format
+msgid "{count} tab in this window will be closed."
+msgid_plural "{count} tabs in this window will be closed."
+msgstr[0] "{count} вкладка в этом окне будет закрыта."
+msgstr[1] "{count} вкладки в этом окне будут закрыты."
+msgstr[2] "{count} вкладок в этом окне будут закрыты."
+
+#: crates/window/src/app/confirm.rs:889
+#, rust-format
+msgid "{count} pane in this window will be closed."
+msgid_plural "{count} panes in this window will be closed."
+msgstr[0] "{count} панель в этом окне будет закрыта."
+msgstr[1] "{count} панели в этом окне будут закрыты."
+msgstr[2] "{count} панелей в этом окне будут закрыты."
+
+#: crates/window/src/app/confirm.rs:920
 #, rust-format
 msgid "A program running in it will be stopped."
 msgid_plural "{count} programs running in it will be stopped."
@@ -280,7 +296,7 @@ msgstr[0] "{count} работающая в нём программа будет 
 msgstr[1] "{count} работающие в нём программы будут остановлены."
 msgstr[2] "{count} работающих в нём программ будут остановлены."
 
-#: crates/window/src/app/confirm.rs:889
+#: crates/window/src/app/confirm.rs:928
 #, rust-format
 msgid "A program is still running in this window and will be stopped."
 msgid_plural ""
@@ -292,23 +308,7 @@ msgstr[1] ""
 msgstr[2] ""
 "В этом окне ещё работают {count} программ, их работа будет прервана."
 
-#: crates/window/src/app/confirm.rs:911
-#, rust-format
-msgid "{count} tab in this window will be closed."
-msgid_plural "{count} tabs in this window will be closed."
-msgstr[0] "{count} вкладка в этом окне будет закрыта."
-msgstr[1] "{count} вкладки в этом окне будут закрыты."
-msgstr[2] "{count} вкладок в этом окне будут закрыты."
-
-#: crates/window/src/app/confirm.rs:919
-#, rust-format
-msgid "{count} pane in this window will be closed."
-msgid_plural "{count} panes in this window will be closed."
-msgstr[0] "{count} панель в этом окне будет закрыта."
-msgstr[1] "{count} панели в этом окне будут закрыты."
-msgstr[2] "{count} панелей в этом окне будут закрыты."
-
-#: crates/window/src/app/confirm.rs:931
+#: crates/window/src/app/confirm.rs:938
 #, rust-format
 msgid "{count} tab"
 msgid_plural "{count} tabs"
@@ -316,7 +316,7 @@ msgstr[0] "{count} вкладка"
 msgstr[1] "{count} вкладки"
 msgstr[2] "{count} вкладок"
 
-#: crates/window/src/app/confirm.rs:940 crates/window/src/app/tabs.rs:983
+#: crates/window/src/app/confirm.rs:947 crates/window/src/app/tabs.rs:987
 #, rust-format
 msgid "{count} pane"
 msgid_plural "{count} panes"
@@ -324,30 +324,30 @@ msgstr[0] "{count} панель"
 msgstr[1] "{count} панели"
 msgstr[2] "{count} панелей"
 
-#: crates/window/src/app/confirm.rs:946
+#: crates/window/src/app/confirm.rs:953
 #, rust-format
 msgid "{tabs}, {panes}"
 msgstr "{tabs}, {panes}"
 
-#: crates/window/src/app/confirm.rs:961
+#: crates/window/src/app/confirm.rs:968
 #, rust-format
 msgid "{programs} and {more} more"
 msgstr "{programs} и ещё {more}"
 
-#: crates/window/src/app/confirm.rs:971
+#: crates/window/src/app/confirm.rs:978
 msgid "A program is still running in this tab and will be stopped."
 msgstr "В этой вкладке ещё работает программа, её работа будет прервана."
 
-#: crates/window/src/app/confirm.rs:972
+#: crates/window/src/app/confirm.rs:979
 msgid "A program is still running in this pane and will be stopped."
 msgstr "В этой панели ещё работает программа, её работа будет прервана."
 
-#: crates/window/src/app/confirm.rs:974
+#: crates/window/src/app/confirm.rs:981
 #, rust-format
 msgid "“{program}” is still running in this tab and will be stopped."
 msgstr "В этой вкладке ещё работает «{program}», и её работа будет прервана."
 
-#: crates/window/src/app/confirm.rs:978
+#: crates/window/src/app/confirm.rs:985
 #, rust-format
 msgid "“{program}” is still running in this pane and will be stopped."
 msgstr "В этой панели ещё работает «{program}», и её работа будет прервана."
@@ -365,21 +365,21 @@ msgid "Moving panes needs a newer terminal server"
 msgstr "Для перемещения панелей нужен более новый терминальный сервер"
 
 #: crates/window/src/app/menus.rs:139 crates/window/src/app/menus.rs:231
-#: crates/window/src/app/shortcut_list.rs:135
+#: crates/window/src/app/shortcut_list.rs:133
 #: data/io.github.sachesi.caret.desktop:17
 msgid "New Window"
 msgstr "Новое окно"
 
 #: crates/window/src/app/menus.rs:140 crates/window/src/app/menus.rs:233
 #: crates/window/src/app/sessions.rs:279
-#: crates/window/src/app/shortcut_list.rs:137 crates/window/src/app/view.rs:354
+#: crates/window/src/app/shortcut_list.rs:135 crates/window/src/app/view.rs:354
 msgid "New Tab"
 msgstr "Новая вкладка"
 
 #: crates/window/src/app/menus.rs:141 crates/window/src/app/menus.rs:299
-#: crates/window/src/app/menus.rs:806
-#: crates/window/src/app/shortcut_list.rs:138
-#: crates/window/src/app/view.rs:1169
+#: crates/window/src/app/menus.rs:789
+#: crates/window/src/app/shortcut_list.rs:136
+#: crates/window/src/app/view.rs:1227
 msgid "New Session"
 msgstr "Новый сеанс"
 
@@ -397,25 +397,25 @@ msgid "Detach Window"
 msgstr "Отсоединить окно"
 
 #: crates/window/src/app/menus.rs:163 crates/window/src/app/menus.rs:254
-#: crates/window/src/app/shortcut_list.rs:143
+#: crates/window/src/app/shortcut_list.rs:141
 msgid "Full Screen"
 msgstr "Во весь экран"
 
-#: crates/window/src/app/menus.rs:167 crates/window/src/app/preferences.rs:538
-#: crates/window/src/app/preferences.rs:933
-#: crates/window/src/app/shortcut_list.rs:170
-#: crates/window/src/app/shortcut_list.rs:172 crates/window/src/app/view.rs:349
-#: crates/window/src/app/view.rs:993
+#: crates/window/src/app/menus.rs:167 crates/window/src/app/preferences.rs:612
+#: crates/window/src/app/preferences.rs:923
+#: crates/window/src/app/shortcut_list.rs:168
+#: crates/window/src/app/shortcut_list.rs:170 crates/window/src/app/view.rs:397
+#: crates/window/src/app/view.rs:952
 msgid "Sessions"
 msgstr "Сеансы"
 
-#: crates/window/src/app/menus.rs:179 crates/window/src/app/preferences.rs:534
-#: crates/window/src/app/shortcut_list.rs:199
+#: crates/window/src/app/menus.rs:179 crates/window/src/app/preferences.rs:608
+#: crates/window/src/app/shortcut_list.rs:197
 msgid "Preferences"
 msgstr "Параметры"
 
 #: crates/window/src/app/menus.rs:189
-#: crates/window/src/app/shortcut_list.rs:200
+#: crates/window/src/app/shortcut_list.rs:198
 msgid "Keyboard Shortcuts"
 msgstr "Комбинации клавиш"
 
@@ -424,23 +424,23 @@ msgid "About Caret"
 msgstr "О Caret"
 
 #: crates/window/src/app/menus.rs:192 crates/window/src/app/menus.rs:262
-#: crates/window/src/app/view.rs:415
+#: crates/window/src/app/view.rs:338
 msgid "Quit"
 msgstr "Выйти"
 
 #: crates/window/src/app/menus.rs:212
-#: crates/window/src/app/shortcut_list.rs:182
+#: crates/window/src/app/shortcut_list.rs:180
 msgid "Copy"
 msgstr "Копировать"
 
 #: crates/window/src/app/menus.rs:214
-#: crates/window/src/app/shortcut_list.rs:184
-#: crates/window/src/app/view.rs:1080 crates/window/src/app/view.rs:1363
+#: crates/window/src/app/shortcut_list.rs:182
+#: crates/window/src/app/view.rs:1119 crates/window/src/app/view.rs:1422
 msgid "Select All"
 msgstr "Выделить всё"
 
 #: crates/window/src/app/menus.rs:216
-#: crates/window/src/app/shortcut_list.rs:185
+#: crates/window/src/app/shortcut_list.rs:183
 msgid "Deselect"
 msgstr "Снять выделение"
 
@@ -453,22 +453,22 @@ msgid "Copy Link Address"
 msgstr "Копировать адрес ссылки"
 
 #: crates/window/src/app/menus.rs:234
-#: crates/window/src/app/shortcut_list.rs:186 crates/window/src/app/view.rs:359
-#: crates/window/src/app/view.rs:650
+#: crates/window/src/app/shortcut_list.rs:184 crates/window/src/app/view.rs:420
+#: crates/window/src/app/view.rs:663
 msgid "Find"
 msgstr "Найти"
 
 #: crates/window/src/app/menus.rs:237
-#: crates/window/src/app/shortcut_list.rs:150
+#: crates/window/src/app/shortcut_list.rs:148
 msgid "Split Right"
 msgstr "Разделить вправо"
 
 #: crates/window/src/app/menus.rs:238
-#: crates/window/src/app/shortcut_list.rs:151
+#: crates/window/src/app/shortcut_list.rs:149
 msgid "Split Down"
 msgstr "Разделить вниз"
 
-#: crates/window/src/app/menus.rs:257 crates/window/src/app/preferences.rs:654
+#: crates/window/src/app/menus.rs:257 crates/window/src/app/preferences.rs:691
 msgid "Show Title Bar"
 msgstr "Показать заголовок окна"
 
@@ -480,11 +480,11 @@ msgstr "Главное меню"
 msgid "Move to Session"
 msgstr "Переместить в сеанс"
 
-#: crates/window/src/app/menus.rs:484
+#: crates/window/src/app/menus.rs:472
 msgid "Listing sessions needs a newer terminal server"
 msgstr "Для списка сеансов нужен более новый терминальный сервер"
 
-#: crates/window/src/app/menus.rs:656
+#: crates/window/src/app/menus.rs:639
 #, rust-format
 msgid "Closed {count} idle session"
 msgid_plural "Closed {count} idle sessions"
@@ -492,16 +492,16 @@ msgstr[0] "Закрыт {count} неактивный сеанс"
 msgstr[1] "Закрыто {count} неактивных сеанса"
 msgstr[2] "Закрыто {count} неактивных сеансов"
 
-#: crates/window/src/app/menus.rs:766
+#: crates/window/src/app/menus.rs:749
 msgid "New sessions need a newer terminal server"
 msgstr "Для новых сеансов нужен более новый терминальный сервер"
 
-#: crates/window/src/app/menus.rs:794
+#: crates/window/src/app/menus.rs:777
 #, rust-format
 msgid "Show {session} · {title}"
 msgstr "Показать {session} · {title}"
 
-#: crates/window/src/app/menus.rs:826
+#: crates/window/src/app/menus.rs:809
 #, rust-format
 msgid "{count} detached session"
 msgid_plural "{count} detached sessions"
@@ -509,32 +509,38 @@ msgstr[0] "{count} отсоединённый сеанс"
 msgstr[1] "{count} отсоединённых сеанса"
 msgstr[2] "{count} отсоединённых сеансов"
 
-#: crates/window/src/app/menus.rs:831 crates/window/src/notifications.rs:97
+#: crates/window/src/app/menus.rs:814 crates/window/src/notifications.rs:97
 msgid "Show"
 msgstr "Показать"
 
-#: crates/window/src/app/preferences.rs:165
+#: crates/window/src/app/preferences.rs:157
+#: crates/window/src/app/preferences.rs:166
+#: crates/window/src/app/preferences.rs:183
+msgid "Could not save settings"
+msgstr "Не удалось сохранить параметры"
+
+#: crates/window/src/app/preferences.rs:175
 msgid "Could not create the configuration file"
 msgstr "Не удалось создать файл параметров"
 
-#: crates/window/src/app/preferences.rs:192
+#: crates/window/src/app/preferences.rs:203
 msgid "Settings reset to defaults"
 msgstr "Параметры сброшены к значениям по умолчанию"
 
-#: crates/window/src/app/preferences.rs:330
+#: crates/window/src/app/preferences.rs:389
 msgid "Use OpenType tags such as zero, ss01, calt=0"
 msgstr "Укажите теги OpenType, например zero, ss01, calt=0"
 
-#: crates/window/src/app/preferences.rs:401
+#: crates/window/src/app/preferences.rs:463
 msgid "Unclosed quote in command"
 msgstr "Незакрытая кавычка в команде"
 
-#: crates/window/src/app/preferences.rs:502
+#: crates/window/src/app/preferences.rs:578
 #, rust-format
 msgid "Settings for profile “{profile}” will return to global defaults."
 msgstr "Параметры профиля «{profile}» будут сброшены к общим значениям."
 
-#: crates/window/src/app/preferences.rs:506
+#: crates/window/src/app/preferences.rs:582
 msgid ""
 "All settings will return to their defaults. Profiles and custom keyboard "
 "shortcuts will be kept."
@@ -542,377 +548,320 @@ msgstr ""
 "Все параметры вернутся к значениям по умолчанию. Профили и собственные "
 "комбинации клавиш сохранятся."
 
-#: crates/window/src/app/preferences.rs:510
+#: crates/window/src/app/preferences.rs:586
 msgid "Reset Settings?"
 msgstr "Сбросить параметры?"
 
-#: crates/window/src/app/preferences.rs:512
-#: crates/window/src/app/preferences.rs:725
-#: crates/window/src/app/preferences.rs:1042
+#: crates/window/src/app/preferences.rs:588
+#: crates/window/src/app/preferences.rs:1032
+#: crates/window/src/app/preferences.rs:1165
 msgid "Reset"
 msgstr "Сбросить"
 
-#: crates/window/src/app/preferences.rs:536
+#: crates/window/src/app/preferences.rs:610
 msgid "Appearance"
 msgstr "Внешний вид"
 
-#: crates/window/src/app/preferences.rs:537
-#: crates/window/src/app/shortcut_list.rs:180
+#: crates/window/src/app/preferences.rs:611
+#: crates/window/src/app/shortcut_list.rs:178
 #: data/io.github.sachesi.caret.desktop:3
 msgid "Terminal"
 msgstr "Терминал"
 
-#: crates/window/src/app/preferences.rs:547
+#: crates/window/src/app/preferences.rs:621
 #, rust-format
 msgid "Editing settings for profile “{profile}”"
 msgstr "Изменение параметров профиля «{profile}»"
 
-#: crates/window/src/app/preferences.rs:550
+#: crates/window/src/app/preferences.rs:624
 msgid "Edit Global"
 msgstr "Изменить общие"
 
-#: crates/window/src/app/preferences.rs:555
+#: crates/window/src/app/preferences.rs:629
 #, rust-format
 msgid "Editing global settings (window uses profile “{profile}”)"
 msgstr "Изменение общих параметров (окно использует профиль «{profile}»)"
 
-#: crates/window/src/app/preferences.rs:558
+#: crates/window/src/app/preferences.rs:632
 msgid "Edit Profile"
 msgstr "Изменить профиль"
 
-#: crates/window/src/app/preferences.rs:576
-#: crates/window/src/app/preferences.rs:620
+#: crates/window/src/app/preferences.rs:650
+#: crates/window/src/app/preferences.rs:1098
 msgid "Dark"
 msgstr "Тёмный"
 
-#: crates/window/src/app/preferences.rs:576
-#: crates/window/src/app/preferences.rs:619
+#: crates/window/src/app/preferences.rs:650
+#: crates/window/src/app/preferences.rs:1097
 msgid "Light"
 msgstr "Светлый"
 
-#: crates/window/src/app/preferences.rs:576
+#: crates/window/src/app/preferences.rs:650
 msgid "System"
 msgstr "Системная"
 
-#: crates/window/src/app/preferences.rs:587
-#: data/io.github.sachesi.caret.desktop:2
-#: data/io.github.sachesi.caret.metainfo.xml:6
-msgid "Caret"
-msgstr "Caret"
-
-#: crates/window/src/app/preferences.rs:604
-msgid "Background Opacity"
-msgstr "Непрозрачность фона"
-
-#: crates/window/src/app/preferences.rs:606
-#, rust-format
-msgid "{percent}%"
-msgstr "{percent}%"
-
-#: crates/window/src/app/preferences.rs:615
-msgid "Palette Preview"
-msgstr "Предпросмотр палитры"
-
-#: crates/window/src/app/preferences.rs:624
+#: crates/window/src/app/preferences.rs:661
 msgid "Style"
 msgstr "Стиль"
 
-#: crates/window/src/app/preferences.rs:626
+#: crates/window/src/app/preferences.rs:663
 msgid "Colour Scheme"
 msgstr "Цветовая схема"
 
-#: crates/window/src/app/preferences.rs:633
+#: crates/window/src/app/preferences.rs:670
 msgid "Light Palette"
 msgstr "Светлая палитра"
 
-#: crates/window/src/app/preferences.rs:638
+#: crates/window/src/app/preferences.rs:675
 msgid "Used when the window is in light style"
 msgstr "Используется, когда окно в светлом стиле"
 
-#: crates/window/src/app/preferences.rs:643
+#: crates/window/src/app/preferences.rs:680
 msgid "Dark Palette"
 msgstr "Тёмная палитра"
 
-#: crates/window/src/app/preferences.rs:648
+#: crates/window/src/app/preferences.rs:685
 msgid "Used when the window is in dark style"
 msgstr "Используется, когда окно в тёмном стиле"
 
-#: crates/window/src/app/preferences.rs:666
-#, rust-format
-msgid "System Default ({family})"
-msgstr "Системный ({family})"
-
-#: crates/window/src/app/preferences.rs:667
-msgid "System Default"
-msgstr "Системный"
-
-#: crates/window/src/app/preferences.rs:692
-#, rust-format
-msgid "Following system default ({size} pt)"
-msgstr "Как в системе ({size} pt)"
-
-#: crates/window/src/app/preferences.rs:695
-msgid "Following default size in points"
-msgstr "Размер по умолчанию в пунктах"
-
-#: crates/window/src/app/preferences.rs:696
-msgid "Custom size in points"
-msgstr "Свой размер в пунктах"
-
-#: crates/window/src/app/preferences.rs:701
+#: crates/window/src/app/preferences.rs:711
 msgid "Font Family"
 msgstr "Шрифт"
 
-#: crates/window/src/app/preferences.rs:712
+#: crates/window/src/app/preferences.rs:722
 msgid "Font Size"
 msgstr "Размер шрифта"
 
-#: crates/window/src/app/preferences.rs:722
-msgid "Use System Font Size"
-msgstr "Системный размер шрифта"
-
-#: crates/window/src/app/preferences.rs:723
-msgid "Clear custom font size override"
-msgstr "Сбросить свой размер шрифта"
-
-#: crates/window/src/app/preferences.rs:733
-msgid "zero, ss01, calt=0"
-msgstr "zero, ss01, calt=0"
-
 #: crates/window/src/app/preferences.rs:735
-msgid "OpenType Features"
-msgstr "Возможности OpenType"
-
-#: crates/window/src/app/preferences.rs:741
 msgid "Ligatures"
 msgstr "Лигатуры"
 
-#: crates/window/src/app/preferences.rs:745
+#: crates/window/src/app/preferences.rs:739
 msgid "Join symbol sequences such as -> and !="
 msgstr "Соединять последовательности символов вроде -> и !="
 
-#: crates/window/src/app/preferences.rs:758
+#: crates/window/src/app/preferences.rs:748
 msgid "Font"
 msgstr "Шрифт"
 
-#: crates/window/src/app/preferences.rs:762
+#: crates/window/src/app/preferences.rs:752
 msgid "Beam"
 msgstr "Черта"
 
-#: crates/window/src/app/preferences.rs:762
+#: crates/window/src/app/preferences.rs:752
 msgid "Block"
 msgstr "Блок"
 
-#: crates/window/src/app/preferences.rs:762
+#: crates/window/src/app/preferences.rs:752
 msgid "Underline"
 msgstr "Подчёркивание"
 
-#: crates/window/src/app/preferences.rs:768
+#: crates/window/src/app/preferences.rs:758
 msgid "Cursor"
 msgstr "Курсор"
 
-#: crates/window/src/app/preferences.rs:770
+#: crates/window/src/app/preferences.rs:760
 msgid "Cursor Shape"
 msgstr "Форма курсора"
 
-#: crates/window/src/app/preferences.rs:775
+#: crates/window/src/app/preferences.rs:765
 msgid "Default shape before a program changes it"
 msgstr "Начальная форма до изменения программой"
 
-#: crates/window/src/app/preferences.rs:792
+#: crates/window/src/app/preferences.rs:782
 msgid "When Scrolling or Hovering"
 msgstr "При прокрутке и наведении"
 
-#: crates/window/src/app/preferences.rs:793
+#: crates/window/src/app/preferences.rs:783
 msgid "Always Visible"
 msgstr "Всегда видимы"
 
-#: crates/window/src/app/preferences.rs:794
+#: crates/window/src/app/preferences.rs:784
 msgid "Hidden"
 msgstr "Скрыты"
 
-#: crates/window/src/app/preferences.rs:801
+#: crates/window/src/app/preferences.rs:791
 msgid "Scrolling"
 msgstr "Прокрутка"
 
-#: crates/window/src/app/preferences.rs:804
+#: crates/window/src/app/preferences.rs:794
 msgid "Scrollback Lines"
 msgstr "Строк в истории"
 
-#: crates/window/src/app/preferences.rs:809
+#: crates/window/src/app/preferences.rs:799
 msgid "Lines of history kept per newly opened terminal"
 msgstr "Сколько строк истории хранить в каждом новом терминале"
 
-#: crates/window/src/app/preferences.rs:812
+#: crates/window/src/app/preferences.rs:802
 msgid "Scroll Bars"
 msgstr "Полосы прокрутки"
 
-#: crates/window/src/app/preferences.rs:819
+#: crates/window/src/app/preferences.rs:809
 msgid "Smooth Scrolling"
 msgstr "Плавная прокрутка"
 
-#: crates/window/src/app/preferences.rs:823
+#: crates/window/src/app/preferences.rs:813
 msgid "Move history by pixel instead of whole lines"
 msgstr "Прокручивать историю попиксельно, а не целыми строками"
 
-#: crates/window/src/app/preferences.rs:827
+#: crates/window/src/app/preferences.rs:817
 msgid "Scroll Speed"
 msgstr "Скорость прокрутки"
 
-#: crates/window/src/app/preferences.rs:832
+#: crates/window/src/app/preferences.rs:822
 msgid "Multiplier for wheel and touchpad scrolling"
 msgstr "Множитель для колеса мыши и сенсорной панели"
 
-#: crates/window/src/app/preferences.rs:836
+#: crates/window/src/app/preferences.rs:826
 msgid "Scroll on Keystroke"
 msgstr "Прокрутка при нажатии клавиш"
 
-#: crates/window/src/app/preferences.rs:840
+#: crates/window/src/app/preferences.rs:830
 msgid "Jump to the bottom when typing"
 msgstr "Переходить вниз при вводе"
 
-#: crates/window/src/app/preferences.rs:844
+#: crates/window/src/app/preferences.rs:834
 msgid "Scroll on Output"
 msgstr "Прокрутка при выводе"
 
-#: crates/window/src/app/preferences.rs:848
+#: crates/window/src/app/preferences.rs:838
 msgid "Jump to the bottom when new output arrives"
 msgstr "Переходить вниз при новом выводе"
 
-#: crates/window/src/app/preferences.rs:852
+#: crates/window/src/app/preferences.rs:842
 msgid "Scroll Pane Under Pointer"
 msgstr "Прокручивать панель под указателем"
 
-#: crates/window/src/app/preferences.rs:858
+#: crates/window/src/app/preferences.rs:848
 msgid "Scroll the hovered pane without changing focus"
 msgstr "Прокручивать панель под курсором без смены фокуса"
 
-#: crates/window/src/app/preferences.rs:865
+#: crates/window/src/app/preferences.rs:855
 msgid "Default shell (new tabs and panes)"
 msgstr "Оболочка по умолчанию (новые вкладки и панели)"
 
-#: crates/window/src/app/preferences.rs:867
+#: crates/window/src/app/preferences.rs:857
 msgid "Custom Command"
 msgstr "Своя команда"
 
-#: crates/window/src/app/preferences.rs:871
+#: crates/window/src/app/preferences.rs:861
 msgid "Shell and Programs"
 msgstr "Оболочка и программы"
 
-#: crates/window/src/app/preferences.rs:873
+#: crates/window/src/app/preferences.rs:863
 msgid "Custom command applies to newly opened tabs and panes."
 msgstr "Своя команда применяется к новым вкладкам и панелям."
 
-#: crates/window/src/app/preferences.rs:879
+#: crates/window/src/app/preferences.rs:869
 msgid "Audible Bell"
 msgstr "Звуковой сигнал"
 
-#: crates/window/src/app/preferences.rs:883
+#: crates/window/src/app/preferences.rs:873
 msgid "Play a sound when a program rings the bell"
 msgstr "Воспроизводить звук при сигнале от программы"
 
-#: crates/window/src/app/preferences.rs:887
+#: crates/window/src/app/preferences.rs:877
 msgid "Program Notifications"
 msgstr "Уведомления программ"
 
-#: crates/window/src/app/preferences.rs:894
+#: crates/window/src/app/preferences.rs:884
 msgid "Allow background tabs to send desktop notifications"
 msgstr "Разрешить фоновым вкладкам отправлять системные уведомления"
 
-#: crates/window/src/app/preferences.rs:899
+#: crates/window/src/app/preferences.rs:889
 msgid "Program Clipboard Access"
 msgstr "Доступ программ к буферу обмена"
 
-#: crates/window/src/app/preferences.rs:903
+#: crates/window/src/app/preferences.rs:893
 msgid "Allow programs to copy text to the clipboard"
 msgstr "Разрешить программам копировать текст в буфер обмена"
 
-#: crates/window/src/app/preferences.rs:920
+#: crates/window/src/app/preferences.rs:910
 msgid "Show Session Tabs"
 msgstr "Показать вкладки сеанса"
 
-#: crates/window/src/app/preferences.rs:920
+#: crates/window/src/app/preferences.rs:910
 msgid "Switch to Session"
 msgstr "Переключиться на сеанс"
 
-#: crates/window/src/app/preferences.rs:926 crates/window/src/app/view.rs:1345
+#: crates/window/src/app/preferences.rs:916 crates/window/src/app/view.rs:1404
 msgid "Add to This Window"
 msgstr "Добавить в это окно"
 
-#: crates/window/src/app/preferences.rs:927 crates/window/src/app/view.rs:1341
+#: crates/window/src/app/preferences.rs:917 crates/window/src/app/view.rs:1400
 msgid "Replace Current Session"
 msgstr "Заменить текущий сеанс"
 
-#: crates/window/src/app/preferences.rs:936
+#: crates/window/src/app/preferences.rs:926
 msgid "Detach on Window Close"
 msgstr "Отсоединять при закрытии окна"
 
-#: crates/window/src/app/preferences.rs:941
+#: crates/window/src/app/preferences.rs:931
 msgid "Keep programs running in the background when closing a window"
 msgstr "Оставлять программы работать в фоне при закрытии окна"
 
-#: crates/window/src/app/preferences.rs:946
+#: crates/window/src/app/preferences.rs:936
 msgid "Detached Sessions Notice"
 msgstr "Уведомление об отсоединённых сеансах"
 
-#: crates/window/src/app/preferences.rs:951
+#: crates/window/src/app/preferences.rs:941
 msgid "Show a toast in new windows when detached sessions exist"
 msgstr "Показывать уведомление в новых окнах при наличии отсоединённых сеансов"
 
-#: crates/window/src/app/preferences.rs:955
+#: crates/window/src/app/preferences.rs:945
 msgid "Session Tab Click"
 msgstr "Нажатие на вкладку сеанса"
 
-#: crates/window/src/app/preferences.rs:961
+#: crates/window/src/app/preferences.rs:951
 msgid "Sessions List Click"
 msgstr "Нажатие в списке сеансов"
 
-#: crates/window/src/app/preferences.rs:967
+#: crates/window/src/app/preferences.rs:957
 msgid "Middle-Click Session Tab to Detach"
 msgstr "Средняя кнопка на вкладке отсоединяет сеанс"
 
-#: crates/window/src/app/preferences.rs:973
+#: crates/window/src/app/preferences.rs:963
 msgid "Session Colours"
 msgstr "Цвета сеансов"
 
-#: crates/window/src/app/preferences.rs:978
+#: crates/window/src/app/preferences.rs:968
 msgid "Assign each session an accent colour on tabs and borders"
 msgstr "Назначать каждому сеансу свой акцентный цвет на вкладках и границах"
 
-#: crates/window/src/app/preferences.rs:985
-#: crates/window/src/app/shortcut_list.rs:148
+#: crates/window/src/app/preferences.rs:975
+#: crates/window/src/app/shortcut_list.rs:146
 msgid "Panes"
 msgstr "Панели"
 
-#: crates/window/src/app/preferences.rs:988
+#: crates/window/src/app/preferences.rs:978
 msgid "Pane Divider Width"
 msgstr "Толщина разделителя панелей"
 
-#: crates/window/src/app/preferences.rs:993
+#: crates/window/src/app/preferences.rs:983
 msgid "Thickness of lines between split panes in pixels"
 msgstr "Толщина линий между панелями в пикселях"
 
-#: crates/window/src/app/preferences.rs:997
+#: crates/window/src/app/preferences.rs:987
 msgid "Highlight Focused Pane in Session Colour"
 msgstr "Подсвечивать активную панель цветом сеанса"
 
-#: crates/window/src/app/preferences.rs:1002
+#: crates/window/src/app/preferences.rs:992
 msgid "Off uses high contrast instead of the session colour"
 msgstr "Если выключено, используется контрастная подсветка вместо цвета сеанса"
 
-#: crates/window/src/app/preferences.rs:1007
+#: crates/window/src/app/preferences.rs:997
 msgid "Rounded Control Mode Ring"
 msgstr "Скруглённая рамка режима управления"
 
-#: crates/window/src/app/preferences.rs:1012
+#: crates/window/src/app/preferences.rs:1002
 msgid "Round the corners of the highlight ring in control mode"
 msgstr "Скруглять углы рамки выделения в режиме управления"
 
-#: crates/window/src/app/preferences.rs:1024
+#: crates/window/src/app/preferences.rs:1014
 msgid "Configuration"
 msgstr "Конфигурация"
 
-#: crates/window/src/app/preferences.rs:1026
+#: crates/window/src/app/preferences.rs:1016
 msgid ""
 "Changes apply immediately to all open Caret windows. Profiles, custom colour "
 "schemes, split presets, and key bindings can be edited in the configuration "
@@ -922,20 +871,77 @@ msgstr ""
 "цветовые схемы, пресеты панелей и комбинации клавиш можно настроить в файле "
 "конфигурации."
 
-#: crates/window/src/app/preferences.rs:1030
+#: crates/window/src/app/preferences.rs:1020
 msgid "Open Configuration File"
 msgstr "Открыть файл конфигурации"
 
-#: crates/window/src/app/preferences.rs:1037
+#: crates/window/src/app/preferences.rs:1027
 msgid "Reset Settings to Defaults"
 msgstr "Сбросить параметры по умолчанию"
 
-#: crates/window/src/app/preferences.rs:1039
+#: crates/window/src/app/preferences.rs:1029
 msgid "Restore all settings above while keeping profiles and shortcuts"
 msgstr ""
 "Вернуть все параметры выше к исходным, сохранив профили и комбинации клавиш"
 
-#: crates/window/src/app/preferences.rs:1128
+#: crates/window/src/app/preferences.rs:1076
+#: data/io.github.sachesi.caret.desktop:2
+#: data/io.github.sachesi.caret.metainfo.xml:6
+msgid "Caret"
+msgstr "Caret"
+
+#: crates/window/src/app/preferences.rs:1093
+msgid "Palette Preview"
+msgstr "Предпросмотр палитры"
+
+#: crates/window/src/app/preferences.rs:1107
+msgid "Background Opacity"
+msgstr "Непрозрачность фона"
+
+#: crates/window/src/app/preferences.rs:1109
+#, rust-format
+msgid "{percent}%"
+msgstr "{percent}%"
+
+#: crates/window/src/app/preferences.rs:1125
+#, rust-format
+msgid "System Default ({family})"
+msgstr "Системный ({family})"
+
+#: crates/window/src/app/preferences.rs:1126
+msgid "System Default"
+msgstr "Системный"
+
+#: crates/window/src/app/preferences.rs:1153
+#, rust-format
+msgid "Following system default ({size} pt)"
+msgstr "Как в системе ({size} pt)"
+
+#: crates/window/src/app/preferences.rs:1156
+msgid "Following default size in points"
+msgstr "Размер по умолчанию в пунктах"
+
+#: crates/window/src/app/preferences.rs:1157
+msgid "Custom size in points"
+msgstr "Свой размер в пунктах"
+
+#: crates/window/src/app/preferences.rs:1162
+msgid "Use System Font Size"
+msgstr "Системный размер шрифта"
+
+#: crates/window/src/app/preferences.rs:1163
+msgid "Clear custom font size override"
+msgstr "Сбросить свой размер шрифта"
+
+#: crates/window/src/app/preferences.rs:1175
+msgid "zero, ss01, calt=0"
+msgstr "zero, ss01, calt=0"
+
+#: crates/window/src/app/preferences.rs:1177
+msgid "OpenType Features"
+msgstr "Возможности OpenType"
+
+#: crates/window/src/app/preferences.rs:1237
 msgid "Preview"
 msgstr "Предпросмотр"
 
@@ -944,7 +950,7 @@ msgid "Save Layout as Preset"
 msgstr "Сохранить раскладку как пресет"
 
 #: crates/window/src/app/presets.rs:63
-#: crates/window/src/app/shortcut_list.rs:161
+#: crates/window/src/app/shortcut_list.rs:159
 msgid "Presets"
 msgstr "Пресеты"
 
@@ -1032,91 +1038,91 @@ msgstr "Фиолетовый"
 msgid "Slate"
 msgstr "Серо-синий"
 
-#: crates/window/src/app/shortcut_list.rs:133
+#: crates/window/src/app/shortcut_list.rs:131
 msgid "Windows and Tabs"
 msgstr "Окна и вкладки"
 
-#: crates/window/src/app/shortcut_list.rs:140
+#: crates/window/src/app/shortcut_list.rs:138
 msgid "Next Tab"
 msgstr "Следующая вкладка"
 
-#: crates/window/src/app/shortcut_list.rs:141
+#: crates/window/src/app/shortcut_list.rs:139
 msgid "Previous Tab"
 msgstr "Предыдущая вкладка"
 
-#: crates/window/src/app/shortcut_list.rs:142
+#: crates/window/src/app/shortcut_list.rs:140
 msgid "Switch to Tab 1 to 9"
 msgstr "Перейти к вкладке с 1 по 9"
 
-#: crates/window/src/app/shortcut_list.rs:144
+#: crates/window/src/app/shortcut_list.rs:142
 msgid "Toggle Title Bar"
 msgstr "Показать или скрыть заголовок окна"
 
-#: crates/window/src/app/shortcut_list.rs:153
+#: crates/window/src/app/shortcut_list.rs:151
 msgid "Focus Pane Left"
 msgstr "Панель слева"
 
-#: crates/window/src/app/shortcut_list.rs:154
+#: crates/window/src/app/shortcut_list.rs:152
 msgid "Focus Pane Right"
 msgstr "Панель справа"
 
-#: crates/window/src/app/shortcut_list.rs:155
+#: crates/window/src/app/shortcut_list.rs:153
 msgid "Focus Pane Above"
 msgstr "Панель выше"
 
-#: crates/window/src/app/shortcut_list.rs:156
+#: crates/window/src/app/shortcut_list.rs:154
 msgid "Focus Pane Below"
 msgstr "Панель ниже"
 
-#: crates/window/src/app/shortcut_list.rs:157
+#: crates/window/src/app/shortcut_list.rs:155
 msgid "Move and Resize Panes"
 msgstr "Перемещать панели и менять их размер"
 
-#: crates/window/src/app/shortcut_list.rs:173
+#: crates/window/src/app/shortcut_list.rs:171
 msgid "Session Tabs"
 msgstr "Вкладки сеанса"
 
-#: crates/window/src/app/shortcut_list.rs:174
+#: crates/window/src/app/shortcut_list.rs:172
 msgid "Next Session"
 msgstr "Следующий сеанс"
 
-#: crates/window/src/app/shortcut_list.rs:175
+#: crates/window/src/app/shortcut_list.rs:173
 msgid "Previous Session"
 msgstr "Предыдущий сеанс"
 
-#: crates/window/src/app/shortcut_list.rs:176
+#: crates/window/src/app/shortcut_list.rs:174
 msgid "Switch to Session 1 to 9"
 msgstr "Перейти к сеансу с 1 по 9"
 
-#: crates/window/src/app/shortcut_list.rs:187
+#: crates/window/src/app/shortcut_list.rs:185
 msgid "Zoom In"
 msgstr "Увеличить"
 
-#: crates/window/src/app/shortcut_list.rs:188
+#: crates/window/src/app/shortcut_list.rs:186
 msgid "Zoom Out"
 msgstr "Уменьшить"
 
-#: crates/window/src/app/shortcut_list.rs:189
+#: crates/window/src/app/shortcut_list.rs:187
 msgid "Original Size"
 msgstr "Обычный размер"
 
-#: crates/window/src/app/shortcut_list.rs:190
+#: crates/window/src/app/shortcut_list.rs:188
 msgid "Scroll Page Up"
 msgstr "Страница вверх"
 
-#: crates/window/src/app/shortcut_list.rs:191
+#: crates/window/src/app/shortcut_list.rs:189
 msgid "Scroll Page Down"
 msgstr "Страница вниз"
 
-#: crates/window/src/app/shortcut_list.rs:192
+#: crates/window/src/app/shortcut_list.rs:190
 msgid "Previous Prompt"
 msgstr "Предыдущее приглашение"
 
-#: crates/window/src/app/shortcut_list.rs:193
+#: crates/window/src/app/shortcut_list.rs:191
 msgid "Next Prompt"
 msgstr "Следующее приглашение"
 
-#: crates/window/src/app/shortcut_list.rs:197
+#: crates/window/src/app/shortcut_list.rs:195
 msgid "General"
 msgstr "Общие"
 
@@ -1124,79 +1130,80 @@ msgstr "Общие"
 msgid "Showing sessions together needs a newer terminal server"
 msgstr "Для показа сеансов вместе нужен более новый терминальный сервер"
 
-#: crates/window/src/app/tabs.rs:775
+#: crates/window/src/app/tabs.rs:779
 msgid "Splitting needs a newer terminal server"
 msgstr "Для разделения нужен более новый терминальный сервер"
 
-#: crates/window/src/app/tabs.rs:783
+#: crates/window/src/app/tabs.rs:787
 msgid "This tab cannot be split any further"
 msgstr "Эту вкладку больше нельзя разделить"
 
-#: crates/window/src/app/view.rs:343
+#: crates/window/src/app/view.rs:391
 #, rust-format
 msgid "Sessions ({count} detached)"
 msgid_plural "Sessions ({count} detached)"
 msgstr[0] "Сеансы ({count} отсоединён)"
 msgstr[1] "Сеансы ({count} отсоединены)"
-msgstr[2] "Сеансы ({count} отсоединены)"
+msgstr[2] "Сеансы ({count} отсоединено)"
 
-#: crates/window/src/app/view.rs:636
+#: crates/window/src/app/view.rs:649
 msgid "Find Previous"
 msgstr "Найти предыдущее"
 
-#: crates/window/src/app/view.rs:641
+#: crates/window/src/app/view.rs:654
 msgid "Find Next"
 msgstr "Найти следующее"
 
-#: crates/window/src/app/view.rs:646
+#: crates/window/src/app/view.rs:659
 msgid "Close Find"
 msgstr "Закрыть поиск"
 
-#: crates/window/src/app/view.rs:653 crates/window/src/app/view.rs:654
+#: crates/window/src/app/view.rs:666 crates/window/src/app/view.rs:667
 msgid "No matches"
 msgstr "Нет совпадений"
 
-#: crates/window/src/app/view.rs:837
+#: crates/window/src/app/view.rs:886
 msgid "Colour"
 msgstr "Цвет"
 
-#: crates/window/src/app/view.rs:924
-msgid "In This Window"
-msgstr "В этом окне"
-
-#: crates/window/src/app/view.rs:927
-msgid "In Other Windows"
-msgstr "В других окнах"
-
-#: crates/window/src/app/view.rs:930
-msgid "Detached"
-msgstr "Отсоединённые"
-
-#: crates/window/src/app/view.rs:941
-msgid "No Matching Sessions"
-msgstr "Подходящие сеансы не найдены"
-
-#: crates/window/src/app/view.rs:943
-msgid "Try a different session name, tab title, or running program."
-msgstr "Попробуйте другое имя сеанса, заголовок вкладки или запущенную программу."
-
-#: crates/window/src/app/view.rs:946
-msgid "Clear Filter"
-msgstr "Сбросить фильтр"
-
-#: crates/window/src/app/view.rs:950
-msgid "No Active Sessions"
-msgstr "Нет активных сеансов"
-
-#: crates/window/src/app/view.rs:951
-msgid "Start a new session to run programs in the background."
-msgstr "Создайте новый сеанс, чтобы программы работали в фоне."
-
-#: crates/window/src/app/view.rs:963
+#: crates/window/src/app/view.rs:960
 msgid "Filter sessions"
 msgstr "Фильтровать сеансы"
 
-#: crates/window/src/app/view.rs:1008
+#: crates/window/src/app/view.rs:1000
+msgid "In This Window"
+msgstr "В этом окне"
+
+#: crates/window/src/app/view.rs:1003
+msgid "In Other Windows"
+msgstr "В других окнах"
+
+#: crates/window/src/app/view.rs:1006
+msgid "Detached"
+msgstr "Отсоединённые"
+
+#: crates/window/src/app/view.rs:1023
+msgid "No Matching Sessions"
+msgstr "Подходящие сеансы не найдены"
+
+#: crates/window/src/app/view.rs:1025
+msgid "Try a different session name, tab title, or running program."
+msgstr ""
+"Попробуйте другое имя сеанса, заголовок вкладки или запущенную программу."
+
+#: crates/window/src/app/view.rs:1028
+msgid "Clear Filter"
+msgstr "Сбросить фильтр"
+
+#: crates/window/src/app/view.rs:1032
+msgid "No Active Sessions"
+msgstr "Нет активных сеансов"
+
+#: crates/window/src/app/view.rs:1033
+msgid "Start a new session to run programs in the background."
+msgstr "Создайте новый сеанс, чтобы программы работали в фоне."
+
+#: crates/window/src/app/view.rs:1047
 #, rust-format
 msgid "Close {count} Idle"
 msgid_plural "Close {count} Idle"
@@ -1204,23 +1211,23 @@ msgstr[0] "Закрыть {count} неактивный"
 msgstr[1] "Закрыть {count} неактивных"
 msgstr[2] "Закрыть {count} неактивных"
 
-#: crates/window/src/app/view.rs:1029
+#: crates/window/src/app/view.rs:1068
 msgid "Detached Session Actions"
 msgstr "Действия с отсоединёнными сеансами"
 
-#: crates/window/src/app/view.rs:1038
+#: crates/window/src/app/view.rs:1077
 msgid "Open All Detached"
 msgstr "Открыть все отсоединённые"
 
-#: crates/window/src/app/view.rs:1043
+#: crates/window/src/app/view.rs:1082
 msgid "Close All Detached"
 msgstr "Закрыть все отсоединённые"
 
-#: crates/window/src/app/view.rs:1062
+#: crates/window/src/app/view.rs:1101
 msgid "Select Sessions"
 msgstr "Выбор сеансов"
 
-#: crates/window/src/app/view.rs:1065
+#: crates/window/src/app/view.rs:1104
 #, rust-format
 msgid "{count} Selected"
 msgid_plural "{count} Selected"
@@ -1228,24 +1235,28 @@ msgstr[0] "Выбран {count}"
 msgstr[1] "Выбрано {count}"
 msgstr[2] "Выбрано {count}"
 
-#: crates/window/src/app/view.rs:1089
+#: crates/window/src/app/view.rs:1128
 msgid "Deselect All"
 msgstr "Снять выбор"
 
-#: crates/window/src/app/view.rs:1097
+#: crates/window/src/app/view.rs:1136
 msgid "Done"
 msgstr "Готово"
 
-#: crates/window/src/app/view.rs:1145
+#: crates/window/src/app/view.rs:1196
 #, rust-format
 msgid "Close Selected ({count})"
 msgstr "Закрыть выбранные ({count})"
 
-#: crates/window/src/app/view.rs:1162 crates/window/src/app/view.rs:1359
+#: crates/window/src/app/view.rs:1220 crates/window/src/app/view.rs:1418
 msgid "Select"
 msgstr "Выбрать"
 
-#: crates/window/src/app/view.rs:1216
+#: crates/window/src/app/view.rs:1255
+msgid "Active"
+msgstr "Активный"
+
+#: crates/window/src/app/view.rs:1293
 #, rust-format
 msgid "{count} running"
 msgid_plural "{count} running"
@@ -1253,35 +1264,31 @@ msgstr[0] "{count} запущена"
 msgstr[1] "{count} запущены"
 msgstr[2] "{count} запущено"
 
-#: crates/window/src/app/view.rs:1224
+#: crates/window/src/app/view.rs:1301
 msgid "Idle"
 msgstr "Свободен"
 
-#: crates/window/src/app/view.rs:1228
-msgid "Active"
-msgstr "Активный"
-
-#: crates/window/src/app/view.rs:1253
+#: crates/window/src/app/view.rs:1312
 #, rust-format
 msgid "Rename {session}"
 msgstr "Переименовать {session}"
 
-#: crates/window/src/app/view.rs:1264
+#: crates/window/src/app/view.rs:1323
 #, rust-format
 msgid "Detach {session}"
 msgstr "Отсоединить {session}"
 
-#: crates/window/src/app/view.rs:1275
+#: crates/window/src/app/view.rs:1334
 #, rust-format
 msgid "Close {session}"
 msgstr "Закрыть {session}"
 
-#: crates/window/src/app/view.rs:1285
+#: crates/window/src/app/view.rs:1344
 #, rust-format
 msgid "More Actions for {session}"
 msgstr "Другие действия для {session}"
 
-#: crates/window/src/app/view.rs:1352
+#: crates/window/src/app/view.rs:1411
 msgid "Open in New Window"
 msgstr "Открыть в новом окне"
 

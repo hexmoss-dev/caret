@@ -210,7 +210,7 @@ impl Shortcut {
         }
     }
 
-    /// The shortcut as the toolkit writes accelerators, such as `"<Shift><Control>t"`.
+    /// The shortcut as the toolkit writes accelerators, such as `"<Control><Shift>t"`.
     fn accelerator(self) -> String {
         let mut written = String::new();
         for (held, name) in [

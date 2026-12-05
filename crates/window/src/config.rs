@@ -686,23 +686,38 @@ pub fn write(key: &str, value: impl Into<Value>) {
 /// Sets `key` to `value` in `config.toml` (globally or under `[profiles.<profile>]`),
 /// keeping the rest of the file intact.
 pub fn write_in(profile: Option<&str>, key: &str, value: impl Into<Value>) -> bool {
+    let Some(path) = path() else {
+        return false;
+    };
+    write_in_at(&path, profile, key, value)
+}
+
+fn write_in_at(path: &Path, profile: Option<&str>, key: &str, value: impl Into<Value>) -> bool {
     let value = toml_edit::value(value);
-    edit(|document| match profile {
-        None => document[key] = value,
+    edit_at(path, |document| match profile {
+        None => {
+            document[key] = value;
+            true
+        }
         Some(name) => {
-            if !document.contains_key("profiles") || !document["profiles"].is_table_like() {
+            if !document.contains_key("profiles") {
                 let mut profiles = Table::new();
                 profiles.set_implicit(true);
                 document["profiles"] = Item::Table(profiles);
             }
-            if let Some(profiles) = document["profiles"].as_table_like_mut() {
-                if !profiles.contains_key(name) {
-                    profiles.insert(name, Item::Table(Table::new()));
-                }
-                if let Some(table) = profiles.get_mut(name).and_then(Item::as_table_like_mut) {
-                    table.insert(key, value);
-                }
+            let Some(profiles) = document["profiles"].as_table_like_mut() else {
+                tracing::warn!("{}: `profiles` is not a table", path.display());
+                return false;
+            };
+            if !profiles.contains_key(name) {
+                profiles.insert(name, Item::Table(Table::new()));
             }
+            let Some(table) = profiles.get_mut(name).and_then(Item::as_table_like_mut) else {
+                tracing::warn!("{}: `profiles.{name}` is not a table", path.display());
+                return false;
+            };
+            table.insert(key, value);
+            true
         }
     })
 }
@@ -710,56 +725,80 @@ pub fn write_in(profile: Option<&str>, key: &str, value: impl Into<Value>) -> bo
 /// Removes `key` from `config.toml` (globally or under `[profiles.<profile>]`) so it falls
 /// back to its default.
 pub fn remove_in(profile: Option<&str>, key: &str) -> bool {
-    edit(|document| match profile {
-        None => {
-            document.remove(key);
-        }
-        Some(name) => {
-            if let Some(table) = document
-                .get_mut("profiles")
-                .and_then(Item::as_table_like_mut)
-                .and_then(|profiles| profiles.get_mut(name))
-                .and_then(Item::as_table_like_mut)
-            {
-                table.remove(key);
+    let Some(path) = path() else {
+        return false;
+    };
+    remove_in_at(&path, profile, key)
+}
+
+fn remove_in_at(path: &Path, profile: Option<&str>, key: &str) -> bool {
+    edit_at(path, |document| {
+        match profile {
+            None => {
+                document.remove(key);
+            }
+            Some(name) => {
+                if let Some(table) = profile_table_mut(document, name) {
+                    table.remove(key);
+                }
             }
         }
+        true
     })
 }
 
 /// Removes all Caret setting keys from `config.toml` (globally or for `profile`), keeping
 /// `[keys]`, other `[profiles]`, and comments intact.
 pub fn reset_settings(profile: Option<&str>) -> bool {
-    edit(|document| match profile {
-        None => {
-            for key in SETTING_KEYS {
-                document.remove(key);
-            }
-        }
-        Some(name) => {
-            if let Some(table) = document
-                .get_mut("profiles")
-                .and_then(Item::as_table_like_mut)
-                .and_then(|profiles| profiles.get_mut(name))
-                .and_then(Item::as_table_like_mut)
-            {
+    let Some(path) = path() else {
+        return false;
+    };
+    reset_settings_at(&path, profile)
+}
+
+fn reset_settings_at(path: &Path, profile: Option<&str>) -> bool {
+    edit_at(path, |document| {
+        match profile {
+            None => {
                 for key in SETTING_KEYS {
-                    table.remove(key);
+                    document.remove(key);
+                }
+            }
+            Some(name) => {
+                if let Some(table) = profile_table_mut(document, name) {
+                    for key in SETTING_KEYS {
+                        table.remove(key);
+                    }
                 }
             }
         }
+        true
     })
+}
+
+fn profile_table_mut<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Option<&'a mut dyn TableLike> {
+    document
+        .get_mut("profiles")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|profiles| profiles.get_mut(name))
+        .and_then(Item::as_table_like_mut)
+}
+
+/// Formats a font point size without a trailing `.0` for whole numbers.
+pub fn format_points(points: f32) -> String {
+    if (points - points.round()).abs() < 0.01 {
+        format!("{:.0}", points.round())
+    } else {
+        format!("{points:.1}")
+    }
 }
 
 /// Formats an optional font family and size as Caret's `font` setting string.
 pub fn format_font(family: Option<&str>, size: Option<f32>) -> String {
-    let size = size.map(|points| {
-        if (points - points.round()).abs() < 0.01 {
-            format!("{:.0}", points.round())
-        } else {
-            format!("{points:.1}")
-        }
-    });
+    let size = size.map(format_points);
     match (family.filter(|f| !f.trim().is_empty()), size) {
         (Some(family), Some(size)) => format!("{} {size}", family.trim()),
         (Some(family), None) => family.trim().to_owned(),
@@ -796,10 +835,14 @@ pub fn parse_font(text: &str) -> (Option<String>, Option<f32>) {
 /// Available colour schemes: Caret's built-in `"caret"` followed by sorted `.toml` scheme
 /// files in `~/.config/caret/schemes/`.
 pub fn available_schemes() -> Vec<String> {
-    let mut names = vec![palette::OWN.to_owned()];
     let Some(directory) = path().and_then(|path| Some(path.parent()?.join("schemes"))) else {
-        return names;
+        return vec![palette::OWN.to_owned()];
     };
+    available_schemes_in(&directory)
+}
+
+fn available_schemes_in(directory: &Path) -> Vec<String> {
+    let mut names = vec![palette::OWN.to_owned()];
     let Ok(entries) = std::fs::read_dir(directory) else {
         return names;
     };
@@ -869,13 +912,10 @@ fn preset_text(layout: &str, panes: &[SavedPane]) -> String {
     document.to_string()
 }
 
-/// Changes `config.toml` with `change`, keeping the rest of the file as it is; whether it
-/// was changed.
-fn edit(change: impl FnOnce(&mut DocumentMut)) -> bool {
-    let Some(path) = path() else {
-        return false;
-    };
-    let text = match std::fs::read_to_string(&path) {
+/// Changes `path` with `change`, keeping the rest of the file as it is; whether it was
+/// changed.
+fn edit_at(path: &Path, change: impl FnOnce(&mut DocumentMut) -> bool) -> bool {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
@@ -890,14 +930,16 @@ fn edit(change: impl FnOnce(&mut DocumentMut)) -> bool {
             return false;
         }
     };
-    change(&mut document);
+    if !change(&mut document) {
+        return false;
+    }
     // Written beside it and renamed over it, so that no reader sees half a file.
     let written = path.with_extension("toml.new");
     let saved = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&written, document.to_string()))
-        .and_then(|()| std::fs::rename(&written, &path));
+        .and_then(|()| std::fs::rename(&written, path));
     if let Err(error) = saved {
         tracing::warn!("writing {}: {error}", path.display());
         return false;
@@ -1360,5 +1402,90 @@ mod tests {
         let parsed = parse_features("zero, ss01, calt=0").expect("valid features");
         assert_eq!(format_features(&parsed), "zero, ss01, calt=0");
         assert!(parse_features("zero, =").is_none());
+    }
+
+    #[test]
+    fn write_remove_and_reset_settings_handle_global_profiles_and_errors() {
+        let dir = std::env::temp_dir().join(format!(
+            "caret-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("config.toml");
+
+        assert!(write_in_at(&path, None, "opacity", 0.85));
+        assert!(write_in_at(&path, None, "ligatures", false));
+        assert!(write_in_at(&path, Some("work"), "font", "Adwaita Mono 13"));
+        assert!(write_in_at(&path, Some("other"), "audible-bell", false));
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("opacity = 0.85\n"), "clean float: {text}");
+        let parsed_work = Config::parse(&path, &text, Some("work"));
+        assert!((parsed_work.opacity - 0.85).abs() < 1e-6);
+        assert!(!parsed_work.ligatures);
+        assert_eq!(parsed_work.font.as_deref(), Some("Adwaita Mono"));
+        assert_eq!(parsed_work.font_size, Some(13.0));
+
+        // Removing a profile key leaves global settings intact.
+        assert!(remove_in_at(&path, Some("work"), "font"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed_work = Config::parse(&path, &text, Some("work"));
+        assert_eq!(parsed_work.font, None);
+        assert!(!parsed_work.ligatures);
+
+        // Resetting a profile clears only that profile, keeping global and sibling profiles.
+        assert!(write_in_at(&path, Some("work"), "smooth-scroll", true));
+        assert!(reset_settings_at(&path, Some("work")));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed_work = Config::parse(&path, &text, Some("work"));
+        assert!(!parsed_work.smooth_scroll);
+        assert!(!parsed_work.ligatures);
+        let parsed_other = Config::parse(&path, &text, Some("other"));
+        assert!(!parsed_other.audible_bell);
+
+        // Resetting global clears top-level settings while preserving profiles and [keys].
+        let mut with_keys = text;
+        with_keys.push_str("\n[keys]\ncopy = \"Ctrl+Shift+C\"\n");
+        std::fs::write(&path, with_keys).unwrap();
+        assert!(reset_settings_at(&path, None));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed_global = Config::parse(&path, &text, None);
+        assert!(parsed_global.ligatures);
+        assert!(parsed_global.keys.contains_key(&Action::Copy));
+        let parsed_other = Config::parse(&path, &text, Some("other"));
+        assert!(!parsed_other.audible_bell);
+
+        // Non-table `profiles` or `profiles.<name>` returns false without corrupting the file.
+        std::fs::write(&path, "profiles = \"broken\"\n").unwrap();
+        assert!(!write_in_at(&path, Some("work"), "ligatures", false));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "profiles = \"broken\"\n"
+        );
+
+        std::fs::write(&path, "[profiles]\nwork = \"broken\"\n").unwrap();
+        assert!(!write_in_at(&path, Some("work"), "ligatures", false));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[profiles]\nwork = \"broken\"\n"
+        );
+
+        // Scheme discovery returns built-in "caret" plus sorted valid `.toml` files.
+        let schemes = dir.join("schemes");
+        std::fs::create_dir_all(&schemes).unwrap();
+        std::fs::write(schemes.join("nord.toml"), "").unwrap();
+        std::fs::write(schemes.join("amber.toml"), "").unwrap();
+        std::fs::write(schemes.join("caret.toml"), "").unwrap();
+        std::fs::write(schemes.join(".hidden.toml"), "").unwrap();
+        std::fs::write(schemes.join("notes.txt"), "").unwrap();
+        assert_eq!(
+            available_schemes_in(&schemes),
+            vec!["caret".to_owned(), "amber".to_owned(), "nord".to_owned()]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

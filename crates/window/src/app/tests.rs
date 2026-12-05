@@ -89,7 +89,7 @@ impl Harness {
                     searches: 0,
                     confirming: None,
                     return_to_sessions: false,
-                    return_to_preferences: false,
+                    return_to_preferences: None,
                     commands: 0,
                     closing: None,
                     fonts,
@@ -1534,4 +1534,165 @@ fn preferences_dialog_live_updates_search_validation_and_reset() {
     // Closing Preferences returns cleanly.
     h.driver.send(view::Message::ClosePreferences);
     assert!(h.with_app(|app| app.chrome.preferences.is_none()));
+}
+
+#[test]
+fn preferences_profile_reset_preserves_target_and_session_colors_redraws() {
+    let config = Config {
+        font: Some("CustomNonMonoFont".to_owned()),
+        ..Config::default()
+    };
+    let mut h = Harness::new(config);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    h.with_app_mut(|app| app.profile = Some("work".to_owned()));
+
+    h.driver.send(view::Message::Act(Action::Preferences));
+    // Custom configured font stays listed so the combo row never hides it.
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.font_families.iter().any(|f| f == "CustomNonMonoFont"))
+    }));
+
+    // Toggling Session Colours marks dirty and draws a frame even in a single-session window.
+    let _ = h.take_frames();
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::SessionColors(false),
+    )));
+    assert!(h.with_app(|app| !app.config.session_colors));
+    assert!(h.frames_count() >= 1);
+
+    // Reset in profile mode captures Some("work") into Confirm::ResetSettings even after
+    // confirm() clears chrome.preferences, and preserves edit_profile on return.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::ResetSettings,
+    )));
+    assert!(h.with_app(|app| {
+        app.chrome.preferences.is_none()
+            && matches!(
+                app.confirming,
+                Some(super::confirm::Confirm::ResetSettings(Some(ref name))) if name == "work"
+            )
+    }));
+    h.driver.press("Reset");
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.edit_profile)
+    }));
+
+    // Switching to Edit Global and cancelling Reset preserves edit_profile = false.
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::ToggleTarget,
+    )));
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| !p.edit_profile)
+    }));
+    h.driver.send(view::Message::Pref(Box::new(
+        super::preferences::PrefMsg::ResetSettings,
+    )));
+    assert!(h.with_app(|app| {
+        matches!(
+            app.confirming,
+            Some(super::confirm::Confirm::ResetSettings(None))
+        )
+    }));
+    h.driver.press("Cancel");
+    assert!(h.with_app(|app| {
+        app.chrome
+            .preferences
+            .as_ref()
+            .is_some_and(|p| !p.edit_profile)
+    }));
+}
+
+#[test]
+fn close_session_detach_from_sessions_detaches_before_refreshing_list() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    h.with_app_mut(|app| app.show_session(SessionId(2)));
+    h.deliver(Message::Attached {
+        session: SessionId(2),
+        tabs: vec![WireTab {
+            terminal: TerminalId(2),
+            title: "beta".to_owned(),
+            name: None,
+        }],
+    });
+    let _ = h.drain_requests();
+
+    // Open Sessions, click inline Close on beta, confirm via Detach.
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, _) = h.last_ask_id().expect("SessionList asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![
+                session_entry(1, Some("alpha"), Some(1), 1, 1, "alpha"),
+                session_entry(2, Some("beta"), Some(2), 1, 2, "beta"),
+            ],
+        },
+    });
+    let _ = h.drain_requests();
+
+    h.driver.press("Close beta");
+    let (prog_id, _) = h.last_ask_id().expect("ProgramNames asked");
+    h.deliver(Message::Answer {
+        id: prog_id,
+        answer: Answer::ProgramNames {
+            programs: vec!["vim".to_owned()],
+        },
+    });
+    let _ = h.drain_requests();
+
+    h.driver.press("Detach");
+    let requests = h.drain_requests();
+    let detach_pos = requests
+        .iter()
+        .position(|req| {
+            matches!(
+                req,
+                Request::Detach {
+                    session: SessionId(2)
+                }
+            )
+        })
+        .expect("Detach sent");
+    let list_pos = requests
+        .iter()
+        .position(|req| {
+            matches!(
+                req,
+                Request::Ask {
+                    question: Question::SessionList,
+                    ..
+                }
+            )
+        })
+        .expect("SessionList asked to return to Sessions");
+    assert!(
+        detach_pos < list_pos,
+        "Detach must precede SessionList refresh: {requests:?}"
+    );
+}
+
+#[test]
+fn close_selected_gone_answer_opens_confirmation_without_quitting() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "alpha");
+    let _ = h.drain_requests();
+
+    h.with_app_mut(|app| app.close_selected_sessions(vec![SessionId(2), SessionId(3)]));
+    let (ask_id, _) = h.last_ask_id().expect("Programs asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::Gone,
+    });
+    assert!(!h.driver.closed());
+    assert!(h.driver.shows("Close Selected Sessions?"));
 }

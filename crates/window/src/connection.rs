@@ -2,7 +2,9 @@
 //! what the server sends comes into the event loop through a channel.
 
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use caret_protocol::client::ConnectError;
 use caret_protocol::{Bytes, Message, Question, Request, TerminalId};
@@ -12,6 +14,9 @@ use crate::told;
 /// Bytes of input in one message. The server hangs up on a message past
 /// [`caret_protocol::LONGEST`], which a large paste could otherwise be.
 pub const INPUT_PIECE: usize = 1 << 20;
+
+/// Bounds how long flushing queued requests on exit can block if the server stalls.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What the reader thread passes on.
 pub enum Received {
@@ -38,18 +43,8 @@ impl Connection {
     pub fn open(app_id: &str) -> Result<(Self, told::Receiver<Received>), ConnectError> {
         let (mut stream, version) =
             caret_protocol::client::connect(app_id, caret_protocol::NEWEST)?;
-        let mut out = stream.try_clone().map_err(ConnectError::Greet)?;
-        let (writer, written) = mpsc::channel::<Vec<u8>>();
-        let writer_thread = std::thread::Builder::new()
-            .name("server writer".to_owned())
-            .spawn(move || {
-                for bytes in written {
-                    if out.write_all(&bytes).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(ConnectError::Greet)?;
+        let out = stream.try_clone().map_err(ConnectError::Greet)?;
+        let (writer, writer_thread) = spawn_writer(out).map_err(ConnectError::Greet)?;
         let (messages, received) = told::channel().map_err(ConnectError::Greet)?;
         std::thread::Builder::new()
             .name("server reader".to_owned())
@@ -135,6 +130,25 @@ impl Drop for Connection {
     }
 }
 
+fn spawn_writer(
+    mut out: UnixStream,
+) -> std::io::Result<(mpsc::Sender<Vec<u8>>, std::thread::JoinHandle<()>)> {
+    if let Err(error) = out.set_write_timeout(Some(WRITE_TIMEOUT)) {
+        tracing::warn!("setting server socket write timeout: {error}");
+    }
+    let (writer, written) = mpsc::channel::<Vec<u8>>();
+    let writer_thread = std::thread::Builder::new()
+        .name("server writer".to_owned())
+        .spawn(move || {
+            for bytes in written {
+                if out.write_all(&bytes).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok((writer, writer_thread))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +180,39 @@ mod tests {
         assert_eq!(received.len(), pasted.len());
         let first_difference = received.iter().zip(&pasted).position(|(a, b)| a != b);
         assert_eq!(first_difference, None);
+    }
+
+    #[test]
+    fn finish_flushes_queued_requests_to_the_socket_before_returning() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let (writer, writer_thread) = spawn_writer(client).unwrap();
+        let mut connection = Connection {
+            writer: Some(writer),
+            writer_thread: Some(writer_thread),
+            version: caret_protocol::NEWEST,
+            next_question: 1,
+        };
+        connection.send(&Request::Detach {
+            session: caret_protocol::SessionId(7),
+        });
+        connection.send(&Request::CloseSession {
+            session: caret_protocol::SessionId(9),
+        });
+        connection.finish();
+
+        let first: Request = caret_protocol::receive(&mut server).unwrap().unwrap();
+        let second: Request = caret_protocol::receive(&mut server).unwrap().unwrap();
+        assert_eq!(
+            first,
+            Request::Detach {
+                session: caret_protocol::SessionId(7)
+            }
+        );
+        assert_eq!(
+            second,
+            Request::CloseSession {
+                session: caret_protocol::SessionId(9)
+            }
+        );
     }
 }
