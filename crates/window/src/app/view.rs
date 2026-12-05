@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::{Rc, Weak};
 
-use caret_protocol::SessionId;
+use caret_protocol::{SessionId, TerminalId};
 use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::style::{Choices, Scheme};
@@ -41,9 +41,17 @@ fn pack_rgba(color: meridian_toolkit::style::Color) -> u32 {
     ])
 }
 
+/// Stable identity for a toolbar tab or session tab across reorders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TabKey {
+    Tab(TerminalId),
+    Session(SessionId),
+}
+
 /// A tab as the toolbar shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabLabel {
+    pub key: TabKey,
     pub title: String,
     pub tooltip: String,
     /// Something happened in the tab while it was out of sight.
@@ -127,9 +135,10 @@ pub struct Chrome {
     pub page_subtitle: Option<String>,
     /// Whether the currently shown tab is protected from closing.
     pub current_protected: bool,
-    /// The tabs as the toolbar shows them, and which one is shown.
+    /// The tabs as the toolbar shows them, which one is shown, and any actively dragged slot.
     pub tabs: Vec<TabLabel>,
     pub selected: usize,
+    pub dragged_tab: Option<usize>,
     /// The find bar, while it is open.
     pub search: Option<Search>,
     /// The address of the link under the pointer.
@@ -290,7 +299,7 @@ impl App {
             Message::NewTabMenu(x, y) => self.open_new_menu((x, y)),
             Message::TabWheel(turned) => self.turn_tabs(turned),
             Message::TabDragged(index, phase) => self.tab_dragged(index, phase),
-            Message::TabOver(index) => self.tab_over = Some(index),
+            Message::TabOver(index) => self.tab_over(index),
             Message::TabDetached(index) => self.tab_detached(index),
             Message::Respond(index) => self.press_response(index),
             Message::DialogText(text) => self.dialog_text_changed(text),
@@ -384,9 +393,16 @@ impl App {
         if self.chrome.tabs.len() > 1 {
             page = page.middle(self.tab_bar());
             // Keep the active tab in sight when tabs overflow horizontally.
-            if self.tab_revealed.get() != Some(self.chrome.selected) {
-                self.tab_revealed.set(Some(self.chrome.selected));
-                self.ui.reveal(self.chrome.selected);
+            let active = self
+                .chrome
+                .tabs
+                .get(self.chrome.selected)
+                .map(|tab| tab.key);
+            if self.tab_revealed.get() != active {
+                self.tab_revealed.set(active);
+                if let Some(key) = active {
+                    self.ui.reveal(key);
+                }
             }
         } else {
             self.tab_revealed.set(None);
@@ -614,7 +630,9 @@ impl App {
     /// The tabs, or the sessions while the window shows several, on the toolbar.
     fn tab_bar(&self) -> View<Message> {
         let items = self.chrome.tabs.iter().map(|tab| {
-            let mut item = TabItem::new(tab.title.clone()).tooltip(tab.tooltip.clone());
+            let mut item = TabItem::new(tab.title.clone())
+                .tooltip(tab.tooltip.clone())
+                .key(tab.key);
             let mut leading: Vec<View<Message>> = Vec::new();
             if tab.protected {
                 leading.push(icon("changes-prevent-symbolic", 12.0).into());
@@ -685,6 +703,7 @@ impl App {
         .on_wheel(|_, dy| Message::TabWheel(dy))
         .menu(Message::TabMenu)
         .movable(Message::TabDragged, Message::TabOver)
+        .dragged(self.chrome.dragged_tab)
         .detach(Message::TabDetached)
         .into()
     }

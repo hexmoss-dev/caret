@@ -19,12 +19,12 @@ use caret_protocol::{
 use meridian_toolkit::style::{Choices, Scheme};
 use meridian_toolkit::testing::AppDriver;
 use meridian_toolkit::{
-    AccessHandle, App as ToolkitApp, Cursor, CursorHandle, ImeHandle, Keystroke, Keysym,
+    AccessHandle, App as ToolkitApp, Cursor, CursorHandle, DragPhase, ImeHandle, Keystroke, Keysym,
     Modifiers as Held, Role, WindowGeometry, WindowState as ToolkitWindowState,
 };
 
-use super::view::{self, Chrome, Window};
-use super::{App, Backend, HeadlessBackend, on_disk, palette};
+use super::view::{self, Chrome, TabKey, Window};
+use super::{App, Asked, Backend, HeadlessBackend, on_disk, palette};
 use crate::atlas::Atlas;
 use crate::config::{Config, ScrollBars};
 use crate::connection::{Connection, Received};
@@ -141,7 +141,7 @@ impl Harness {
                     scheme_told: Cell::new(None),
                     drawn_scheme: Cell::new(None),
                     tab_revealed: Cell::new(None),
-                    tab_over: None,
+                    tab_drag: None,
                 })
             });
             Window { app }
@@ -2013,4 +2013,240 @@ fn detaching_or_moving_protected_tab_retains_protection_state() {
     });
     h.with_app_mut(|app| app.move_tab_to(TerminalId(1), SessionId(3), 0));
     assert!(h.with_app(|app| app.session_is_protected(SessionId(3))));
+}
+
+fn three_tab_harness() -> Harness {
+    let mut h = Harness::new(Config::default());
+    h.deliver(Message::Attached {
+        session: SessionId(1),
+        tabs: vec![
+            WireTab {
+                terminal: TerminalId(1),
+                title: "alpha".to_owned(),
+                name: None,
+            },
+            WireTab {
+                terminal: TerminalId(2),
+                title: "beta".to_owned(),
+                name: None,
+            },
+            WireTab {
+                terminal: TerminalId(3),
+                title: "gamma".to_owned(),
+                name: None,
+            },
+        ],
+    });
+    h.driver.send(view::Message::ShowTab(1));
+    let _ = h.drain_requests();
+    h
+}
+
+fn toolbar_keys(h: &Harness) -> Vec<TabKey> {
+    h.with_app(|app| app.chrome.tabs.iter().map(|tab| tab.key).collect())
+}
+
+#[test]
+fn tab_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
+    let mut h = three_tab_harness();
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Tab(TerminalId(1)),
+            TabKey::Tab(TerminalId(2)),
+            TabKey::Tab(TerminalId(3)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 1);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(0));
+
+    h.driver.send(view::Message::TabOver(2));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Tab(TerminalId(2)),
+            TabKey::Tab(TerminalId(1)),
+            TabKey::Tab(TerminalId(3)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 0);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(1));
+    assert!(h.drain_requests().is_empty());
+
+    h.driver.send(view::Message::TabOver(3));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Tab(TerminalId(2)),
+            TabKey::Tab(TerminalId(3)),
+            TabKey::Tab(TerminalId(1)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(2));
+    assert!(h.drain_requests().is_empty());
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Refused));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Tab(TerminalId(1)),
+            TabKey::Tab(TerminalId(2)),
+            TabKey::Tab(TerminalId(3)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 1);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+    assert!(h.drain_requests().is_empty());
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    h.driver.send(view::Message::TabOver(3));
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Ended));
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Tab(TerminalId(2)),
+            TabKey::Tab(TerminalId(3)),
+            TabKey::Tab(TerminalId(1)),
+        ]
+    );
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::MoveTab {
+            terminal: TerminalId(1),
+            session: SessionId(1),
+            index: 2,
+        }]
+    );
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    h.driver.send(view::Message::TabOver(2));
+    h.driver.send(view::Message::TabOver(0));
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Ended));
+    assert!(h.drain_requests().is_empty());
+}
+
+#[test]
+fn tab_drag_detaches_by_key_and_clears_on_remote_close() {
+    let mut h = three_tab_harness();
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    h.driver.send(view::Message::TabOver(2));
+    assert_eq!(toolbar_keys(&h)[0], TabKey::Tab(TerminalId(2)));
+    h.driver.send(view::Message::TabDetached(0));
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+    let (ask_id, question) = h.last_ask_id().expect("NewSession ask for detach");
+    assert!(matches!(question, Question::NewSession));
+    assert!(h.with_app(|app| matches!(app.asked.get(&ask_id), Some(Asked::Window(TerminalId(1))))));
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Ended));
+    assert!(h.drain_requests().is_empty());
+
+    h.driver
+        .send(view::Message::TabDragged(2, DragPhase::Began));
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(2));
+    h.deliver(Message::TabClosed {
+        session: SessionId(1),
+        terminal: TerminalId(3),
+    });
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+    h.driver.send(view::Message::TabOver(0));
+    h.driver
+        .send(view::Message::TabDragged(2, DragPhase::Ended));
+    assert!(h.drain_requests().is_empty());
+}
+
+#[test]
+fn session_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "one");
+    for (session, terminal, title) in [
+        (SessionId(2), TerminalId(2), "two"),
+        (SessionId(3), TerminalId(3), "three"),
+    ] {
+        h.with_app_mut(|app| app.show_session(session));
+        h.deliver(Message::Attached {
+            session,
+            tabs: vec![WireTab {
+                terminal,
+                title: title.to_owned(),
+                name: None,
+            }],
+        });
+    }
+    h.driver.send(view::Message::ShowTab(1));
+    let _ = h.drain_requests();
+
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Session(SessionId(1)),
+            TabKey::Session(SessionId(2)),
+            TabKey::Session(SessionId(3)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 1);
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(0));
+
+    h.driver.send(view::Message::TabOver(3));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Session(SessionId(2)),
+            TabKey::Session(SessionId(3)),
+            TabKey::Session(SessionId(1)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 0);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(2));
+    assert_eq!(
+        h.with_app(|app| app.tabs[app.selected].session),
+        SessionId(2)
+    );
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Refused));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Session(SessionId(1)),
+            TabKey::Session(SessionId(2)),
+            TabKey::Session(SessionId(3)),
+        ]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 1);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
+
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Began));
+    h.driver.send(view::Message::TabOver(2));
+    h.driver
+        .send(view::Message::TabDragged(0, DragPhase::Ended));
+    assert_eq!(
+        toolbar_keys(&h),
+        vec![
+            TabKey::Session(SessionId(2)),
+            TabKey::Session(SessionId(1)),
+            TabKey::Session(SessionId(3)),
+        ]
+    );
+    assert_eq!(
+        h.with_app(|app| app.sessions.clone()),
+        vec![SessionId(2), SessionId(1), SessionId(3)]
+    );
+    assert_eq!(h.with_app(|app| app.chrome.selected), 0);
+    assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
 }

@@ -12,7 +12,7 @@ use caret_protocol::{Bytes, Command, Frame, Question, Request, Rgb, SessionId, S
 use gettextrs::gettext;
 use meridian_toolkit::DragPhase;
 
-use super::view::TabLabel;
+use super::view::{TabKey, TabLabel};
 use super::{App, Asked};
 use crate::config::SessionListClick;
 use crate::glide::Glide;
@@ -28,6 +28,14 @@ const PROTECT_TABS: u16 = 7;
 
 /// How long a command runs before its tab is marked, so that quick ones do not flicker.
 const MARKED_AFTER: Duration = Duration::from_secs(1);
+
+/// Active drag of a tab or session tab on the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TabDrag {
+    pub key: TabKey,
+    pub origin: usize,
+    pub moved: bool,
+}
 
 pub struct Pane {
     /// Its view of the history while it moves by less than a row at a time.
@@ -471,15 +479,10 @@ impl App {
         let Some(from) = self.tab_of(terminal) else {
             return;
         };
-        let shown = self.tabs.get(self.selected).map(|tab| tab.key);
-        let tab = self.tabs.remove(from);
-        let (start, count) = self.group(tab.session);
-        let index = start + usize::try_from(index).map_or(count, |index| index.min(count));
-        self.tabs.insert(index, tab);
-        if let Some(index) = shown.and_then(|shown| self.tab_of(shown)) {
-            self.selected = index;
-        }
-        self.retitle();
+        let (start, count) = self.group(self.tabs[from].session);
+        let max = count.saturating_sub(1);
+        let to = start + usize::try_from(index).map_or(max, |index| index.min(max));
+        self.move_tab_locally(from, to);
     }
 
     /// Shows the tab after or before the shown one, or the session's next or last tab
@@ -495,45 +498,138 @@ impl App {
         }
     }
 
-    /// Follows the drag of the tab, or the session's tab, at `index` on the toolbar: let
-    /// go of among the others, it goes where it was let go of.
-    pub(super) fn tab_dragged(&mut self, index: usize, phase: DragPhase) {
-        match phase {
-            DragPhase::Began | DragPhase::Moved => {}
-            DragPhase::Refused => self.tab_over = None,
-            DragPhase::Ended => {
-                let Some(over) = self.tab_over.take() else {
-                    return;
-                };
-                // Before the tab at `over`: past the dragged one, it goes one back.
-                let to = if over > index { over - 1 } else { over };
-                if to == index {
-                    return;
+    fn tab_key_at(&self, index: usize) -> Option<TabKey> {
+        if self.grouped() {
+            self.sessions.get(index).copied().map(TabKey::Session)
+        } else {
+            self.tabs.get(index).map(|tab| TabKey::Tab(tab.key))
+        }
+    }
+
+    fn dragged_tab_index(&self) -> Option<usize> {
+        let drag = self.tab_drag?;
+        match (self.grouped(), drag.key) {
+            (true, TabKey::Session(session)) => {
+                self.sessions.iter().position(|&shown| shown == session)
+            }
+            (false, TabKey::Tab(terminal)) => self.tab_of(terminal),
+            _ => None,
+        }
+    }
+
+    fn move_tab_locally(&mut self, from: usize, to: usize) {
+        let shown = self.tabs.get(self.selected).map(|tab| tab.key);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to.min(self.tabs.len()), tab);
+        if let Some(index) = shown.and_then(|shown| self.tab_of(shown)) {
+            self.selected = index;
+        }
+        self.retitle();
+    }
+
+    fn restore_dragged_tab(&mut self, drag: TabDrag) {
+        match drag.key {
+            TabKey::Session(session) => {
+                if self.sessions.contains(&session) {
+                    self.move_session(session, drag.origin);
                 }
-                if self.grouped() {
-                    if let Some(&session) = self.sessions.get(index) {
-                        self.move_session(session, to);
-                    }
-                } else if let (Some(tab), Some(target)) = (self.tabs.get(index), self.tabs.get(to))
-                {
-                    let (key, session) = (tab.key, target.session);
-                    let (start, _) = self.group(session);
-                    self.move_tab_to(key, session, to - start);
+            }
+            TabKey::Tab(terminal) => {
+                if let Some(now) = self.tab_of(terminal) {
+                    let (start, count) = self.group(self.tabs[now].session);
+                    let to = start + drag.origin.min(count.saturating_sub(1));
+                    self.move_tab_locally(now, to);
                 }
             }
         }
     }
 
-    /// Gives the tab, or the session's tab, at `index` on the toolbar a window of its own,
-    /// as it is dragged out of the window.
-    pub(super) fn tab_detached(&mut self, index: usize) {
-        self.tab_over = None;
-        if self.grouped() {
-            if let Some(&session) = self.sessions.get(index) {
-                self.session_to_window(session);
+    /// Live-shuffles the dragged tab or session into the slot before `before`.
+    pub(super) fn tab_over(&mut self, before: usize) {
+        let Some(drag) = self.tab_drag else {
+            return;
+        };
+        let Some(now) = self.dragged_tab_index() else {
+            self.tab_drag = None;
+            self.retitle();
+            return;
+        };
+        let len = if self.grouped() {
+            self.sessions.len()
+        } else {
+            self.tabs.len()
+        };
+        let clamped = before.min(len);
+        let to = if clamped > now { clamped - 1 } else { clamped };
+        if to == now || to >= len {
+            return;
+        }
+        match drag.key {
+            TabKey::Session(session) => self.move_session(session, to),
+            TabKey::Tab(_) => self.move_tab_locally(now, to),
+        }
+        if let Some(drag) = &mut self.tab_drag {
+            drag.moved = true;
+        }
+    }
+
+    /// Follows the drag of the tab, or the session's tab, at `index` on the toolbar:
+    /// recesses its slot while dragging, commits a live-shuffled tab move on drop,
+    /// and restores its origin slot on refusal.
+    pub(super) fn tab_dragged(&mut self, index: usize, phase: DragPhase) {
+        match phase {
+            DragPhase::Moved => {}
+            DragPhase::Began => {
+                if let Some(key) = self.tab_key_at(index) {
+                    self.tab_drag = Some(TabDrag {
+                        key,
+                        origin: index,
+                        moved: false,
+                    });
+                    self.retitle();
+                }
             }
-        } else if let Some(key) = self.tabs.get(index).map(|tab| tab.key) {
-            self.tab_to_window(key);
+            DragPhase::Refused => {
+                let Some(drag) = self.tab_drag.take() else {
+                    return;
+                };
+                if drag.moved {
+                    self.restore_dragged_tab(drag);
+                }
+                self.retitle();
+            }
+            DragPhase::Ended => {
+                let Some(drag) = self.tab_drag.take() else {
+                    return;
+                };
+                if drag.moved
+                    && let TabKey::Tab(terminal) = drag.key
+                    && let Some(now) = self.tab_of(terminal)
+                {
+                    let session = self.tabs[now].session;
+                    let (start, _) = self.group(session);
+                    let at = now - start;
+                    if at != drag.origin {
+                        self.move_tab_to(terminal, session, at);
+                    }
+                }
+                self.retitle();
+            }
+        }
+    }
+
+    /// Gives the tab, or the session's tab, dragged out of the window a window of its own.
+    pub(super) fn tab_detached(&mut self, index: usize) {
+        let target = self
+            .tab_drag
+            .take()
+            .map(|drag| drag.key)
+            .or_else(|| self.tab_key_at(index));
+        self.retitle();
+        match target {
+            Some(TabKey::Session(session)) => self.session_to_window(session),
+            Some(TabKey::Tab(key)) => self.tab_to_window(key),
+            None => {}
         }
     }
 
@@ -1089,6 +1185,7 @@ impl App {
                         title.clone()
                     };
                     TabLabel {
+                        key: TabKey::Tab(tab.key),
                         title,
                         tooltip,
                         attention: tab.attention,
@@ -1100,9 +1197,17 @@ impl App {
                 .collect();
             (labels, self.selected)
         };
-        if (&labels, selected) != (&self.chrome.tabs, self.chrome.selected) {
+        let dragged_tab = self.dragged_tab_index();
+        if (&labels, selected, dragged_tab)
+            != (
+                &self.chrome.tabs,
+                self.chrome.selected,
+                self.chrome.dragged_tab,
+            )
+        {
             self.chrome.tabs = labels;
             self.chrome.selected = selected;
+            self.chrome.dragged_tab = dragged_tab;
             self.changed();
         }
         self.refresh_popup();
