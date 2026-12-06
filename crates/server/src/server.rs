@@ -10,7 +10,7 @@ use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use caret_protocol::layout::{MOST_PANES, Node, Plan, WHOLE};
+use caret_protocol::layout::{MOST_PANES, Node, Plan, Side, WHOLE};
 use caret_protocol::{
     Answer, Bytes, Command, CursorShape, Message, Options, Palette, Question, Request, Scroll,
     SessionEntry, SessionId, SessionInfo, Size, Tab, TerminalId,
@@ -372,27 +372,171 @@ impl Server {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each request")]
-    fn request(&mut self, client: ClientId, request: Request) {
-        match request {
-            Request::Look { palette, options } => {
-                if let Some(state) = self.clients.get_mut(&client) {
-                    state.palette = palette.clone();
-                    state.options = options.clone();
-                }
-                let look = self.look_of(client);
-                for entry in self.terminals.values() {
-                    let Some(running) = &entry.terminal else {
-                        continue;
-                    };
-                    if entry.views.contains_key(&client) {
-                        running.look(client, look.clone());
-                    }
-                    if entry.active == Some(client) {
-                        running.follow(terminal::options(&options), palette.clone());
-                    }
-                }
+    fn set_client_look(&mut self, client: ClientId, palette: &Palette, options: &Options) {
+        if let Some(state) = self.clients.get_mut(&client) {
+            state.palette.clone_from(palette);
+            state.options.clone_from(options);
+        }
+        let look = self.look_of(client);
+        for entry in self.terminals.values() {
+            let Some(running) = &entry.terminal else {
+                continue;
+            };
+            if entry.views.contains_key(&client) {
+                running.look(client, look.clone());
             }
+            if entry.active == Some(client) {
+                running.follow(terminal::options(options), palette.clone());
+            }
+        }
+    }
+
+    fn close_session(&mut self, session: SessionId) {
+        if self.session_is_protected(session) {
+            return;
+        }
+        let keys: Vec<TerminalId> = self
+            .sessions
+            .get(&session)
+            .map(|session| session.tabs.iter().map(|tab| tab.key).collect())
+            .unwrap_or_default();
+        for key in keys {
+            self.close_tab(key);
+        }
+        self.drop_session(session);
+    }
+
+    fn divide_pane(&mut self, terminal: TerminalId, share: u16) {
+        let Some(place) = self.find_tab(terminal) else {
+            return;
+        };
+        let Some(tab) = self
+            .sessions
+            .get_mut(&place.0)
+            .and_then(|session| session.tabs.get_mut(place.1))
+        else {
+            return;
+        };
+        if tab.root.divide(terminal, share)
+            && let Some(tab) = self.tab_state(place)
+        {
+            let layout = Self::layout(place.0, tab);
+            self.broadcast_versions(place.0, None, |version| {
+                (version >= PANES).then(|| layout.clone())
+            });
+        }
+    }
+
+    fn move_pane_beside(&mut self, terminal: TerminalId, beside: TerminalId, side: Side) {
+        self.rearrange(terminal, |root| {
+            let Some(mut rest) = root
+                .clone()
+                .without(terminal)
+                .filter(|rest| rest.contains(beside))
+            else {
+                return false;
+            };
+            rest.beside(beside, terminal, side);
+            *root = rest;
+            true
+        });
+    }
+
+    fn show_session_for_terminal(&self, terminal: TerminalId, session: SessionId) {
+        let Some(entry) = self.terminals.get(&terminal) else {
+            return;
+        };
+        let clients: Vec<ClientId> = match entry.active {
+            Some(active) => vec![active],
+            None => entry.views.keys().copied().collect(),
+        };
+        for client in clients {
+            if self.version(client) >= PANES {
+                self.send(client, &Message::ShowSession { session });
+            }
+        }
+    }
+
+    fn name_session(&mut self, session: SessionId, name: Option<&str>) {
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let owned = name.map(str::to_owned);
+        state.name.clone_from(&owned);
+        self.broadcast_versions(session, None, |version| {
+            (version >= PANES).then(|| Message::SessionNamed {
+                session,
+                name: owned.clone(),
+            })
+        });
+    }
+
+    fn color_session(&mut self, session: SessionId, color: Option<u8>) {
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        state.color = color;
+        self.broadcast_versions(session, None, |version| {
+            (version >= PANES).then_some(Message::SessionColored { session, color })
+        });
+    }
+
+    fn name_tab(&mut self, terminal: TerminalId, name: Option<&str>) {
+        let Some(place) = self.find_tab(terminal) else {
+            return;
+        };
+        let Some(tab) = self
+            .sessions
+            .get_mut(&place.0)
+            .and_then(|session| session.tabs.get_mut(place.1))
+        else {
+            return;
+        };
+        let owned = name.map(str::to_owned);
+        tab.name.clone_from(&owned);
+        let (key, first) = (tab.key, tab.root.first());
+        self.broadcast_versions(place.0, None, |version| {
+            Some(Message::TabNamed {
+                terminal: if version >= PANES { key } else { first },
+                name: owned.clone(),
+            })
+        });
+    }
+
+    fn write_input(&mut self, client: ClientId, terminal: TerminalId, bytes: Bytes, bottom: bool) {
+        self.activate(terminal, client);
+        if let Some(running) = self.running(terminal) {
+            if bottom {
+                running.scroll(client, Scroll::Bottom);
+            }
+            running.write(bytes.0);
+        }
+    }
+
+    fn resize_from_client(&mut self, client: ClientId, terminal: TerminalId, size: Size) {
+        let Some(entry) = self.terminals.get_mut(&terminal) else {
+            return;
+        };
+        if let Some(view) = entry.views.get_mut(&client) {
+            view.size = Some(size);
+        }
+        if entry.active.is_none_or(|active| active == client) {
+            self.resize(terminal, size);
+        }
+    }
+
+    fn focus_terminal(&mut self, client: ClientId, terminal: TerminalId, focused: bool) {
+        if focused {
+            self.activate(terminal, client);
+        }
+        if let Some(running) = self.running(terminal) {
+            running.focus(client, focused);
+        }
+    }
+
+    fn route_session_request(&mut self, client: ClientId, request: Request) -> Option<Request> {
+        match request {
+            Request::Look { palette, options } => self.set_client_look(client, &palette, &options),
             Request::Ask { id, question } => self.ask(client, id, question),
             Request::Attach { session } => self.attach(client, session),
             Request::Detach { session } => self.detach(client, session),
@@ -401,105 +545,12 @@ impl Server {
                     (version >= DETACH_EVERYONE).then_some(Message::DetachSession { session })
                 });
             }
-            Request::CloseSession { session } => {
-                if self.session_is_protected(session) {
-                    return;
-                }
-                let keys: Vec<TerminalId> = self
-                    .sessions
-                    .get(&session)
-                    .map(|session| session.tabs.iter().map(|tab| tab.key).collect())
-                    .unwrap_or_default();
-                for key in keys {
-                    self.close_tab(key);
-                }
-                self.drop_session(session);
-            }
-            Request::CloseTab { terminal } => {
-                if !self.tab_is_protected(terminal) {
-                    self.close_tab(terminal);
-                }
-            }
-            Request::ClosePane { terminal } => {
-                if !self.tab_is_protected(terminal) {
-                    self.close(terminal);
-                }
-            }
-            Request::Divide { terminal, share } => {
-                let Some(place) = self.find_tab(terminal) else {
-                    return;
-                };
-                let Some(tab) = self
-                    .sessions
-                    .get_mut(&place.0)
-                    .and_then(|session| session.tabs.get_mut(place.1))
-                else {
-                    return;
-                };
-                if tab.root.divide(terminal, share)
-                    && let Some(tab) = self.tab_state(place)
-                {
-                    let layout = Self::layout(place.0, tab);
-                    self.broadcast_versions(place.0, None, |version| {
-                        (version >= PANES).then(|| layout.clone())
-                    });
-                }
-            }
-            Request::SwapPanes { terminal, other } => {
-                self.rearrange(terminal, |root| root.swap(terminal, other));
-            }
-            Request::MovePane {
-                terminal,
-                beside,
-                side,
-            } => self.rearrange(terminal, |root| {
-                let Some(mut rest) = root
-                    .clone()
-                    .without(terminal)
-                    .filter(|rest| rest.contains(beside))
-                else {
-                    return false;
-                };
-                rest.beside(beside, terminal, side);
-                *root = rest;
-                true
-            }),
-            Request::PaneToTab { terminal } => self.pane_to_tab(terminal),
+            Request::CloseSession { session } => self.close_session(session),
             Request::ShowSession { terminal, session } => {
-                let Some(entry) = self.terminals.get(&terminal) else {
-                    return;
-                };
-                let clients: Vec<ClientId> = match entry.active {
-                    Some(active) => vec![active],
-                    None => entry.views.keys().copied().collect(),
-                };
-                for client in clients {
-                    if self.version(client) >= PANES {
-                        self.send(client, &Message::ShowSession { session });
-                    }
-                }
+                self.show_session_for_terminal(terminal, session);
             }
-            Request::NameSession { session, name } => {
-                let Some(state) = self.sessions.get_mut(&session) else {
-                    return;
-                };
-                state.name.clone_from(&name);
-                self.broadcast_versions(session, None, |version| {
-                    (version >= PANES).then(|| Message::SessionNamed {
-                        session,
-                        name: name.clone(),
-                    })
-                });
-            }
-            Request::ColorSession { session, color } => {
-                let Some(state) = self.sessions.get_mut(&session) else {
-                    return;
-                };
-                state.color = color;
-                self.broadcast_versions(session, None, |version| {
-                    (version >= PANES).then_some(Message::SessionColored { session, color })
-                });
-            }
+            Request::NameSession { session, name } => self.name_session(session, name.as_deref()),
+            Request::ColorSession { session, color } => self.color_session(session, color),
             Request::RememberSession {
                 session,
                 tab,
@@ -509,35 +560,47 @@ impl Server {
                     state.remembered = Some((tab, profile));
                 }
             }
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn route_tab_request(&mut self, client: ClientId, request: Request) -> Option<Request> {
+        match request {
+            Request::CloseTab { terminal } if !self.tab_is_protected(terminal) => {
+                self.close_tab(terminal);
+            }
+            Request::ClosePane { terminal } if !self.tab_is_protected(terminal) => {
+                self.close(terminal);
+            }
+            Request::CloseTab { .. } | Request::ClosePane { .. } => {}
+            Request::Divide { terminal, share } => self.divide_pane(terminal, share),
+            Request::SwapPanes { terminal, other } => {
+                self.rearrange(terminal, |root| root.swap(terminal, other));
+            }
+            Request::MovePane {
+                terminal,
+                beside,
+                side,
+            } => self.move_pane_beside(terminal, beside, side),
+            Request::PaneToTab { terminal } => self.pane_to_tab(terminal),
             Request::MoveTab {
                 terminal,
                 session,
                 index,
             } => self.move_tab(client, terminal, session, index as usize),
-            Request::NameTab { terminal, name } => {
-                let Some(place) = self.find_tab(terminal) else {
-                    return;
-                };
-                let Some(tab) = self
-                    .sessions
-                    .get_mut(&place.0)
-                    .and_then(|session| session.tabs.get_mut(place.1))
-                else {
-                    return;
-                };
-                tab.name.clone_from(&name);
-                let (key, first) = (tab.key, tab.root.first());
-                self.broadcast_versions(place.0, None, |version| {
-                    Some(Message::TabNamed {
-                        terminal: if version >= PANES { key } else { first },
-                        name: name.clone(),
-                    })
-                });
-            }
+            Request::NameTab { terminal, name } => self.name_tab(terminal, name.as_deref()),
             Request::ProtectTab {
                 terminal,
                 protected,
             } => self.protect_tab(terminal, protected),
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn route_terminal_request(&mut self, client: ClientId, request: Request) {
+        match request {
             Request::Frame { terminal } => {
                 if let Some(running) = self.running(terminal) {
                     running.want_frame(client);
@@ -547,26 +610,8 @@ impl Server {
                 terminal,
                 bytes,
                 bottom,
-            } => {
-                self.activate(terminal, client);
-                if let Some(running) = self.running(terminal) {
-                    if bottom {
-                        running.scroll(client, Scroll::Bottom);
-                    }
-                    running.write(bytes.0);
-                }
-            }
-            Request::Resize { terminal, size } => {
-                let Some(entry) = self.terminals.get_mut(&terminal) else {
-                    return;
-                };
-                if let Some(view) = entry.views.get_mut(&client) {
-                    view.size = Some(size);
-                }
-                if entry.active.is_none_or(|active| active == client) {
-                    self.resize(terminal, size);
-                }
-            }
+            } => self.write_input(client, terminal, bytes, bottom),
+            Request::Resize { terminal, size } => self.resize_from_client(client, terminal, size),
             Request::Scroll { terminal, scroll } => {
                 if let Some(running) = self.running(terminal) {
                     running.scroll(client, scroll);
@@ -582,20 +627,24 @@ impl Server {
                     running.hover(client, point);
                 }
             }
-            Request::Focus { terminal, focused } => {
-                if focused {
-                    self.activate(terminal, client);
-                }
-                if let Some(running) = self.running(terminal) {
-                    running.focus(client, focused);
-                }
-            }
+            Request::Focus { terminal, focused } => self.focus_terminal(client, terminal, focused),
             Request::Annotate { terminal, text } => {
                 if let Some(running) = self.running(terminal) {
                     running.annotate(text);
                 }
             }
+            _ => debug_assert!(false, "unhandled server request"),
         }
+    }
+
+    fn request(&mut self, client: ClientId, request: Request) {
+        let Some(request) = self.route_session_request(client, request) else {
+            return;
+        };
+        let Some(request) = self.route_tab_request(client, request) else {
+            return;
+        };
+        self.route_terminal_request(client, request);
     }
 
     /// How many programs other than the shells they started with run in `sessions`.
@@ -735,68 +784,96 @@ impl Server {
         }
     }
 
-    fn ask(&mut self, client: ClientId, id: u32, question: Question) {
-        let answer = match question {
-            Question::Sessions => self.sessions_info(self.version(client)),
-            Question::SessionList => self.session_list(),
-            Question::Programs { sessions } => self.programs(&sessions),
-            Question::NewSession => self.new_session(client),
-            // What the client sees is the terminal's thread's to answer.
+    fn forward_terminal_question(
+        &self,
+        client: ClientId,
+        id: u32,
+        terminal: TerminalId,
+        question: Question,
+    ) -> Option<Answer> {
+        // What the client sees is the terminal's thread's to answer.
+        match self
+            .terminals
+            .get(&terminal)
+            .filter(|entry| entry.views.contains_key(&client))
+            .and_then(|entry| entry.terminal.as_ref())
+        {
+            Some(running) => {
+                running.ask(client, id, question);
+                None
+            }
+            None => Some(Answer::Gone),
+        }
+    }
+
+    fn answer_next_command(
+        &self,
+        client: ClientId,
+        id: u32,
+        terminal: TerminalId,
+    ) -> Option<Answer> {
+        let Some(entry) = self.terminals.get(&terminal) else {
+            return Some(Answer::Gone);
+        };
+        let argv = match entry.containers.last() {
+            Some((name, runtime)) if ["toolbox", "distrobox"].contains(&runtime.as_str()) => {
+                vec![runtime.clone(), "enter".to_owned(), name.clone()]
+            }
+            _ => Vec::new(),
+        };
+        self.answer_directory(client, id, entry, |directory| Answer::Command {
+            command: Command {
+                argv,
+                directory,
+                ..Command::default()
+            },
+        });
+        None
+    }
+
+    fn answer_directory_question(
+        &self,
+        client: ClientId,
+        id: u32,
+        terminal: TerminalId,
+    ) -> Option<Answer> {
+        match self.terminals.get(&terminal) {
+            Some(entry) => {
+                self.answer_directory(client, id, entry, |path| Answer::Directory { path });
+                None
+            }
+            None => Some(Answer::Gone),
+        }
+    }
+
+    fn ask_direct(&mut self, client: ClientId, id: u32, question: Question) -> Option<Answer> {
+        match question {
+            Question::Sessions => Some(self.sessions_info(self.version(client))),
+            Question::SessionList => Some(self.session_list()),
+            Question::Programs { sessions } => Some(self.programs(&sessions)),
+            Question::NewSession => Some(self.new_session(client)),
             Question::SelectionText { terminal }
             | Question::LinkAt { terminal, .. }
-            | Question::Find { terminal, .. } => match self
-                .terminals
-                .get(&terminal)
-                .filter(|entry| entry.views.contains_key(&client))
-                .and_then(|entry| entry.terminal.as_ref())
-            {
-                Some(running) => {
-                    running.ask(client, id, question);
-                    return;
-                }
-                None => Answer::Gone,
-            },
-            Question::Busy { terminal } => match self.terminals.get(&terminal) {
+            | Question::Find { terminal, .. } => {
+                self.forward_terminal_question(client, id, terminal, question)
+            }
+            Question::Busy { terminal } => Some(match self.terminals.get(&terminal) {
                 Some(entry) if entry.terminal.is_some() => Answer::Busy {
                     program: entry.busy(),
                 },
                 _ => Answer::Gone,
-            },
+            }),
+            Question::SessionOf { terminal } => Some(self.session_of(terminal)),
+            Question::ProgramNames { session } => Some(self.program_names(session)),
+            Question::ProtectedTabs => Some(self.protected_tabs()),
+            Question::NextCommand { terminal } => self.answer_next_command(client, id, terminal),
+            Question::Directory { terminal } => {
+                self.answer_directory_question(client, id, terminal)
+            }
             Question::Foreground { terminal } => {
                 self.answer_foreground(client, id, terminal);
-                return;
+                None
             }
-            Question::SessionOf { terminal } => self.session_of(terminal),
-            Question::ProgramNames { session } => self.program_names(session),
-            Question::ProtectedTabs => self.protected_tabs(),
-            Question::Directory { terminal } => match self.terminals.get(&terminal) {
-                Some(entry) => {
-                    self.answer_directory(client, id, entry, |path| Answer::Directory { path });
-                    return;
-                }
-                None => Answer::Gone,
-            },
-            Question::NextCommand { terminal } => match self.terminals.get(&terminal) {
-                Some(entry) => {
-                    let argv = match entry.containers.last() {
-                        Some((name, runtime))
-                            if ["toolbox", "distrobox"].contains(&runtime.as_str()) =>
-                        {
-                            vec![runtime.clone(), "enter".to_owned(), name.clone()]
-                        }
-                        _ => Vec::new(),
-                    };
-                    self.answer_directory(client, id, entry, |directory| Answer::Command {
-                        command: Command {
-                            argv,
-                            directory,
-                            ..Command::default()
-                        },
-                    });
-                    return;
-                }
-                None => Answer::Gone,
-            },
             Question::OpenTab {
                 session,
                 index,
@@ -804,7 +881,7 @@ impl Server {
                 size,
             } => {
                 self.open_tab(client, id, session, index as usize, &command, size);
-                return;
+                None
             }
             Question::Split {
                 terminal,
@@ -813,14 +890,19 @@ impl Server {
                 size,
             } => {
                 self.split(client, id, terminal, vertical, &command, size);
-                return;
+                None
             }
             Question::Arrange { terminal, plan } => {
                 self.arrange(client, id, terminal, &plan);
-                return;
+                None
             }
-        };
-        self.send(client, &Message::Answer { id, answer });
+        }
+    }
+
+    fn ask(&mut self, client: ClientId, id: u32, question: Question) {
+        if let Some(answer) = self.ask_direct(client, id, question) {
+            self.send(client, &Message::Answer { id, answer });
+        }
     }
 
     fn new_session(&mut self, client: ClientId) -> Answer {
@@ -1478,6 +1560,56 @@ impl Server {
         }
     }
 
+    fn broadcast_opened_tab(
+        &self,
+        session_id: SessionId,
+        index: usize,
+        moved_protection: Option<(TerminalId, TerminalId)>,
+    ) {
+        let Some(tab) = self.tab_state((session_id, index)) else {
+            return;
+        };
+        let (newer, older) = (self.tab(tab, PANES), self.tab(tab, 1));
+        let layout = Self::layout(session_id, tab);
+        self.broadcast_versions(session_id, None, |version| {
+            Some(Message::TabOpened {
+                session: session_id,
+                index: index as u32,
+                tab: if version >= PANES {
+                    newer.clone()
+                } else {
+                    older.clone()
+                },
+            })
+        });
+        self.broadcast_versions(session_id, None, |version| {
+            (version >= PANES).then(|| layout.clone())
+        });
+        if let Some((from, to)) = moved_protection {
+            self.broadcast_tab_protected(session_id, None, from, false);
+            self.broadcast_tab_protected(session_id, None, to, true);
+        }
+    }
+
+    fn attach_session_clients_to_tab(&mut self, session_id: SessionId, index: usize) {
+        // Clients start the new tab's panes again, so they see them whole.
+        let clients: Vec<ClientId> = self
+            .sessions
+            .get(&session_id)
+            .map(|session| session.clients.iter().copied().collect())
+            .unwrap_or_default();
+        for client in clients {
+            let shown = self
+                .tab_state((session_id, index))
+                .map(|tab| tab.shown(self.version(client)))
+                .unwrap_or_default();
+            for pane in shown {
+                self.add_view(pane, client, None);
+                self.tell_state(client, pane);
+            }
+        }
+    }
+
     /// Takes the pane out of its tab into a tab of its own, after it. The tab keeps its
     /// key's pane, so that a tab's key is never another's pane: when that is the one
     /// taken out, the others go to the new tab before it instead, with its name.
@@ -1501,15 +1633,20 @@ impl Server {
         };
         let alone = Node::Pane { terminal };
         let (kept, index, added, moved_protection) = if tab.key == terminal {
-            let moved_protection = std::mem::take(&mut tab.protected);
+            let protected = std::mem::take(&mut tab.protected);
             let added = TabState {
                 key,
                 root: rest,
                 name: tab.name.take(),
-                protected: moved_protection,
+                protected,
             };
             tab.root = alone;
-            (index + 1, index, added, moved_protection)
+            (
+                index + 1,
+                index,
+                added,
+                protected.then_some((terminal, key)),
+            )
         } else {
             tab.root = rest;
             let added = TabState {
@@ -1518,49 +1655,12 @@ impl Server {
                 name: None,
                 protected: false,
             };
-            (index, index + 1, added, false)
+            (index, index + 1, added, None)
         };
         session.tabs.insert(index, added);
         self.relaid((session_id, kept), first);
-        let Some(tab) = self.tab_state((session_id, index)) else {
-            return;
-        };
-        let (newer, older) = (self.tab(tab, PANES), self.tab(tab, 1));
-        let layout = Self::layout(session_id, tab);
-        self.broadcast_versions(session_id, None, |version| {
-            Some(Message::TabOpened {
-                session: session_id,
-                index: index as u32,
-                tab: if version >= PANES {
-                    newer.clone()
-                } else {
-                    older.clone()
-                },
-            })
-        });
-        self.broadcast_versions(session_id, None, |version| {
-            (version >= PANES).then(|| layout.clone())
-        });
-        if moved_protection {
-            self.broadcast_tab_protected(session_id, None, terminal, false);
-            self.broadcast_tab_protected(session_id, None, key, true);
-        }
-        // Clients start the new tab's panes again, so they see them whole.
-        let clients: Vec<ClientId> = self
-            .sessions
-            .get(&session_id)
-            .map(|session| session.clients.iter().copied().collect())
-            .unwrap_or_default();
-        for client in clients {
-            let shown = self
-                .tab_state((session_id, index))
-                .map(|tab| tab.shown(self.version(client)))
-                .unwrap_or_default();
-            for pane in shown {
-                self.add_view(pane, client, None);
-                self.tell_state(client, pane);
-            }
-        }
+        self.broadcast_opened_tab(session_id, index, moved_protection);
+        self.attach_session_clients_to_tab(session_id, index);
     }
 
     /// Takes the tab out of its session, telling every client of it but `mover`, which
