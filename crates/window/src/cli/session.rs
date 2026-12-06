@@ -153,82 +153,91 @@ fn print_done(done: &Done, as_json: bool) {
     }
 }
 
+fn attach_session(
+    mut server: Server,
+    session: Option<&str>,
+    as_json: bool,
+) -> Result<Done, Failure> {
+    let session = server.attach_target(session)?;
+    match own_terminal() {
+        Some(terminal) => server.show_in_window(terminal, session)?,
+        None if as_json => {
+            return Err(Failure::Usage(
+                "a session drawn in this terminal has no JSON to answer in".to_owned(),
+            ));
+        }
+        None => {
+            drop(server);
+            crate::text::run(session)?;
+        }
+    }
+    Ok(Done::Quiet)
+}
+
+fn close_session(mut server: Server, session: Option<&str>, force: bool) -> Result<Done, Failure> {
+    let session = server.target(session)?;
+    let protected = server
+        .protected_tabs()?
+        .into_iter()
+        .filter(|&(listed, _)| listed == session)
+        .count();
+    if protected > 0 {
+        let message = if protected == 1 {
+            format!(
+                "session {} has a protected tab: unprotect it before closing",
+                session.0
+            )
+        } else {
+            format!(
+                "session {} has {protected} protected tabs: unprotect them before closing",
+                session.0
+            )
+        };
+        return Err(Failure::Failed(message));
+    }
+    if !force {
+        let running = server.programs(session)?;
+        if !running.is_empty() {
+            return Err(Failure::Failed(format!(
+                "session {} runs {}: --force closes it anyway",
+                session.0,
+                running.join(", "),
+            )));
+        }
+    }
+    server.finish(&Request::CloseSession { session })
+}
+
+fn rename_session(mut server: Server, words: &[String]) -> Result<Done, Failure> {
+    let (session, name) = match words {
+        [name] => (None, name),
+        [session, name] => (Some(session.as_str()), name),
+        _ => unreachable!("the line takes one or two words"),
+    };
+    let session = server.target(session)?;
+    server.finish(&Request::NameSession {
+        session,
+        name: (!name.is_empty()).then(|| name.clone()),
+    })
+}
+
 fn act(command: SessionCommand) -> Result<Done, Failure> {
     let as_json = command.json;
+    let mut server = Server::connect()?;
     let Some(verb) = command.verb else {
-        let mut server = Server::connect()?;
         let protected = server.protected_tabs()?;
         let sessions = server.sessions()?;
         return Ok(Done::Listed(sessions, protected));
     };
-    let mut server = Server::connect()?;
     match verb {
-        SessionVerb::Attach { session } => {
-            let session = server.attach_target(session.as_deref())?;
-            match own_terminal() {
-                Some(terminal) => server.show_in_window(terminal, session)?,
-                None if as_json => {
-                    return Err(Failure::Usage(
-                        "a session drawn in this terminal has no JSON to answer in".to_owned(),
-                    ));
-                }
-                None => {
-                    drop(server);
-                    crate::text::run(session)?;
-                }
-            }
-            Ok(Done::Quiet)
-        }
+        SessionVerb::Attach { session } => attach_session(server, session.as_deref(), as_json),
         SessionVerb::New {
             name,
             directory,
             command,
         } => Ok(Done::Started(server.start(name, directory, command)?)),
-        SessionVerb::Close { session, force } => {
-            let session = server.target(session.as_deref())?;
-            let protected = server
-                .protected_tabs()?
-                .into_iter()
-                .filter(|&(listed, _)| listed == session)
-                .count();
-            if protected > 0 {
-                let message = if protected == 1 {
-                    format!(
-                        "session {} has a protected tab: unprotect it before closing",
-                        session.0
-                    )
-                } else {
-                    format!(
-                        "session {} has {protected} protected tabs: unprotect them before closing",
-                        session.0
-                    )
-                };
-                return Err(Failure::Failed(message));
-            }
-            if !force {
-                let running = server.programs(session)?;
-                if !running.is_empty() {
-                    return Err(Failure::Failed(format!(
-                        "session {} runs {}: --force closes it anyway",
-                        session.0,
-                        running.join(", "),
-                    )));
-                }
-            }
-            server.finish(&Request::CloseSession { session })
-        }
-        SessionVerb::Rename { words } => {
-            let (session, name) = match words.as_slice() {
-                [name] => (None, name),
-                [session, name] => (Some(session.as_str()), name),
-                _ => unreachable!("the line takes one or two words"),
-            };
-            let session = server.target(session)?;
-            server.finish(&Request::NameSession {
-                session,
-                name: (!name.is_empty()).then(|| name.clone()),
-            })
-        }
+        SessionVerb::Close { session, force } => close_session(server, session.as_deref(), force),
+        SessionVerb::Rename { words } => rename_session(server, &words),
         SessionVerb::Detach { session } => {
             let session = server.target(session.as_deref())?;
             server.needs_commands()?;
