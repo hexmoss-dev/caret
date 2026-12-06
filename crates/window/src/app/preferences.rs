@@ -780,7 +780,7 @@ impl App {
         out
     }
 
-    fn scrolling_section(&self) -> Section<Message> {
+    fn scroll_bars_row(&self) -> View<Message> {
         let bar_choices = vec![
             gettext("When Scrolling or Hovering"),
             gettext("Always Visible"),
@@ -791,6 +791,15 @@ impl App {
             ScrollBars::Visible => 1,
             ScrollBars::Hidden => 2,
         };
+        View::from(combo_row(
+            gettext("Scroll Bars"),
+            &bar_choices,
+            bar_index,
+            |index| pref(PrefMsg::ScrollBars(index)),
+        ))
+    }
+
+    fn scrolling_section(&self) -> Section<Message> {
         section(gettext("Scrolling")).rows([
             View::from(
                 spin_row(
@@ -801,12 +810,7 @@ impl App {
                 )
                 .subtitle(gettext("Lines of history kept per newly opened terminal")),
             ),
-            View::from(combo_row(
-                gettext("Scroll Bars"),
-                &bar_choices,
-                bar_index,
-                |index| pref(PrefMsg::ScrollBars(index)),
-            )),
+            self.scroll_bars_row(),
             pref_switch_row(
                 gettext("Smooth Scrolling"),
                 gettext("Move history by pixel instead of whole lines"),
@@ -898,7 +902,7 @@ impl App {
         out
     }
 
-    fn sessions_behavior_section(&self) -> Section<Message> {
+    fn session_click_rows(&self) -> [View<Message>; 2] {
         let session_click_choices =
             vec![gettext("Switch to Session"), gettext("Show Session Tabs")];
         let session_click_index = match self.config.session_click {
@@ -913,6 +917,24 @@ impl App {
             SessionListClick::Add => 0,
             SessionListClick::Replace => 1,
         };
+        [
+            View::from(combo_row(
+                gettext("Session Tab Click"),
+                &session_click_choices,
+                session_click_index,
+                |index| pref(PrefMsg::SessionClick(index)),
+            )),
+            View::from(combo_row(
+                gettext("Sessions List Click"),
+                &list_click_choices,
+                list_click_index,
+                |index| pref(PrefMsg::SessionListClick(index)),
+            )),
+        ]
+    }
+
+    fn sessions_behavior_section(&self) -> Section<Message> {
+        let [tab_click_row, list_click_row] = self.session_click_rows();
         section(gettext("Sessions")).rows([
             pref_switch_row(
                 gettext("Detach on Window Close"),
@@ -926,18 +948,8 @@ impl App {
                 self.config.detached_hint,
                 PrefMsg::DetachedHint,
             ),
-            View::from(combo_row(
-                gettext("Session Tab Click"),
-                &session_click_choices,
-                session_click_index,
-                |index| pref(PrefMsg::SessionClick(index)),
-            )),
-            View::from(combo_row(
-                gettext("Sessions List Click"),
-                &list_click_choices,
-                list_click_index,
-                |index| pref(PrefMsg::SessionListClick(index)),
-            )),
+            tab_click_row,
+            list_click_row,
             View::from(switch_row(
                 gettext("Middle-Click Session Tab to Detach"),
                 self.config.middle_click_detach,

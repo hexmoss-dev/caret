@@ -259,18 +259,8 @@ impl meridian_toolkit::App for Window {
 }
 
 impl App {
-    pub(super) fn update(&mut self, message: Message) {
-        self.change_sent = false;
+    fn route_tab_bar_message(&mut self, message: Message) -> Option<Message> {
         match message {
-            Message::Changed | Message::DropOver | Message::Pasted(None) => {}
-            Message::Placed(x, y, width, height) => self.placed_at((x, y), (width, height)),
-            Message::Geometry(geometry) => self.geometry_changed(&geometry),
-            Message::Scale(scale) => self.scale_changed(scale),
-            Message::Accent(accent) => self.accent_changed(accent),
-            Message::Scheme(dark) => self.scheme_changed(dark),
-            Message::Act(action) => self.act_and_focus(action),
-            Message::Chose(choice) => self.choose(*choice),
-            Message::MenuClosed => self.close_menu(),
             Message::ShowTab(index) => {
                 if self.grouped() {
                     self.session_clicked(index);
@@ -301,6 +291,13 @@ impl App {
             Message::TabDragged(index, phase) => self.tab_dragged(index, phase),
             Message::TabOver(index) => self.tab_over(index),
             Message::TabDetached(index) => self.tab_detached(index),
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn route_dialog_message(&mut self, message: Message) -> Option<Message> {
+        match message {
             Message::Respond(index) => self.press_response(index),
             Message::DialogText(text) => self.dialog_text_changed(text),
             Message::Swatch(index) => self.pick_swatch(index),
@@ -320,9 +317,32 @@ impl App {
             Message::SessionSelectCancel => self.exit_session_selection(),
             Message::CloseShortcutList => self.close_shortcut_list(),
             Message::CloseAbout => self.close_about(),
-            Message::OpenUri(uri) => self.ui.open(uri),
             Message::Pref(msg) => self.apply_pref(*msg),
             Message::ClosePreferences => self.close_preferences(),
+            other => return Some(other),
+        }
+        None
+    }
+
+    pub(super) fn update(&mut self, message: Message) {
+        self.change_sent = false;
+        let Some(message) = self.route_tab_bar_message(message) else {
+            return;
+        };
+        let Some(message) = self.route_dialog_message(message) else {
+            return;
+        };
+        match message {
+            Message::Changed | Message::DropOver | Message::Pasted(None) => {}
+            Message::Placed(x, y, width, height) => self.placed_at((x, y), (width, height)),
+            Message::Geometry(geometry) => self.geometry_changed(&geometry),
+            Message::Scale(scale) => self.scale_changed(scale),
+            Message::Accent(accent) => self.accent_changed(accent),
+            Message::Scheme(dark) => self.scheme_changed(dark),
+            Message::Act(action) => self.act_and_focus(action),
+            Message::Chose(choice) => self.choose(*choice),
+            Message::MenuClosed => self.close_menu(),
+            Message::OpenUri(uri) => self.ui.open(uri),
             Message::Focused(focused) => {
                 if focused != self.focused {
                     self.set_focus(focused);
@@ -331,6 +351,7 @@ impl App {
             Message::Dropped(data) => self.dropped(*data),
             Message::Pasted(Some(text)) => self.pasted(text.as_bytes()),
             Message::Close => self.close(),
+            _ => debug_assert!(false, "unhandled window message"),
         }
     }
 

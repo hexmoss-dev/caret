@@ -1005,155 +1005,178 @@ impl App {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per server question variant")]
-    fn answered(&mut self, id: u32, answer: Answer) {
-        match (self.asked.remove(&id), answer) {
-            (Some(Asked::Session), Answer::Session { session }) => {
+    fn tab_opened_answer(
+        &mut self,
+        size: Size,
+        arrival: Option<&presets::Arrival>,
+        terminal: TerminalId,
+    ) {
+        self.opened = Some(terminal);
+        if let Some(arrival) = arrival {
+            self.arrange(terminal, &arrival.preset, &arrival.base);
+        }
+        // The window may have changed size while the tab was opening.
+        if let Some(now) = self.grid_size.filter(|&now| now != size) {
+            self.server.send(&Request::Resize {
+                terminal,
+                size: now,
+            });
+        }
+    }
+
+    fn apply_protected_tabs_answer(&mut self, tabs: Vec<(SessionId, TerminalId)>) {
+        self.protected_tabs = tabs.into_iter().collect();
+        if let Some(mut sheet) = self.chrome.sessions.take() {
+            for row in &mut sheet.rows {
+                row.protected_tabs = self.session_protected_count(row.session);
+            }
+            self.chrome.sessions = Some(sheet);
+            self.changed();
+        }
+    }
+
+    fn answer_session_question(&mut self, asked: Asked, answer: Answer) -> Option<(Asked, Answer)> {
+        match (asked, answer) {
+            (Asked::Session, Answer::Session { session }) => {
                 self.sessions.push(session);
                 self.server.send(&Request::Attach { session });
                 self.open_first_tab();
             }
             (
-                Some(asked @ (Asked::Window(_) | Asked::SessionHere | Asked::TabToSession(_))),
+                asked @ (Asked::Window(_) | Asked::SessionHere | Asked::TabToSession(_)),
                 Answer::Session { session },
             ) => self.session_made(&asked, session),
-            (Some(Asked::NewMenu(at)), Answer::SessionList { sessions }) => {
+            (Asked::NewMenu(at), Answer::SessionList { sessions }) => {
                 self.new_menu(&sessions, at);
             }
-            (Some(Asked::TabMenu(key, at)), Answer::SessionList { sessions }) => {
+            (Asked::TabMenu(key, at), Answer::SessionList { sessions }) => {
                 let sections = self.tab_sections(key, &sessions);
                 self.show_menu(sections, at);
             }
-            (Some(Asked::NextCommand(None)), Answer::Command { command }) => {
-                self.open_tab(command);
+            (Asked::DetachedHint, Answer::Sessions { sessions }) => {
+                self.hint_detached(&sessions);
             }
-            (Some(Asked::NextCommand(None)), _) => self.open_tab(Command::default()),
-            (Some(Asked::NextCommand(Some(vertical))), Answer::Command { command }) => {
+            (Asked::DetachedCount, Answer::Sessions { sessions }) => {
+                self.update_detached_count(&sessions);
+            }
+            (Asked::SessionList, Answer::SessionList { sessions }) => {
+                self.sessions_menu(&sessions);
+            }
+            (Asked::ProtectedTabs, Answer::ProtectedTabs { tabs }) => {
+                self.apply_protected_tabs_answer(tabs);
+            }
+            (Asked::SessionPrograms(session), Answer::ProgramNames { programs }) => {
+                self.session_programs(session, programs);
+            }
+            pair => return Some(pair),
+        }
+        None
+    }
+
+    fn answer_terminal_question(
+        &mut self,
+        asked: Asked,
+        answer: Answer,
+    ) -> Option<(Asked, Answer)> {
+        match (asked, answer) {
+            (Asked::NextCommand(None), Answer::Command { command }) => self.open_tab(command),
+            (Asked::NextCommand(None), _) => self.open_tab(Command::default()),
+            (Asked::NextCommand(Some(vertical)), Answer::Command { command }) => {
                 self.open_pane(vertical, command);
             }
-            (Some(Asked::NextCommand(Some(vertical))), _) => {
+            (Asked::NextCommand(Some(vertical)), _) => {
                 self.open_pane(vertical, Command::default());
             }
-            (Some(Asked::Pane), Answer::Opened { terminal }) => {
-                self.opened_pane = Some(terminal);
-            }
-            (Some(Asked::Find(search)), Answer::Found { found }) => self.found(search, found),
-            (Some(Asked::Copy { primary }), Answer::Text { text }) => {
+            (Asked::Pane, Answer::Opened { terminal }) => self.opened_pane = Some(terminal),
+            (Asked::Find(search), Answer::Found { found }) => self.found(search, found),
+            (Asked::Copy { primary }, Answer::Text { text }) => {
                 if let Some(text) = text.filter(|text| !text.is_empty()) {
                     self.copy(text, primary);
                 }
             }
-            (Some(Asked::PresetBase(preset)), answer) => {
+            (Asked::PresetBase(preset), answer) => {
                 let base = match answer {
                     Answer::Command { command } => command,
                     _ => Command::default(),
                 };
                 self.preset_from(&preset, base);
             }
-            (Some(Asked::SavedDirectory(terminal)), answer) => {
-                self.saved_directory(terminal, answer);
+            (Asked::SavedDirectory(terminal), answer) => self.saved_directory(terminal, answer),
+            (Asked::SavedCommand(terminal), answer) => self.saved_command(terminal, answer),
+            (Asked::Tab(size, arrival), Answer::Opened { terminal }) => {
+                self.tab_opened_answer(size, arrival.as_deref(), terminal);
             }
-            (Some(Asked::SavedCommand(terminal)), answer) => self.saved_command(terminal, answer),
-            (Some(Asked::Tab(size, arrival)), Answer::Opened { terminal }) => {
-                self.opened = Some(terminal);
-                if let Some(arrival) = arrival {
-                    self.arrange(terminal, &arrival.preset, &arrival.base);
-                }
-                // The window may have changed size while the tab was opening.
-                if let Some(now) = self.grid_size.filter(|&now| now != size) {
-                    self.server.send(&Request::Resize {
-                        terminal,
-                        size: now,
-                    });
-                }
-            }
-            (Some(Asked::Link), Answer::Link { uri }) => {
+            (Asked::Link, Answer::Link { uri }) => {
                 if let Some(uri) = uri {
                     self.ui.open(uri);
                 }
             }
-            (Some(Asked::Busy(terminal)), answer) => self.busy(terminal, answer),
-            (Some(Asked::TabBusy(key)), answer) => self.tab_busy(key, answer),
-            (Some(Asked::Closing(terminal)), answer) => self.closing_busy(terminal, &answer),
-            (Some(Asked::ClosingShared), answer) => self.closing_shared(&answer),
-            (Some(Asked::Menu(at)), Answer::Link { uri }) => self.terminal_menu(at, uri),
-            (Some(Asked::Menu(at)), _) => self.terminal_menu(at, None),
-            (Some(Asked::DetachedHint), Answer::Sessions { sessions }) => {
-                self.hint_detached(&sessions);
-            }
-            (Some(Asked::DetachedCount), Answer::Sessions { sessions }) => {
-                self.update_detached_count(&sessions);
-            }
-            (Some(Asked::SessionList), Answer::SessionList { sessions }) => {
-                self.sessions_menu(&sessions);
-            }
-            (Some(Asked::ProtectedTabs), Answer::ProtectedTabs { tabs }) => {
-                self.protected_tabs = tabs.into_iter().collect();
-                if let Some(mut sheet) = self.chrome.sessions.take() {
-                    for row in &mut sheet.rows {
-                        row.protected_tabs = self.session_protected_count(row.session);
-                    }
-                    self.chrome.sessions = Some(sheet);
-                    self.changed();
-                }
-            }
+            (Asked::Menu(at), Answer::Link { uri }) => self.terminal_menu(at, uri),
+            (Asked::Menu(at), _) => self.terminal_menu(at, None),
+            pair => return Some(pair),
+        }
+        None
+    }
+
+    fn answer_close_question(&mut self, asked: Asked, answer: Answer) {
+        let count = match &answer {
+            Answer::Programs { count } => Some(*count),
+            _ => None,
+        };
+        match (asked, answer) {
+            (Asked::Busy(terminal), answer) => self.busy(terminal, answer),
+            (Asked::TabBusy(key), answer) => self.tab_busy(key, answer),
+            (Asked::Closing(terminal), answer) => self.closing_busy(terminal, &answer),
+            (Asked::ClosingShared, answer) => self.closing_shared(&answer),
             (
-                Some(Asked::CloseDetached {
+                Asked::CloseDetached {
                     sessions,
                     skipped_protected,
-                }),
-                answer,
-            ) => {
-                let count = match answer {
-                    Answer::Programs { count } => Some(count),
-                    _ => None,
-                };
-                self.confirm_close_detached(sessions, skipped_protected, count);
-            }
+                },
+                _,
+            ) => self.confirm_close_detached(sessions, skipped_protected, count),
             (
-                Some(Asked::CloseSelected {
+                Asked::CloseSelected {
                     sessions,
                     skipped_protected,
-                }),
-                answer,
-            ) => {
-                let count = match answer {
-                    Answer::Programs { count } => Some(count),
-                    _ => None,
-                };
-                self.confirm_close_selected(sessions, skipped_protected, count);
+                },
+                _,
+            ) => self.confirm_close_selected(sessions, skipped_protected, count),
+            (Asked::CloseSession(session), Answer::ProgramNames { programs }) => {
+                self.confirm_close_session(session, Some(&programs));
             }
-            (Some(Asked::CloseSession(session)), answer) => {
-                let programs = match &answer {
-                    Answer::ProgramNames { programs } => Some(programs.as_slice()),
-                    _ => None,
-                };
-                self.confirm_close_session(session, programs);
-            }
-            (Some(Asked::SessionPrograms(session)), Answer::ProgramNames { programs }) => {
-                self.session_programs(session, programs);
-            }
+            (Asked::CloseSession(session), _) => self.confirm_close_session(session, None),
             // The session may have closed before the server took the question up.
             (
-                Some(
-                    Asked::Copy { .. }
-                    | Asked::Find(_)
-                    | Asked::Link
-                    | Asked::Pane
-                    | Asked::Tab(..)
-                    | Asked::Arranged
-                    | Asked::DetachedCount
-                    | Asked::ProtectedTabs
-                    | Asked::SessionPrograms(_),
-                )
-                | None,
+                Asked::Copy { .. }
+                | Asked::Find(_)
+                | Asked::Link
+                | Asked::Pane
+                | Asked::Tab(..)
+                | Asked::Arranged
+                | Asked::DetachedCount
+                | Asked::ProtectedTabs
+                | Asked::SessionPrograms(_),
                 _,
             ) => {}
-            (Some(_), answer) => {
+            (_, answer) => {
                 tracing::error!("the server answered {answer:?}");
                 self.quit();
             }
         }
+    }
+
+    fn answered(&mut self, id: u32, answer: Answer) {
+        let Some(asked) = self.asked.remove(&id) else {
+            return;
+        };
+        let Some((asked, answer)) = self.answer_session_question(asked, answer) else {
+            return;
+        };
+        let Some((asked, answer)) = self.answer_terminal_question(asked, answer) else {
+            return;
+        };
+        self.answer_close_question(asked, answer);
     }
 
     /// Drops `session` from an open Sessions dialog and detaches its tabs if shown here.
@@ -1897,9 +1920,18 @@ impl App {
         })
     }
 
-    /// Does what `action` says; false when it does nothing here and its keys go to the
-    /// program.
-    fn act(&mut self, action: Action) -> bool {
+    fn show_numbered_tab(&mut self, number: u8) {
+        let keys = self.session_keys();
+        if let Some(index) = usize::from(number)
+            .checked_sub(1)
+            .and_then(|at| keys.get(at))
+            .and_then(|&key| self.tab_of(key))
+        {
+            self.show(index);
+        }
+    }
+
+    fn act_window_or_edit(&mut self, action: Action) -> Option<Action> {
         match action {
             Action::NewWindow => self.new_window(self.profile.as_deref()),
             Action::CloseWindow => self.close(),
@@ -1929,25 +1961,31 @@ impl App {
                     self.close_pane(terminal);
                 }
             }
+            Action::ControlMode => self.enter_control(),
+            Action::Sessions => self.ask_sessions(),
+            Action::ShortcutList => self.open_shortcut_list(),
+            Action::TerminalMenu => self.terminal_menu(self.cursor_menu_at(), None),
+            Action::Preferences => self.open_preferences(),
+            other => return Some(other),
+        }
+        None
+    }
+
+    /// Does what `action` says; false when it does nothing here and its keys go to the
+    /// program.
+    fn act(&mut self, action: Action) -> bool {
+        let Some(action) = self.act_window_or_edit(action) else {
+            return true;
+        };
+        match action {
             Action::FocusLeft => return self.focus_towards(Direction::Left),
             Action::FocusRight => return self.focus_towards(Direction::Right),
             Action::FocusUp => return self.focus_towards(Direction::Up),
             Action::FocusDown => return self.focus_towards(Direction::Down),
-            Action::ControlMode => self.enter_control(),
-            Action::Sessions => self.ask_sessions(),
             Action::NextTab => self.step_tab(1),
             Action::PreviousTab => self.step_tab(-1),
             Action::Preset(at) => self.use_preset(at),
-            Action::ShowTab(number) => {
-                let keys = self.session_keys();
-                if let Some(index) = usize::from(number)
-                    .checked_sub(1)
-                    .and_then(|at| keys.get(at))
-                    .and_then(|&key| self.tab_of(key))
-                {
-                    self.show(index);
-                }
-            }
+            Action::ShowTab(number) => self.show_numbered_tab(number),
             Action::SessionTabs => {
                 if let Some(session) = self.shown_session() {
                     self.session_popup(session);
@@ -1956,13 +1994,11 @@ impl App {
             Action::NextSession => self.step_session(1),
             Action::PreviousSession => self.step_session(-1),
             Action::ShowSession(number) => self.nth_session(usize::from(number)),
-            Action::ShortcutList => self.open_shortcut_list(),
             Action::PageUp => return self.scroll_view(Scroll::Page { up: true }),
             Action::PageDown => return self.scroll_view(Scroll::Page { up: false }),
             Action::PreviousPrompt => return self.scroll_view(Scroll::Prompt { up: true }),
             Action::NextPrompt => return self.scroll_view(Scroll::Prompt { up: false }),
-            Action::TerminalMenu => self.terminal_menu(self.cursor_menu_at(), None),
-            Action::Preferences => self.open_preferences(),
+            _ => debug_assert!(false, "unhandled window action"),
         }
         true
     }

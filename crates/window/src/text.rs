@@ -497,8 +497,39 @@ impl Client {
         }
     }
 
-    /// Takes in what the server says; false once the session is gone.
-    fn message(&mut self, message: Message) -> bool {
+    fn apply_frame(&mut self, terminal: TerminalId, frame: caret_protocol::Frame) {
+        let screen = self.screens.entry(terminal).or_insert_with(|| Screen {
+            columns: 0,
+            lines: 0,
+            rows: Vec::new(),
+            background: Rgb::default(),
+            cursor: None,
+            cursor_shape: CursorShape::default(),
+            cursor_blinks: false,
+            mode: Mode::default(),
+        });
+        screen.apply(frame);
+        if self.placed().rect(terminal).is_some() {
+            self.send(&Request::Frame { terminal });
+        }
+    }
+
+    fn remove_tab(&mut self, terminal: TerminalId) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.key == terminal) {
+            self.tabs.remove(index);
+            self.show_tab(self.selected.min(self.tabs.len().saturating_sub(1)));
+        }
+    }
+
+    fn move_tab(&mut self, terminal: TerminalId, index: u32) {
+        if let Some(from) = self.tabs.iter().position(|tab| tab.key == terminal) {
+            let tab = self.tabs.remove(from);
+            let index = (index as usize).min(self.tabs.len());
+            self.tabs.insert(index, tab);
+        }
+    }
+
+    fn tab_message(&mut self, message: Message) -> Option<Message> {
         match message {
             Message::Attached { session, tabs } if session == self.session => {
                 for (index, tab) in tabs.into_iter().enumerate() {
@@ -515,22 +546,13 @@ impl Client {
                 self.resize();
             }
             Message::TabClosed { session, terminal } if session == self.session => {
-                if let Some(index) = self.tabs.iter().position(|tab| tab.key == terminal) {
-                    self.tabs.remove(index);
-                    self.show_tab(self.selected.min(self.tabs.len().saturating_sub(1)));
-                }
+                self.remove_tab(terminal);
             }
             Message::TabMoved {
                 session,
                 terminal,
                 index,
-            } if session == self.session => {
-                if let Some(from) = self.tabs.iter().position(|tab| tab.key == terminal) {
-                    let tab = self.tabs.remove(from);
-                    let index = (index as usize).min(self.tabs.len());
-                    self.tabs.insert(index, tab);
-                }
-            }
+            } if session == self.session => self.move_tab(terminal, index),
             Message::TabNamed { terminal, name } => {
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.key == terminal) {
                     tab.name = name;
@@ -547,6 +569,17 @@ impl Client {
             Message::Layout { session, tab, root } if session == self.session => {
                 self.laid_out(tab, root);
             }
+            other => return Some(other),
+        }
+        None
+    }
+
+    /// Takes in what the server says; false once the session is gone.
+    fn message(&mut self, message: Message) -> bool {
+        let Some(message) = self.tab_message(message) else {
+            return true;
+        };
+        match message {
             Message::SessionClosed { session } if session == self.session => return false,
             Message::DetachSession { session } if session == self.session => {
                 self.send(&Request::Detach { session });
@@ -558,22 +591,7 @@ impl Client {
                 }
                 self.titles.insert(terminal, title);
             }
-            Message::Frame { terminal, frame } => {
-                let screen = self.screens.entry(terminal).or_insert_with(|| Screen {
-                    columns: 0,
-                    lines: 0,
-                    rows: Vec::new(),
-                    background: Rgb::default(),
-                    cursor: None,
-                    cursor_shape: CursorShape::default(),
-                    cursor_blinks: false,
-                    mode: Mode::default(),
-                });
-                screen.apply(frame);
-                if self.placed().rect(terminal).is_some() {
-                    self.send(&Request::Frame { terminal });
-                }
-            }
+            Message::Frame { terminal, frame } => self.apply_frame(terminal, frame),
             Message::Failed { terminal, reason } => {
                 self.failures.insert(terminal, reason);
             }
@@ -783,6 +801,53 @@ impl Client {
         }
     }
 
+    fn control_byte(&mut self, byte: u8) -> Option<bool> {
+        match byte {
+            b'h' => self.focus_towards(Direction::Left),
+            b'j' => self.focus_towards(Direction::Down),
+            b'k' => self.focus_towards(Direction::Up),
+            b'l' => self.focus_towards(Direction::Right),
+            b'H' => self.swap_towards(Direction::Left),
+            b'J' => self.swap_towards(Direction::Down),
+            b'K' => self.swap_towards(Direction::Up),
+            b'L' => self.swap_towards(Direction::Right),
+            b'n' => self.step_tab(1),
+            b'p' => self.step_tab(self.tabs.len().saturating_sub(1)),
+            b'v' => self.split(true),
+            b's' => self.split(false),
+            b'x' => {
+                if !self.tab().is_some_and(|tab| tab.protected)
+                    && let Some(terminal) = self.focused()
+                {
+                    self.send(&Request::ClosePane { terminal });
+                }
+            }
+            b'P' => {
+                if let Some(tab) = self.tab() {
+                    self.send(&Request::ProtectTab {
+                        terminal: tab.key,
+                        protected: !tab.protected,
+                    });
+                }
+            }
+            b'z' => {
+                self.zoomed = !self.zoomed;
+                self.resize();
+            }
+            b't' => {
+                if let Some(terminal) = self.focused() {
+                    self.pane_to_tab(terminal);
+                }
+            }
+            b'd' => return Some(false),
+            _ => {
+                self.control = false;
+                return Some(true);
+            }
+        }
+        None
+    }
+
     /// Does what keys say in control mode, an escape sequence whole or else each byte;
     /// false to detach. A key it does not know leaves the mode, and the rest are dropped.
     fn control_keys(&mut self, bytes: &[u8]) -> bool {
@@ -796,48 +861,8 @@ impl Client {
             return true;
         }
         for &byte in bytes {
-            match byte {
-                b'h' => self.focus_towards(Direction::Left),
-                b'j' => self.focus_towards(Direction::Down),
-                b'k' => self.focus_towards(Direction::Up),
-                b'l' => self.focus_towards(Direction::Right),
-                b'H' => self.swap_towards(Direction::Left),
-                b'J' => self.swap_towards(Direction::Down),
-                b'K' => self.swap_towards(Direction::Up),
-                b'L' => self.swap_towards(Direction::Right),
-                b'n' => self.step_tab(1),
-                b'p' => self.step_tab(self.tabs.len().saturating_sub(1)),
-                b'v' => self.split(true),
-                b's' => self.split(false),
-                b'x' => {
-                    if !self.tab().is_some_and(|tab| tab.protected)
-                        && let Some(terminal) = self.focused()
-                    {
-                        self.send(&Request::ClosePane { terminal });
-                    }
-                }
-                b'P' => {
-                    if let Some(tab) = self.tab() {
-                        self.send(&Request::ProtectTab {
-                            terminal: tab.key,
-                            protected: !tab.protected,
-                        });
-                    }
-                }
-                b'z' => {
-                    self.zoomed = !self.zoomed;
-                    self.resize();
-                }
-                b't' => {
-                    if let Some(terminal) = self.focused() {
-                        self.pane_to_tab(terminal);
-                    }
-                }
-                b'd' => return false,
-                _ => {
-                    self.control = false;
-                    return true;
-                }
+            if let Some(keep_running) = self.control_byte(byte) {
+                return keep_running;
             }
         }
         true
