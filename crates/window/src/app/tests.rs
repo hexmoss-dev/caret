@@ -54,7 +54,8 @@ impl Harness {
                 1.0,
             )
             .expect("monospace font installed");
-            let palette = palette(&config, &desktop);
+            let defaults = Choices::default();
+            let palette = palette(&config, &desktop, defaults.accent, defaults.surface_tint);
             let shortcuts = Shortcuts::new(
                 &config.keys,
                 config.presets.iter().map(|preset| preset.shortcut),
@@ -119,7 +120,10 @@ impl Harness {
                     touch: super::touch::Touch::default(),
                     focused: true,
                     suspended: false,
-                    accent: view::ACCENT,
+                    accent: super::pack_rgb(defaults.accent),
+                    session_accent: defaults.accent,
+                    surface_tint: defaults.surface_tint,
+                    tint_pending: None,
                     dirty: true,
                     glide_rest: None,
                     rows_due: None,
@@ -137,7 +141,7 @@ impl Harness {
                     access: AccessHandle::new(),
                     change_sent: false,
                     scale_told: Cell::new(None),
-                    accent_told: Cell::new(None),
+                    surface_told: Cell::new(None),
                     scheme_told: Cell::new(None),
                     drawn_scheme: Cell::new(None),
                     tab_revealed: Cell::new(None),
@@ -2414,4 +2418,163 @@ fn protect_tab_on_older_server_warns_and_title_bar_action_and_whitespace_command
         super::preferences::PrefMsg::CustomCommand("   ".to_owned()),
     )));
     assert_eq!(h.with_app(|app| app.config.custom_command.clone()), "");
+}
+
+fn dark_harness_with_frame(background: Rgb) -> Harness {
+    let mut h = Harness::new(Config {
+        color_scheme: crate::config::ColorScheme::Dark,
+        ..Config::default()
+    });
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    let mut frame = wire_frame(&["hi"], None, 0, 0, Mode::default());
+    frame.background = background;
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame,
+    });
+    let _ = h.drain_requests();
+    h
+}
+
+#[test]
+fn builtin_scheme_follows_toolkit_surface_tint_and_accent() {
+    use crate::palette::from_color;
+    use meridian_toolkit::style::Style;
+
+    let base_style = Style::new(Choices {
+        scheme: Scheme::Dark,
+        ..Choices::default()
+    });
+    let base_bg = from_color(base_style.dialog.background);
+    let mut h = dark_harness_with_frame(base_bg);
+    assert_eq!(h.with_app(|app| app.palette.background), base_bg);
+    assert_eq!(
+        h.with_app(|app| app.palette.foreground),
+        from_color(base_style.dialog.foreground)
+    );
+    h.with_app_mut(App::open_preferences);
+
+    let tinted = Choices {
+        scheme: Scheme::Dark,
+        accent: 0x7856d8,
+        surface_tint: 0.08,
+        ..Choices::default()
+    };
+    let tinted_dark = Style::new(tinted);
+    let tinted_light = Style::new(Choices {
+        scheme: Scheme::Light,
+        ..tinted
+    });
+    let tinted_bg = from_color(tinted_dark.dialog.background);
+    let tinted_fg = from_color(tinted_dark.dialog.foreground);
+
+    // Window::choices forwards session accent and surface tint before AppDriver reverts to default.
+    let _ = h.driver.with(|w| w.choices(tinted));
+    h.driver.settle();
+    assert!(h.drain_requests().iter().any(|req| matches!(
+        req,
+        Request::Look { palette, .. }
+            if palette.background == tinted_bg && palette.foreground == tinted_fg
+    )));
+    assert_eq!(h.with_app(|app| app.palette.background), base_bg);
+
+    h.driver
+        .send(view::Message::Surface(tinted.accent, tinted.surface_tint));
+    assert_eq!(h.with_app(|app| app.palette.background), tinted_bg);
+    assert_eq!(h.with_app(|app| app.palette.foreground), tinted_fg);
+    assert_eq!(h.with_app(|app| app.accent), 0x7856_d8ff);
+    assert!(h.drain_requests().iter().any(|req| matches!(
+        req,
+        Request::Look { palette, .. }
+            if palette.background == tinted_bg && palette.foreground == tinted_fg
+    )));
+    h.with_app(|app| {
+        let prefs = app.chrome.preferences.as_ref().expect("preferences open");
+        assert_eq!(prefs.dark_palette.background, tinted_bg);
+        assert_eq!(
+            prefs.light_palette.background,
+            from_color(tinted_light.dialog.background)
+        );
+    });
+}
+
+#[test]
+fn page_background_handles_opacity_polarity_osc11_and_custom_scheme() {
+    use crate::palette::from_color;
+    use meridian_toolkit::style::Style;
+
+    let base_bg = from_color(
+        Style::new(Choices {
+            scheme: Scheme::Dark,
+            ..Choices::default()
+        })
+        .dialog
+        .background,
+    );
+    let mut h = dark_harness_with_frame(base_bg);
+    let tinted = Choices {
+        scheme: Scheme::Dark,
+        accent: 0x7856d8,
+        surface_tint: 0.08,
+        ..Choices::default()
+    };
+    let tinted_dark = Style::new(tinted);
+    let tinted_light = Style::new(Choices {
+        scheme: Scheme::Light,
+        ..tinted
+    });
+    h.driver
+        .send(view::Message::Surface(tinted.accent, tinted.surface_tint));
+    assert_eq!(h.with_app(|app| app.page_background(&tinted_dark)), None);
+
+    h.with_app_mut(|app| app.config.opacity = 0.85);
+    let translucent = h
+        .with_app(|app| app.page_background(&tinted_dark))
+        .expect("translucent override");
+    assert_eq!(translucent[..3], tinted_dark.dialog.background[..3]);
+    assert!((translucent[3] - 0.85).abs() < f32::EPSILON);
+    h.with_app_mut(|app| app.config.opacity = 1.0);
+    assert!(
+        h.with_app(|app| app.page_background(&tinted_light))
+            .is_some()
+    );
+
+    let mut tinted_frame = wire_frame(&["hi"], None, 0, 0, Mode::default());
+    tinted_frame.background = from_color(tinted_dark.dialog.background);
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: tinted_frame,
+    });
+    assert!(h.with_app(|app| app.tint_pending.is_none()));
+
+    let osc11_bg = Rgb::from_u32(0x282c34);
+    let mut osc11_frame = wire_frame(&["hi"], None, 0, 0, Mode::default());
+    osc11_frame.background = osc11_bg;
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: osc11_frame,
+    });
+    let retinted_dark = Style::new(Choices {
+        accent: 0xe0552b,
+        surface_tint: 0.06,
+        ..tinted
+    });
+    h.driver.send(view::Message::Surface(0xe0552b, 0.06));
+    assert!(h.with_app(|app| app.tint_pending.is_none()));
+    assert_eq!(
+        from_color(
+            h.with_app(|app| app.page_background(&retinted_dark))
+                .expect("OSC 11 background preserved")
+        ),
+        osc11_bg
+    );
+
+    h.with_app_mut(|app| app.config.dark_scheme = "custom".to_owned());
+    assert_eq!(
+        from_color(
+            h.with_app(|app| app.page_background(&retinted_dark))
+                .expect("custom scheme uses explicit background")
+        ),
+        osc11_bg
+    );
 }

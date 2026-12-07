@@ -60,8 +60,9 @@ font draws joined, such as `->` and `!=`, are drawn that way; letters are never 
 and neither is the symbol under a block cursor.
 
 `color-scheme` follows the desktop's light or dark style with `"system"`. Each style
-takes its colours from its scheme: `"caret"` is Caret's own, and another name is a file
-in `~/.config/caret/schemes`, `"mine"` for `schemes/mine.toml`:
+takes its colours from its scheme: `"caret"` follows the desktop's window surface, text
+and accent selection, and another name is a file in `~/.config/caret/schemes`, `"mine"`
+for `schemes/mine.toml`:
 
     foreground = "#d8d8d8"
     background = "#181818"

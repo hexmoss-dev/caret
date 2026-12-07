@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use caret_protocol::{SessionId, TerminalId};
 use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
-use meridian_toolkit::style::{Choices, Scheme};
+use meridian_toolkit::style::{Choices, Color, Scheme, Style};
 use meridian_toolkit::{Side, ToolbarItem, about_dialog};
 
 use super::confirm::{Appearance, Dialog};
@@ -21,24 +21,11 @@ use crate::config::SessionListClick;
 use crate::i18n::{gettext_f, ngettext_f};
 use crate::shortcuts::Action;
 
-pub use super::sessions::ACCENT;
-
 /// What `#rrggbbaa` is to the toolkit.
-fn rgba(color: u32) -> meridian_toolkit::style::Color {
+fn rgba(color: u32) -> Color {
     let [red, green, blue, alpha] = color.to_be_bytes();
     let channel = |value: u8| f32::from(value) / 255.0;
     [channel(red), channel(green), channel(blue), channel(alpha)]
-}
-
-/// Packs a toolkit RGBA colour back into `#rrggbbaa` for Vulkan quads.
-fn pack_rgba(color: meridian_toolkit::style::Color) -> u32 {
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    u32::from_be_bytes([
-        channel(color[0]),
-        channel(color[1]),
-        channel(color[2]),
-        channel(color[3]),
-    ])
 }
 
 /// Stable identity for a toolbar tab or session tab across reorders.
@@ -173,8 +160,8 @@ pub enum Message {
     Geometry(Box<WindowGeometry>),
     /// Display scale factor changed.
     Scale(f32),
-    /// Session accent colour changed.
-    Accent(u32),
+    /// Session accent (`0xRRGGBB`) or surface tint strength changed.
+    Surface(u32, f32),
     /// Session dark/light scheme changed.
     Scheme(bool),
     Act(Action),
@@ -244,6 +231,7 @@ impl meridian_toolkit::App for Window {
 
     fn choices(&self, session: Choices) -> Choices {
         let app = self.app.borrow();
+        app.follow_choices(session);
         let scheme = match app.config.color_scheme {
             crate::config::ColorScheme::System => session.scheme,
             crate::config::ColorScheme::Light | crate::config::ColorScheme::Dark => {
@@ -337,7 +325,7 @@ impl App {
             Message::Placed(x, y, width, height) => self.placed_at((x, y), (width, height)),
             Message::Geometry(geometry) => self.geometry_changed(&geometry),
             Message::Scale(scale) => self.scale_changed(scale),
-            Message::Accent(accent) => self.accent_changed(accent),
+            Message::Surface(accent, tint) => self.surface_changed(accent, tint),
             Message::Scheme(dark) => self.scheme_changed(dark),
             Message::Act(action) => self.act_and_focus(action),
             Message::Chose(choice) => self.choose(*choice),
@@ -372,7 +360,7 @@ impl App {
 
     pub(super) fn body(&self, cx: &Context) -> Body<Message> {
         self.follow_style(cx);
-        let page = self.main_page();
+        let page = self.main_page(cx);
         let mut body = Body::page(page)
             .window_title(self.chrome.title.clone())
             .default_shortcuts(false)
@@ -386,27 +374,46 @@ impl App {
         body.over(self.overlays())
     }
 
-    fn main_page(&self) -> Page<Message> {
+    /// Explicit page background override, or `None` to let the page use `paint::WINDOW`.
+    pub(super) fn page_background(&self, style: &Style) -> Option<Color> {
+        let polarity_matches = (style.scheme == Scheme::Dark) == self.chrome.dark;
+        if self.uses_toolkit_surface_for(self.chrome.dark)
+            && polarity_matches
+            && self.grid_follows_background(self.palette.background)
+        {
+            return (self.config.opacity < 1.0).then_some([
+                style.dialog.background[0],
+                style.dialog.background[1],
+                style.dialog.background[2],
+                self.config.opacity,
+            ]);
+        }
+        let background = self.grid.background;
+        Some([
+            f32::from(background.r) / 255.0,
+            f32::from(background.g) / 255.0,
+            f32::from(background.b) / 255.0,
+            self.config.opacity,
+        ])
+    }
+
+    fn main_page(&self, cx: &Context) -> Page<Message> {
         let search = self.chrome.search.as_ref().map(find_bar);
         let content = column(vec![
             search_bar(search.is_some(), search.unwrap_or_else(empty)),
             self.terminal_view(),
         ]);
-        let background = self.grid.background;
         let new_tab_button = icon_button("list-add-symbolic", gettext("New Tab"))
             .focusable(false)
             .on_press(Message::Act(Action::NewTab))
             .on_secondary_press(Message::NewTabMenu);
         let mut page = Page::new(content)
-            .background([
-                f32::from(background.r) / 255.0,
-                f32::from(background.g) / 255.0,
-                f32::from(background.b) / 255.0,
-                self.config.opacity,
-            ])
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
             .leading(self.sessions_toolbar_button())
             .leading(new_tab_button);
+        if let Some(background) = self.page_background(cx.style()) {
+            page = page.background(background);
+        }
         if self.chrome.tabs.len() <= 1 && self.chrome.current_protected {
             page = page.action(Self::protected_toolbar_button());
         }
@@ -525,17 +532,24 @@ impl App {
         over
     }
 
-    /// Syncs display scale and session accent from `cx` once per change.
+    /// Syncs session accent and surface tint from `Window::choices` once per change.
+    fn follow_choices(&self, session: Choices) {
+        let tint = session.surface_tint.clamp(0.0, 1.0);
+        let key = (session.accent, tint.to_bits());
+        if self.surface_told.get() != Some(key) {
+            self.surface_told.set(Some(key));
+            if key != (self.session_accent, self.surface_tint.to_bits()) {
+                self.ui.send(Message::Surface(session.accent, tint));
+            }
+        }
+    }
+
+    /// Syncs display scale and session scheme from `cx` once per change.
     fn follow_style(&self, cx: &Context) {
         let scale = cx.scale();
         if self.scale_told.get() != Some(scale) {
             self.scale_told.set(Some(scale));
             self.ui.send(Message::Scale(scale));
-        }
-        let accent = pack_rgba(cx.style().accent.background);
-        if self.accent_told.get() != Some(accent) {
-            self.accent_told.set(Some(accent));
-            self.ui.send(Message::Accent(accent));
         }
         #[cfg(test)]
         self.drawn_scheme.set(Some(cx.style().scheme));

@@ -94,8 +94,8 @@ impl App {
             font_search: String::new(),
             font_families: merged_font_families(&self.fonts, &self.config),
             schemes,
-            light_palette: Palette::named(&self.config.light_scheme, false),
-            dark_palette: Palette::named(&self.config.dark_scheme, true),
+            light_palette: self.palette_for(&self.config.light_scheme, false),
+            dark_palette: self.palette_for(&self.config.dark_scheme, true),
             font_features_text: config::format_features(&self.config.font_features),
             font_features_error: None,
             custom_command_text: self.config.custom_command.clone(),
@@ -113,12 +113,25 @@ impl App {
         }
     }
 
+    /// Refreshes cached palette previews when session accent, surface tint, or schemes change.
+    pub(super) fn refresh_preference_palettes(&mut self) {
+        if self.chrome.preferences.is_none() {
+            return;
+        }
+        let light_palette = self.palette_for(&self.config.light_scheme, false);
+        let dark_palette = self.palette_for(&self.config.dark_scheme, true);
+        if let Some(prefs) = &mut self.chrome.preferences {
+            prefs.light_palette = light_palette;
+            prefs.dark_palette = dark_palette;
+        }
+    }
+
     /// Syncs draft text fields and discovered schemes when `config.toml` reloads externally.
     pub(super) fn sync_preferences_from_config(&mut self) {
         let schemes = merged_schemes(&self.config);
         let font_families = merged_font_families(&self.fonts, &self.config);
-        let light_palette = Palette::named(&self.config.light_scheme, false);
-        let dark_palette = Palette::named(&self.config.dark_scheme, true);
+        let light_palette = self.palette_for(&self.config.light_scheme, false);
+        let dark_palette = self.palette_for(&self.config.dark_scheme, true);
         let features = config::format_features(&self.config.font_features);
         let command = self.config.custom_command.clone();
         if let Some(prefs) = &mut self.chrome.preferences {
@@ -330,14 +343,16 @@ impl App {
         let before = self.style();
         if dark {
             self.config.dark_scheme.clone_from(&name);
+            let resolved = self.palette_for(&name, true);
             if let Some(prefs) = &mut self.chrome.preferences {
-                prefs.dark_palette = Palette::named(&name, true);
+                prefs.dark_palette = resolved;
             }
             self.persist_setting("dark-scheme", name);
         } else {
             self.config.light_scheme.clone_from(&name);
+            let resolved = self.palette_for(&name, false);
             if let Some(prefs) = &mut self.chrome.preferences {
-                prefs.light_palette = Palette::named(&name, false);
+                prefs.light_palette = resolved;
             }
             self.persist_setting("light-scheme", name);
         }
