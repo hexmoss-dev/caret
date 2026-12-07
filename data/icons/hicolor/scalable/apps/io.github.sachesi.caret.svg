@@ -1,31 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7180"/><stop offset="1" stop-color="#393c47"/></linearGradient>
-    <linearGradient id="mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#494d59"/><stop offset="1" stop-color="#31343d"/></linearGradient>
-    <linearGradient id="low" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3d47"/><stop offset="1" stop-color="#282a32"/></linearGradient>
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.2"/></filter>
-  </defs>
-  <polygon points="12,82 64,108 64,118 12,92" fill="#33353e"/>
-  <polygon points="116,82 64,108 64,118 116,92" fill="#25262d"/>
-  <polygon points="64,56 116,82 64,108 12,82" fill="url(#low)"/>
-  <polygon points="12,60 64,86 64,96 12,70" fill="#3b3e48"/>
-  <polygon points="116,60 64,86 64,96 116,70" fill="#2b2d35"/>
-  <polygon points="64,34 116,60 64,86 12,60" fill="url(#mid)"/>
-  <polygon points="12,38 64,64 64,74 12,48" fill="#474b57"/>
-  <polygon points="116,38 64,64 64,74 116,48" fill="#33363f"/>
-  <polygon points="64,12 116,38 64,64 12,38" fill="url(#top)"/>
-  <g fill="none" stroke="#fff" stroke-linejoin="round">
-    <polyline points="12,92 64,118 116,92" stroke-opacity=".16" stroke-width="1"/>
-    <polyline points="12,70 64,96 116,70" stroke-opacity=".18" stroke-width="1"/>
-    <polyline points="12,48 64,74 116,48" stroke-opacity=".2" stroke-width="1"/>
-    <polygon points="64,12 116,38 64,64 12,38" stroke-opacity=".36" stroke-width="1"/>
-  </g>
-  <g transform="matrix(1 .5 -1 .5 64 12)">
-    <g filter="url(#glow)" opacity=".6">
-      <polyline points="9,11 22,24 9,37" fill="none" stroke="#ffb53f" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <line x1="30.75" y1="35" x2="40.25" y2="35" stroke="#ffb53f" stroke-width="7.5" stroke-linecap="round"/>
-    </g>
-    <polyline points="9,11 22,24 9,37" fill="none" stroke="#ffc35c" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="30.75" y1="35" x2="40.25" y2="35" stroke="#ffc35c" stroke-width="7.5" stroke-linecap="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <path d="M12 17.5L12.08 15.17L12.3 13.83L12.69 12.78L13.22 11.91L13.91 11.22L14.78 10.69L15.83 10.3L17.17 10.08L19.5 10L52.5 10L54.83 10.08L56.17 10.3L57.22 10.69L58.09 11.22L58.78 11.91L59.31 12.78L59.7 13.83L59.92 15.17L60 17.5L60 38.5L59.92 40.83L59.7 42.17L59.31 43.22L58.78 44.09L58.09 44.78L57.22 45.31L56.17 45.7L54.83 45.92L52.5 46L49 46L49 21L12 21Z" fill="#5a6472"/>
+  <path d="M44.5 18L46.83 18.08L48.17 18.3L49.22 18.69L50.09 19.22L50.78 19.91L51.31 20.78L51.7 21.83L51.92 23.17L52 25.5L52 46.5L51.92 48.83L51.7 50.17L51.31 51.22L50.78 52.09L50.09 52.78L49.22 53.31L48.17 53.7L46.83 53.92L44.5 54L11.5 54L9.17 53.92L7.83 53.7L6.78 53.31L5.91 52.78L5.22 52.09L4.69 51.22L4.3 50.17L4.08 48.83L4 46.5L4 25.5L4.08 23.17L4.3 21.83L4.69 20.78L5.22 19.91L5.91 19.22L6.78 18.69L7.83 18.3L9.17 18.08L11.5 18ZM17.77 27.23L24.77 34.23A2.5 2.5 0 0 1 24.77 37.77L17.77 44.77A2.5 2.5 0 0 1 14.23 41.23L19.46 36L14.23 30.77A2.5 2.5 0 0 1 17.77 27.23ZM30 40.5H40A2.5 2.5 0 0 1 40 45.5H30A2.5 2.5 0 0 1 30 40.5Z" fill="#7e8a9a" fill-rule="evenodd"/>
 </svg>
