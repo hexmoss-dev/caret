@@ -14,8 +14,8 @@ caret-protocol = { path = "crates/protocol" }
 caret-term = { path = "crates/term" }
 libc = "0.2"
 # Not on crates.io yet: from the repository beside this one, at a fixed commit.
-meridian-loop = { git = "file:///mnt/data-0/projects/meridian", rev = "bf53cdcd389e606e4892108290097086e7f541cd" }
-meridian-toolkit = { git = "file:///mnt/data-0/projects/meridian", rev = "bf53cdcd389e606e4892108290097086e7f541cd" }
+meridian-loop = { git = "file:///mnt/data-0/projects/meridian", rev = "512f889949bc454e5a732c8adf8c250ae21a2387" }
+meridian-toolkit = { git = "file:///mnt/data-0/projects/meridian", rev = "512f889949bc454e5a732c8adf8c250ae21a2387" }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
