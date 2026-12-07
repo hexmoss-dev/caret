@@ -3,6 +3,7 @@
 //! or one in a file of the user's.
 
 use caret_protocol::Rgb;
+use meridian_toolkit::style::{Choices, Color, Scheme, Style};
 use toml_edit::DocumentMut;
 
 use crate::config;
@@ -14,8 +15,64 @@ const fn rgb(value: u32) -> Rgb {
     Rgb::from_u32(value)
 }
 
-/// The accent the selection is tinted with, libadwaita's default blue.
-const ACCENT: Rgb = rgb(0x3584e4);
+const DARK_ANSI: [Rgb; 16] = [
+    rgb(0x241f31),
+    rgb(0xc01c28),
+    rgb(0x2ec27e),
+    rgb(0xf5c211),
+    rgb(0x1e78e4),
+    rgb(0x9841bb),
+    rgb(0x0ab9dc),
+    rgb(0xc0bfbc),
+    rgb(0x5e5c64),
+    rgb(0xed333b),
+    rgb(0x57e389),
+    rgb(0xf8e45c),
+    rgb(0x51a1ff),
+    rgb(0xc061cb),
+    rgb(0x4fd2fd),
+    rgb(0xf6f5f4),
+];
+
+const LIGHT_ANSI: [Rgb; 16] = [
+    rgb(0x241f31),
+    rgb(0xc01c28),
+    rgb(0x26a269),
+    rgb(0xa67c00),
+    rgb(0x1c71d8),
+    rgb(0x813d9c),
+    rgb(0x1a8a9c),
+    rgb(0xdeddda),
+    rgb(0x5e5c64),
+    rgb(0xed333b),
+    rgb(0x2ec27e),
+    rgb(0xc88800),
+    rgb(0x3584e4),
+    rgb(0x9141ac),
+    rgb(0x0ab9dc),
+    rgb(0xf6f5f4),
+];
+
+/// Converts an sRGB toolkit color (`0.0..=1.0` channels) into an 8-bit `Rgb`.
+pub(crate) fn from_color(color: Color) -> Rgb {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgb {
+        r: channel(color[0]),
+        g: channel(color[1]),
+        b: channel(color[2]),
+    }
+}
+
+fn default_style(dark: bool) -> Style {
+    Style::new(Choices {
+        scheme: if dark { Scheme::Dark } else { Scheme::Light },
+        ..Choices::default()
+    })
+}
+
+fn selection_over(background: Rgb, tint: Color) -> Rgb {
+    mix(background, from_color(tint), tint[3].clamp(0.0, 1.0))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
@@ -26,64 +83,33 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn dark() -> Self {
-        let background = rgb(0x1d1d20);
+    /// Caret's built-in palette derived from a toolkit surface `style`.
+    pub fn from_style(style: &Style) -> Self {
+        let background = from_color(style.dialog.background);
+        let ansi = if style.scheme == Scheme::Dark {
+            DARK_ANSI
+        } else {
+            LIGHT_ANSI
+        };
         Self {
-            foreground: rgb(0xffffff),
+            foreground: from_color(style.dialog.foreground),
             background,
-            ansi: [
-                rgb(0x241f31),
-                rgb(0xc01c28),
-                rgb(0x2ec27e),
-                rgb(0xf5c211),
-                rgb(0x1e78e4),
-                rgb(0x9841bb),
-                rgb(0x0ab9dc),
-                rgb(0xc0bfbc),
-                rgb(0x5e5c64),
-                rgb(0xed333b),
-                rgb(0x57e389),
-                rgb(0xf8e45c),
-                rgb(0x51a1ff),
-                rgb(0xc061cb),
-                rgb(0x4fd2fd),
-                rgb(0xf6f5f4),
-            ],
-            selection: mix(background, ACCENT, 0.45),
+            ansi,
+            selection: selection_over(background, style.selection()),
         }
     }
 
-    pub fn light() -> Self {
-        let background = rgb(0xffffff);
-        Self {
-            foreground: rgb(0x1d1d20),
-            background,
-            ansi: [
-                rgb(0x241f31),
-                rgb(0xc01c28),
-                rgb(0x26a269),
-                rgb(0xa67c00),
-                rgb(0x1c71d8),
-                rgb(0x813d9c),
-                rgb(0x1a8a9c),
-                rgb(0xdeddda),
-                rgb(0x5e5c64),
-                rgb(0xed333b),
-                rgb(0x2ec27e),
-                rgb(0xc88800),
-                rgb(0x3584e4),
-                rgb(0x9141ac),
-                rgb(0x0ab9dc),
-                rgb(0xf6f5f4),
-            ],
-            selection: mix(background, ACCENT, 0.3),
-        }
-    }
-
-    /// The colour scheme `name` in its dark or light form: Caret's own for [`OWN`], else
-    /// the one in its file, with Caret's own standing in for one missing or wrong.
+    /// The colour scheme `name` in its dark or light form using default toolkit choices.
     pub fn named(name: &str, dark: bool) -> Self {
-        let own = if dark { Self::dark() } else { Self::light() };
+        Self::named_in(name, &default_style(dark))
+    }
+
+    /// The colour scheme `name` resolved against `style`: Caret's own takes the toolkit's
+    /// surface ground, foreground ink, and accent selection; scheme files keep their own
+    /// foreground and background and use `style`'s selection tint only when `selection` is
+    /// omitted.
+    pub fn named_in(name: &str, style: &Style) -> Self {
+        let own = Self::from_style(style);
         if name == OWN {
             return own;
         }
@@ -91,7 +117,7 @@ impl Palette {
             return own;
         };
         let read = std::fs::read_to_string(&path).map_err(|error| error.to_string());
-        match read.and_then(|text| Self::parse(&text, dark)) {
+        match read.and_then(|text| Self::parse(&text, style.selection())) {
             Ok(palette) => palette,
             Err(error) => {
                 tracing::warn!("{}: {error}", path.display());
@@ -100,9 +126,8 @@ impl Palette {
         }
     }
 
-    /// The scheme a file holds, its selection tinted as the `dark` style's or the
-    /// light's when it sets none.
-    fn parse(text: &str, dark: bool) -> Result<Self, String> {
+    /// The scheme a file holds, tinting its selection with `selection_tint` when omitted.
+    fn parse(text: &str, selection_tint: Color) -> Result<Self, String> {
         let document = text
             .parse::<DocumentMut>()
             .map_err(|error| error.to_string())?;
@@ -123,7 +148,7 @@ impl Palette {
         let selection = if document.contains_key("selection") {
             color("selection")?
         } else {
-            mix(background, ACCENT, if dark { 0.45 } else { 0.3 })
+            selection_over(background, selection_tint)
         };
         Ok(Self {
             foreground: color("foreground")?,
@@ -171,19 +196,84 @@ mod tests {
 
     #[test]
     fn a_scheme_file_gives_every_colour_and_tints_a_selection_it_lacks() {
-        let palette = Palette::parse(SCHEME, true).expect("the scheme is whole");
+        let tinted_dark = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0x7856d8,
+            surface_tint: 0.08,
+            ..Choices::default()
+        });
+        let palette = Palette::parse(SCHEME, tinted_dark.selection()).expect("the scheme is whole");
+        assert_eq!(palette.foreground, rgb(0xeeeeee));
         assert_eq!(palette.background, rgb(0x101010));
         assert_eq!(palette.ansi[15], rgb(0xff0000));
-        assert_eq!(palette.selection, mix(rgb(0x101010), ACCENT, 0.45));
-        let chosen = Palette::parse(&format!("{SCHEME}selection = \"#333333\"\n"), false);
+        assert_eq!(
+            palette.selection,
+            selection_over(rgb(0x101010), tinted_dark.selection())
+        );
+        let chosen = Palette::parse(
+            &format!("{SCHEME}selection = \"#333333\"\n"),
+            default_style(false).selection(),
+        );
         assert_eq!(chosen.map(|palette| palette.selection), Ok(rgb(0x333333)));
     }
 
     #[test]
+    fn builtin_scheme_derives_ground_ink_and_selection_from_toolkit_style() {
+        let plain = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0x7856d8,
+            surface_tint: 0.0,
+            ..Choices::default()
+        });
+        let tinted = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0x7856d8,
+            surface_tint: 0.08,
+            ..Choices::default()
+        });
+        let plain_palette = Palette::named_in(OWN, &plain);
+        let tinted_palette = Palette::named_in(OWN, &tinted);
+        assert_eq!(
+            plain_palette.background,
+            from_color(plain.dialog.background)
+        );
+        assert_eq!(
+            plain_palette.foreground,
+            from_color(plain.dialog.foreground)
+        );
+        assert_eq!(
+            tinted_palette.background,
+            from_color(tinted.dialog.background)
+        );
+        assert_ne!(plain_palette.background, tinted_palette.background);
+        assert_eq!(
+            tinted_palette.selection,
+            selection_over(tinted_palette.background, tinted.selection())
+        );
+
+        let light_tinted = Style::new(Choices {
+            scheme: Scheme::Light,
+            accent: 0x2f6fed,
+            surface_tint: 0.08,
+            ..Choices::default()
+        });
+        let light_palette = Palette::named_in(OWN, &light_tinted);
+        assert_eq!(
+            light_palette.background,
+            from_color(light_tinted.dialog.background)
+        );
+        assert_eq!(
+            light_palette.foreground,
+            from_color(light_tinted.dialog.foreground)
+        );
+    }
+
+    #[test]
     fn a_scheme_missing_a_colour_or_with_a_wrong_one_is_refused() {
-        assert!(Palette::parse(&SCHEME.replace("#eeeeee", "white"), true).is_err());
-        assert!(Palette::parse(&SCHEME.replace("\"#ff0000\"", ""), true).is_err());
-        assert!(Palette::parse(&SCHEME.replace("foreground", "fg"), true).is_err());
-        assert!(Palette::parse(&format!("{SCHEME}selection = 3\n"), true).is_err());
+        let selection = default_style(true).selection();
+        assert!(Palette::parse(&SCHEME.replace("#eeeeee", "white"), selection).is_err());
+        assert!(Palette::parse(&SCHEME.replace("\"#ff0000\"", ""), selection).is_err());
+        assert!(Palette::parse(&SCHEME.replace("foreground", "fg"), selection).is_err());
+        assert!(Palette::parse(&format!("{SCHEME}selection = 3\n"), selection).is_err());
     }
 }

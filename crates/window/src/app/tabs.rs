@@ -821,8 +821,15 @@ impl App {
             // The server sends a frame only once something changed, if only the cursor,
             // as after a typed space.
             crate::timings::output();
+            let old_background = self.grid.background;
             self.grid.apply(frame, self.atlas.lookup(&mut self.fonts));
+            if self.grid.background == self.palette.background {
+                self.tint_pending = None;
+            }
             self.take_due_dark();
+            if self.grid.background != old_background {
+                self.changed();
+            }
         } else {
             pane.grid.apply(frame, self.atlas.lookup(&mut self.fonts));
         }
@@ -877,6 +884,7 @@ impl App {
             return;
         }
         if index != self.selected {
+            self.tint_pending = None;
             self.leave_focused();
             self.selected = index;
             self.swap_focused();

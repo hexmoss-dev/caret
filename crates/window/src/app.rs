@@ -307,6 +307,11 @@ pub(crate) struct App {
     suspended: bool,
     /// The desktop's accent colour, packed as `#rrggbbaa`.
     accent: u32,
+    /// The session accent (`0xRRGGBB`) and surface tint fraction from toolkit choices.
+    session_accent: u32,
+    surface_tint: f32,
+    /// Previous grid background while waiting for a same-polarity surface-tint frame.
+    tint_pending: Option<Rgb>,
     /// Something changed since the last frame was drawn.
     dirty: bool,
     /// The timer that ends a scroll left between two rows.
@@ -339,8 +344,8 @@ pub(crate) struct App {
     change_sent: bool,
     /// The display scale last sent from view description.
     scale_told: Cell<Option<f32>>,
-    /// The session accent colour last sent from view description.
-    accent_told: Cell<Option<u32>>,
+    /// The session accent and surface tint last sent from `Window::choices`.
+    surface_told: Cell<Option<(u32, u32)>>,
     /// The session dark/light scheme last sent from view description while following system.
     scheme_told: Cell<Option<bool>>,
     #[cfg(test)]
@@ -485,7 +490,8 @@ impl App {
         let (render_told, rendered) = told::channel().map_err(AppError::Render)?;
         let render = RenderThread::spawn(gpu, render_told.clone(), 0).map_err(AppError::Render)?;
         let releaser = render.releaser();
-        let palette = palette(&config, &desktop);
+        let defaults = meridian_toolkit::style::Choices::default();
+        let palette = palette(&config, &desktop, defaults.accent, defaults.surface_tint);
         server.send(&look(&config, &palette));
         let profile = start.profile.clone();
         let first_preset = start.preset.clone();
@@ -558,7 +564,10 @@ impl App {
                 touch: touch::Touch::default(),
                 focused: false,
                 suspended: false,
-                accent: view::ACCENT,
+                accent: pack_rgb(defaults.accent),
+                session_accent: defaults.accent,
+                surface_tint: defaults.surface_tint,
+                tint_pending: None,
                 dirty: true,
                 glide_rest: None,
                 rows_due: None,
@@ -576,7 +585,7 @@ impl App {
                 access: AccessHandle::new(),
                 change_sent: false,
                 scale_told: Cell::new(None),
-                accent_told: Cell::new(None),
+                surface_told: Cell::new(None),
                 scheme_told: Cell::new(None),
                 #[cfg(test)]
                 drawn_scheme: Cell::new(None),
@@ -844,13 +853,38 @@ fn on_disk(program: PathBuf) -> PathBuf {
     }
 }
 
+/// Packs a `0xRRGGBB` color as opaque `#rrggbbaa` for Vulkan quads.
+pub(super) const fn pack_rgb(color: u32) -> u32 {
+    ((color & 0x00ff_ffff) << 8) | 0xff
+}
+
+/// Toolkit style for `dark` polarity with the session's `accent` and `surface_tint`.
+pub(super) fn surface_style(
+    dark: bool,
+    accent: u32,
+    surface_tint: f32,
+) -> meridian_toolkit::style::Style {
+    meridian_toolkit::style::Style::new(meridian_toolkit::style::Choices {
+        scheme: if dark {
+            meridian_toolkit::style::Scheme::Dark
+        } else {
+            meridian_toolkit::style::Scheme::Light
+        },
+        accent,
+        surface_tint,
+        ..meridian_toolkit::style::Choices::default()
+    })
+}
+
 /// The palette of the style the settings and the desktop choose.
-fn palette(config: &Config, desktop: &Desktop) -> Palette {
-    if config.dark(desktop.dark) {
-        Palette::named(&config.dark_scheme, true)
+fn palette(config: &Config, desktop: &Desktop, accent: u32, surface_tint: f32) -> Palette {
+    let dark = config.dark(desktop.dark);
+    let name = if dark {
+        &config.dark_scheme
     } else {
-        Palette::named(&config.light_scheme, false)
-    }
+        &config.light_scheme
+    };
+    Palette::named_in(name, &surface_style(dark, accent, surface_tint))
 }
 
 /// Tells the server how to show the window's terminals.
@@ -1260,29 +1294,67 @@ impl App {
         (font, look(&self.config, &self.palette))
     }
 
+    /// Resolves `name` against the session's accent and surface tint for `dark` polarity.
+    pub(super) fn palette_for(&self, name: &str, dark: bool) -> Palette {
+        Palette::named_in(
+            name,
+            &surface_style(dark, self.session_accent, self.surface_tint),
+        )
+    }
+
+    /// Whether the configured scheme for `dark` polarity is Caret's built-in surface palette.
+    pub(super) fn uses_toolkit_surface_for(&self, dark: bool) -> bool {
+        let name = if dark {
+            &self.config.dark_scheme
+        } else {
+            &self.config.light_scheme
+        };
+        name == crate::palette::OWN
+    }
+
+    /// Whether the focused grid's background still matches `expected` rather than an OSC 11 override.
+    pub(super) fn grid_follows_background(&self, expected: Rgb) -> bool {
+        self.grid.background == expected || self.tint_pending == Some(self.grid.background)
+    }
+
     /// Applies what changed of the window's style since it was `before`.
     fn restyle(&mut self, before: &(FontChoice, Request)) {
         if self.config.font_for(self.desktop.monospace.as_deref()) != before.0 {
             // A font named in the settings may have been installed since.
             self.load_fonts(Some(fonts::installed()));
         }
+        let old_background = self.palette.background;
+        let was_surface = self.uses_toolkit_surface_for(self.chrome.dark);
+        let dark = self.config.dark(self.desktop.dark);
+        let now_surface = self.uses_toolkit_surface_for(dark);
         // Read again, as a scheme's file may have changed without the settings.
-        let palette = palette(&self.config, &self.desktop);
+        let palette = palette(
+            &self.config,
+            &self.desktop,
+            self.session_accent,
+            self.surface_tint,
+        );
         let look = look(&self.config, &palette);
-        let recolored = palette.background != self.palette.background;
+        let recolored = palette.background != old_background;
         if look != before.1 || palette != self.palette {
             self.palette = palette;
             self.server.send(&look);
         }
-        let dark = self.config.dark(self.desktop.dark);
         if recolored && !self.grid.cells.is_empty() {
+            let same_surface = was_surface
+                && now_surface
+                && dark == self.chrome.dark
+                && self.grid_follows_background(old_background);
+            self.tint_pending = same_surface.then_some(self.grid.background);
             self.await_dark(dark);
         } else {
+            self.tint_pending = None;
             if recolored {
                 self.grid.background = self.palette.background;
             }
             self.chrome.dark = dark;
         }
+        self.refresh_preference_palettes();
         self.fit();
         self.changed();
         self.dirty = true;
@@ -1295,6 +1367,7 @@ impl App {
         if self.dark_due.is_none() {
             self.dark_timer = Some(self.later(DARK_DUE, |app| {
                 app.dark_timer = None;
+                app.tint_pending = None;
                 if let Some((dark, _)) = app.dark_due.take() {
                     app.chrome.dark = dark;
                     app.changed();
@@ -1464,13 +1537,17 @@ impl App {
         }
     }
 
-    /// Takes the desktop session's accent colour, packed as `#rrggbbaa`.
-    pub(super) fn accent_changed(&mut self, accent: u32) {
-        if self.accent != accent {
-            self.accent = accent;
-            self.dirty = true;
-            self.draw();
+    /// Takes the desktop session's accent (`0xRRGGBB`) and surface tint fraction.
+    pub(super) fn surface_changed(&mut self, accent: u32, tint: f32) {
+        let tint = tint.clamp(0.0, 1.0);
+        if self.session_accent == accent && self.surface_tint.to_bits() == tint.to_bits() {
+            return;
         }
+        let before = self.style();
+        self.session_accent = accent;
+        self.surface_tint = tint;
+        self.accent = pack_rgb(accent);
+        self.restyle(&before);
     }
 
     /// Takes the desktop session's dark/light scheme while `color-scheme = "system"`.
