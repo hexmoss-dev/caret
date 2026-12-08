@@ -351,8 +351,8 @@ pub(crate) struct App {
     #[cfg(test)]
     /// The style scheme last received in `body(cx)`, for verifying live toolkit restyling.
     pub(super) drawn_scheme: Cell<Option<meridian_toolkit::style::Scheme>>,
-    /// The tab, or session, last brought into sight on the toolbar.
-    tab_revealed: Cell<Option<view::TabKey>>,
+    /// The tab, or session, and window width last brought into sight on the toolbar.
+    tab_revealed: Cell<Option<(view::TabKey, u32)>>,
     /// Active drag of a tab or session tab on the toolbar.
     tab_drag: Option<tabs::TabDrag>,
 }

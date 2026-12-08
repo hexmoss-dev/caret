@@ -369,7 +369,7 @@ impl App {
             .map(|(tabs, panes)| format_tab_pane_counts(tabs, panes));
         let body = close_session_body(&name, summary.as_deref(), programs);
         let cancel = gettext("Cancel");
-        let close = gettext("Close Session");
+        let close = gettext("Close");
         let heading = gettext_f("Close “{session}”?", &[("session", &name)]);
         let mut dialog = Dialog::new(&heading, &body, [&cancel, &close]);
         if self.sessions.contains(&session) {
@@ -758,7 +758,7 @@ impl App {
             ),
         };
         let cancel = gettext("Cancel");
-        let close = gettext("Close Session");
+        let close = gettext("Close");
         let mut dialog = Dialog::new(&gettext("Close Session?"), &body, [&cancel, &close]);
         dialog.responses.insert(1, gettext("Detach"));
         self.confirm(dialog, confirm);
@@ -877,7 +877,7 @@ impl App {
         let close = if several {
             gettext("Close All")
         } else {
-            gettext("Close Window")
+            gettext("Close")
         };
         let cancel = gettext("Cancel");
         let detach = gettext("Detach");

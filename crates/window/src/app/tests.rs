@@ -163,6 +163,15 @@ impl Harness {
         out
     }
 
+    fn dialog_responses(&self) -> Vec<String> {
+        self.with_app(|app| {
+            app.chrome
+                .dialog
+                .as_ref()
+                .map_or_else(Vec::new, |d| d.responses.clone())
+        })
+    }
+
     fn deliver(&mut self, message: Message) {
         self.with_app_mut(|app| app.received(Received::Message(message)));
     }
@@ -559,7 +568,7 @@ fn accidental_close_guards_protect_multitab_split_and_named_sessions() {
     }
     assert!(h.driver.shows("Close Window?"));
     assert!(h.driver.shows("2 tabs in this window will be closed."));
-    assert!(h.driver.shows("Detach"));
+    assert_eq!(h.dialog_responses(), ["Cancel", "Detach", "Close"]);
     h.driver.press("Cancel");
     assert!(h.with_app(|app| app.chrome.dialog.is_none()));
 
@@ -578,7 +587,7 @@ fn accidental_close_guards_protect_multitab_split_and_named_sessions() {
         answer: Answer::Busy { program: None },
     });
     assert!(named.driver.shows("Close Session?"));
-    assert!(named.driver.shows("Detach"));
+    assert_eq!(named.dialog_responses(), ["Cancel", "Detach", "Close"]);
     named.driver.press("Detach");
     let requests = named.drain_requests();
     assert!(requests.contains(&Request::Detach {
@@ -587,8 +596,10 @@ fn accidental_close_guards_protect_multitab_split_and_named_sessions() {
     assert!(!requests.contains(&Request::CloseTab {
         terminal: TerminalId(1)
     }));
+}
 
-    // 3. Close Session dialog queries running programs and offers Detach when attached.
+#[test]
+fn close_session_dialog_queries_running_programs_and_offers_detach() {
     let mut session_close = Harness::new(Config::default());
     session_close.attach_single_tab(SessionId(1), TerminalId(1), "work");
     let _ = session_close.drain_requests();
@@ -607,7 +618,10 @@ fn accidental_close_guards_protect_multitab_split_and_named_sessions() {
         },
     });
     assert!(session_close.driver.shows("Close “Session 1”?"));
-    assert!(session_close.driver.shows("Detach"));
+    assert_eq!(
+        session_close.dialog_responses(),
+        ["Cancel", "Detach", "Close"]
+    );
     assert!(session_close.with_app(|app| {
         app.chrome
             .dialog
@@ -848,9 +862,7 @@ fn close_window_alert_offers_detach_and_cancel() {
         },
     });
     assert!(h.driver.shows("Close Window?"));
-    assert!(h.driver.shows("Cancel"));
-    assert!(h.driver.shows("Detach"));
-    assert!(h.driver.shows("Close Window"));
+    assert_eq!(h.dialog_responses(), ["Cancel", "Detach", "Close"]);
 
     // Cancel dismisses the dialog without detaching or closing.
     h.driver.press("Cancel");
@@ -1731,7 +1743,7 @@ fn tab_protection_blocks_tab_pane_session_and_window_close_with_detach_only() {
         "protected close sent requests: {requests:?}"
     );
 
-    // Closing the window warns and offers only Cancel and Detach (no Close Window).
+    // Closing the window warns and offers only Cancel and Detach (no Close).
     h.driver.send(view::Message::Close);
     let asks = h.drain_requests();
     for req in asks {
@@ -1755,10 +1767,7 @@ fn tab_protection_blocks_tab_pane_session_and_window_close_with_detach_only() {
         }
     }
     assert!(h.driver.shows("Protected Tab Open"));
-    assert!(h.driver.shows("Cancel"));
-    assert!(h.driver.shows("Detach"));
-    assert!(!h.driver.shows("Close Window"));
-    assert!(!h.driver.shows("Close All"));
+    assert_eq!(h.dialog_responses(), ["Cancel", "Detach"]);
 
     // Cancel keeps the window open; opening again and pressing Detach detaches instead of closing.
     h.driver.press("Cancel");
@@ -2577,4 +2586,82 @@ fn page_background_handles_opacity_polarity_osc11_and_custom_scheme() {
         ),
         osc11_bg
     );
+}
+
+#[test]
+fn narrow_tab_switcher_reveals_active_tab_and_switches_tabs() {
+    let mut h = Harness::new(Config::default());
+    h.deliver(Message::Attached {
+        session: SessionId(1),
+        tabs: vec![
+            WireTab {
+                terminal: TerminalId(1),
+                title: "alpha".to_owned(),
+                name: None,
+            },
+            WireTab {
+                terminal: TerminalId(2),
+                title: "beta".to_owned(),
+                name: None,
+            },
+        ],
+    });
+    h.driver.send(view::Message::ShowTab(1));
+
+    h.driver.resize(1040.0, 680.0);
+    assert!(h.driver.shows("alpha"));
+    assert!(h.driver.shows("beta"));
+    assert_eq!(
+        h.with_app(|app| app.tab_revealed.get()),
+        Some((TabKey::Tab(TerminalId(2)), 1040))
+    );
+
+    h.driver.resize(720.0, 640.0);
+    assert_eq!(
+        h.with_app(|app| app.tab_revealed.get()),
+        Some((TabKey::Tab(TerminalId(2)), 720))
+    );
+
+    h.driver.resize(360.0, 640.0);
+    assert_eq!(h.with_app(|app| app.tab_revealed.get()), None);
+    assert!(h.driver.shows("beta (2)"));
+    assert!(h.driver.shows("2"));
+
+    h.driver.press("beta (2)");
+    assert!(h.driver.shows("alpha"));
+    assert!(h.driver.shows("Close Tab"));
+    h.driver.press("alpha");
+    assert_eq!(h.with_app(|app| app.selected), 0);
+    assert!(h.driver.shows("alpha (2)"));
+}
+
+#[test]
+fn preferences_and_rename_session_use_us_english_and_live_shortcuts() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "shell");
+
+    h.driver.send(view::Message::Act(Action::Preferences));
+    assert!(h.driver.shows("Color Scheme"));
+    assert!(!h.driver.shows("Colour Scheme"));
+    h.driver.press_as(Role::Tab, "Sessions");
+    assert!(h.driver.shows("Session Colors"));
+    assert!(h.driver.shows("Highlight Focused Pane in Session Color"));
+    assert!(!h.driver.shows("Session Colours"));
+    h.driver.send(view::Message::ClosePreferences);
+
+    h.with_app_mut(|app| app.rename_session(SessionId(1)));
+    assert!(h.driver.shows("Color"));
+    assert!(!h.driver.shows("Colour"));
+    h.driver.press("Cancel");
+
+    let mut updated = Config::default();
+    updated.keys.insert(
+        Action::NewTab,
+        vec![crate::shortcuts::Shortcut::parse("Ctrl+Alt+F9").expect("valid shortcut")],
+    );
+    h.with_app_mut(|app| app.reconfigure(updated));
+    h.driver.press("Window Menu");
+    h.driver.press("Keyboard Shortcuts");
+    assert!(h.driver.shows("New Tab"));
+    assert!(h.driver.shows("F9"));
 }
