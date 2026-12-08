@@ -11,8 +11,8 @@
       <li>Tabs and split panes, and new tabs and windows in the folder of the current one</li>
       <li>Sessions whose programs go on running while no window shows them, and windows that show several</li>
       <li>Search through the history, selection by word or line, and addresses opened with Ctrl and a click</li>
-      <li>Mouse reporting, bracketed paste, true colour, and underline styles</li>
-      <li>The desktop's monospace font and colour scheme, or ones of its own</li>
+      <li>Mouse reporting, bracketed paste, true color, and underline styles</li>
+      <li>The desktop's monospace font and color scheme, or ones of its own</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.sachesi.caret.desktop</launchable>

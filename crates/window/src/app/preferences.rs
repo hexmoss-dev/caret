@@ -678,7 +678,7 @@ impl App {
         let dark_active = self.config.color_scheme != ColorScheme::Light;
         section(gettext("Style")).rows([
             View::from(combo_row(
-                gettext("Colour Scheme"),
+                gettext("Color Scheme"),
                 &scheme_choices,
                 scheme_index,
                 |index| pref(PrefMsg::ColorScheme(index)),
@@ -971,8 +971,8 @@ impl App {
                 pref(PrefMsg::MiddleClickDetach(!self.config.middle_click_detach)),
             )),
             pref_switch_row(
-                gettext("Session Colours"),
-                gettext("Assign each session an accent colour on tabs and borders"),
+                gettext("Session Colors"),
+                gettext("Assign each session an accent color on tabs and borders"),
                 self.config.session_colors,
                 PrefMsg::SessionColors,
             ),
@@ -992,12 +992,12 @@ impl App {
             ),
             View::from(
                 switch_row(
-                    gettext("Highlight Focused Pane in Session Colour"),
+                    gettext("Highlight Focused Pane in Session Color"),
                     self.config.active_pane_color,
                     pref(PrefMsg::ActivePaneColor(!self.config.active_pane_color)),
                 )
                 .subtitle(gettext(
-                    "Off uses high contrast instead of the session colour",
+                    "Off uses high contrast instead of the session color",
                 )),
             ),
             View::from(
@@ -1032,7 +1032,7 @@ fn configuration_section() -> Section<Message> {
     );
     section(gettext("Configuration"))
         .description(gettext(
-            "Changes apply immediately to all open Caret windows. Profiles, custom colour schemes, split presets, and key bindings can be edited in the configuration file.",
+            "Changes apply immediately to all open Caret windows. Profiles, custom color schemes, split presets, and key bindings can be edited in the configuration file.",
         ))
         .rows([
             View::from(

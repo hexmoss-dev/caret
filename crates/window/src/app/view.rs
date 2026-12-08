@@ -364,6 +364,7 @@ impl App {
         let mut body = Body::page(page)
             .window_title(self.chrome.title.clone())
             .default_shortcuts(false)
+            .shortcuts(self.shortcut_sections())
             .menu(menu_items(&self.main_sections()))
             .menu_footer(vec![MenuItem::new(gettext("Quit"), Message::Close)])
             .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
@@ -419,19 +420,7 @@ impl App {
         }
         page = page.action(self.find_toolbar_button());
         if self.chrome.tabs.len() > 1 {
-            page = page.middle(self.tab_bar());
-            // Keep the active tab in sight when tabs overflow horizontally.
-            let active = self
-                .chrome
-                .tabs
-                .get(self.chrome.selected)
-                .map(|tab| tab.key);
-            if self.tab_revealed.get() != active {
-                self.tab_revealed.set(active);
-                if let Some(key) = active {
-                    self.ui.reveal(key);
-                }
-            }
+            page = page.middle(self.multi_tab_middle(cx));
         } else {
             self.tab_revealed.set(None);
             if let Some(title) = &self.chrome.page_title {
@@ -442,6 +431,27 @@ impl App {
             }
         }
         page
+    }
+
+    fn multi_tab_middle(&self, cx: &Context) -> View<Message> {
+        let width = cx.size().map_or(0, |(width, _)| width.round() as u32);
+        if cx.size().is_some_and(|(w, _)| w < NARROW_TABS_WIDTH) {
+            self.tab_revealed.set(None);
+            return self.narrow_tab_switcher();
+        }
+        // Keep the active tab in sight when tabs overflow or the window narrows.
+        let active = self
+            .chrome
+            .tabs
+            .get(self.chrome.selected)
+            .map(|tab| (tab.key, width));
+        if self.tab_revealed.get() != active {
+            self.tab_revealed.set(active);
+            if let Some((key, _)) = active {
+                self.ui.reveal(key);
+            }
+        }
+        self.tab_bar()
     }
 
     fn sessions_toolbar_button(&self) -> View<Message> {
@@ -679,6 +689,118 @@ impl App {
         .detach(Message::TabDetached)
         .into()
     }
+
+    /// Compact toolbar tab switcher shown when the window is too narrow for two tab pills.
+    fn narrow_tab_switcher(&self) -> View<Message> {
+        let selected = self.chrome.selected;
+        let Some(active) = self.chrome.tabs.get(selected) else {
+            return empty();
+        };
+        let tabs = self.chrome.tabs.clone();
+        let grouped = self.grouped();
+        let count = u32::try_from(tabs.len()).unwrap_or(u32::MAX);
+        let other_attention = tabs
+            .iter()
+            .enumerate()
+            .any(|(index, tab)| index != selected && tab.attention);
+        let count_pill = badge(
+            count.to_string(),
+            if other_attention {
+                BadgeKind::Accent
+            } else {
+                BadgeKind::Neutral
+            },
+        );
+        let mut parts: Vec<View<Message>> = active
+            .session
+            .as_ref()
+            .and_then(|s| s.color)
+            .map(session_color_dot)
+            .into_iter()
+            .chain(tab_leading_icons(active))
+            .collect();
+        parts.extend([
+            label(active.title.clone())
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .into(),
+            count_pill.align(Align::Center, Align::Center),
+            icon("pan-down-symbolic", 12.0)
+                .opacity(meridian_toolkit::style::DIM)
+                .align(Align::Center, Align::Center)
+                .into(),
+        ]);
+        let face = overlay([row(parts)
+            .spacing(6.0)
+            .align(Align::Center, Align::Center)
+            .margin(Insets::xy(10.0, 0.0))])
+        .min_height(28.0)
+        .radius_within(9.0, 3.0)
+        .hover_background(Paint::Foreground(0.06))
+        .pressed_background(Paint::Foreground(0.12))
+        .color_transition(Spring::QUICK)
+        .focusable(false)
+        .role(Role::Button)
+        .accessible_name(format!("{} ({count})", active.title))
+        .tooltip(active.tooltip.clone())
+        .popover_on_press_lazy(
+            Side::Bottom,
+            move || narrow_tab_menu(&tabs, selected, grouped),
+            None,
+        )
+        .on_wheel(|_, dy| Message::TabWheel(dy))
+        .on_middle_press(Message::CloseTab(selected))
+        .on_secondary_press(move |x, y| Message::TabMenu(selected, x, y));
+        pill(face, Insets::all(3.0))
+    }
+}
+
+/// Logical window width below which two 120 px tab pills cannot fit beside toolbar controls.
+const NARROW_TABS_WIDTH: f32 = 460.0;
+
+fn narrow_tab_menu(tabs: &[TabLabel], selected: usize, grouped: bool) -> View<Message> {
+    let items: Vec<MenuItem<Message>> = tabs
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            let mut entry = MenuItem::new(tab.title.clone(), Message::ShowTab(index))
+                .checked(index == selected);
+            if let Some(color) = tab.session.as_ref().and_then(|s| s.color) {
+                entry = entry.swatch(rgba(color));
+            } else if tab.attention {
+                entry = entry.swatch(rgba(sessions::ACCENT));
+            }
+            if tab.protected {
+                entry = entry.leading(icon("changes-prevent-symbolic", 14.0));
+            }
+            entry
+        })
+        .collect();
+    let mut sections = vec![items];
+    if !grouped {
+        let protected = tabs.get(selected).is_some_and(|tab| tab.protected);
+        sections.push(vec![
+            MenuItem::new(gettext("Close Tab"), Message::CloseTab(selected))
+                .enabled(!protected)
+                .destructive(),
+        ]);
+    }
+    meridian_toolkit::menu(sections)
+}
+
+fn tab_leading_icons(tab: &TabLabel) -> Vec<View<Message>> {
+    let mut leading: Vec<View<Message>> = Vec::new();
+    if tab.protected {
+        leading.push(icon("changes-prevent-symbolic", 12.0).into());
+    }
+    if let Some(session) = &tab.session {
+        leading.extend(session_tab_leading(session.tabs, tab.attention));
+    } else if tab.busy {
+        leading.push(spinner().min_size(12.0, 12.0));
+    } else if tab.attention {
+        leading.push(attention_dot());
+    }
+    leading
 }
 
 fn attention_dot() -> View<Message> {
@@ -694,25 +816,14 @@ fn tab_bar_item(tab: &TabLabel) -> TabItem<Message> {
     let mut item = TabItem::new(tab.title.clone())
         .tooltip(tab.tooltip.clone())
         .key(tab.key);
-    let mut leading: Vec<View<Message>> = Vec::new();
-    if tab.protected {
-        leading.push(icon("changes-prevent-symbolic", 12.0).into());
-    }
+    let mut leading = tab_leading_icons(tab);
     if let Some(session) = &tab.session {
         item = item.closable(false);
         if let Some(color) = session.color {
             item = item.accent(rgba(color));
         }
-        leading.extend(session_tab_leading(session.tabs, tab.attention));
-    } else {
-        if tab.protected {
-            item = item.closable(false);
-        }
-        if tab.busy {
-            leading.push(spinner().min_size(12.0, 12.0));
-        } else if tab.attention {
-            leading.push(attention_dot());
-        }
+    } else if tab.protected {
+        item = item.closable(false);
     }
     match leading.len() {
         0 => item,
@@ -962,7 +1073,7 @@ fn dialog_swatches_section(swatches: &[u32], picked_index: Option<usize>) -> Vie
             .focusable(true)
             .on_press(Message::Swatch(index))
     });
-    section(gettext("Colour"))
+    section(gettext("Color"))
         .content(
             row(items.collect::<Vec<_>>())
                 .spacing(8.0)

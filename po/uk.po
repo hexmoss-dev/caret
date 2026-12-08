@@ -658,7 +658,7 @@ msgid "Style"
 msgstr "Стиль"
 
 #: crates/window/src/app/preferences.rs:663
-msgid "Colour Scheme"
+msgid "Color Scheme"
 msgstr "Колірна схема"
 
 #: crates/window/src/app/preferences.rs:670
@@ -874,11 +874,11 @@ msgid "Middle-Click Session Tab to Detach"
 msgstr "Середня кнопка на вкладці від’єднує сеанс"
 
 #: crates/window/src/app/preferences.rs:963
-msgid "Session Colours"
+msgid "Session Colors"
 msgstr "Кольори сеансів"
 
 #: crates/window/src/app/preferences.rs:968
-msgid "Assign each session an accent colour on tabs and borders"
+msgid "Assign each session an accent color on tabs and borders"
 msgstr "Призначати кожному сеансу власний акцентний колір на вкладках і межах"
 
 #: crates/window/src/app/preferences.rs:975
@@ -895,11 +895,11 @@ msgid "Thickness of lines between split panes in pixels"
 msgstr "Товщина ліній між панелями у пікселях"
 
 #: crates/window/src/app/preferences.rs:987
-msgid "Highlight Focused Pane in Session Colour"
+msgid "Highlight Focused Pane in Session Color"
 msgstr "Підсвічувати активну панель кольором сеансу"
 
 #: crates/window/src/app/preferences.rs:992
-msgid "Off uses high contrast instead of the session colour"
+msgid "Off uses high contrast instead of the session color"
 msgstr ""
 "Якщо вимкнено, використовується контрастне підсвічування замість кольору "
 "сеансу"
@@ -918,7 +918,7 @@ msgstr "Конфігурація"
 
 #: crates/window/src/app/preferences.rs:1016
 msgid ""
-"Changes apply immediately to all open Caret windows. Profiles, custom colour "
+"Changes apply immediately to all open Caret windows. Profiles, custom color "
 "schemes, split presets, and key bindings can be edited in the configuration "
 "file."
 msgstr ""
@@ -1229,7 +1229,7 @@ msgid "No matches"
 msgstr "Збігів немає"
 
 #: crates/window/src/app/view.rs:936
-msgid "Colour"
+msgid "Color"
 msgstr "Колір"
 
 #: crates/window/src/app/view.rs:1066
@@ -1473,13 +1473,13 @@ msgstr ""
 "із Ctrl"
 
 #: data/io.github.sachesi.caret.metainfo.xml:14
-msgid "Mouse reporting, bracketed paste, true colour, and underline styles"
+msgid "Mouse reporting, bracketed paste, true color, and underline styles"
 msgstr ""
 "Передавання подій миші, вставлення в дужках, повнокольоровий режим і стилі "
 "підкреслення"
 
 #: data/io.github.sachesi.caret.metainfo.xml:15
-msgid "The desktop's monospace font and colour scheme, or ones of its own"
+msgid "The desktop's monospace font and color scheme, or ones of its own"
 msgstr "Моноширинний шрифт і колірна схема стільниці або власні"
 
 #: data/io.github.sachesi.caret.metainfo.xml:22
@@ -1731,8 +1731,10 @@ msgstr "Перший випуск."
 #~ msgid "Default shell"
 #~ msgstr "Типова оболонка"
 
-#~ msgid "Close"
-#~ msgstr "Закрити"
+#: crates/window/src/app/confirm.rs:372 crates/window/src/app/confirm.rs:761
+#: crates/window/src/app/confirm.rs:880
+msgid "Close"
+msgstr "Закрити"
 
 #~ msgid "Sessions…"
 #~ msgstr "Сеанси…"
