@@ -83,11 +83,15 @@ pub fn described(terminal: &Terminal, name: Option<String>) -> AccessibleTermina
         (None, Some(cursor)) => place(cursor).zip(place(cursor)),
         (None, None) => None,
     };
-    AccessibleTerminal {
-        name,
-        runs,
-        selection,
+    let mut terminal_view = match name {
+        Some(name) => AccessibleTerminal::new(name),
+        None => AccessibleTerminal::default(),
     }
+    .runs(runs);
+    if let Some((anchor, focus)) = selection {
+        terminal_view = terminal_view.selection(anchor, focus);
+    }
+    terminal_view
 }
 
 /// `row` with a blank for each cell between its characters and up to `columns`, which
@@ -135,18 +139,18 @@ fn run(
         positions.push(width);
         widths.push(0.0);
     }
-    AccessibleTextRun {
+    AccessibleTextRun::new(
         text,
-        bounds: [
+        [
             origin.0 + f32::from(start) * cell_width,
             origin.1,
             width,
             cell_height,
         ],
-        character_lengths: lengths,
-        character_positions: positions,
-        character_widths: widths,
-    }
+        lengths,
+        positions,
+        widths,
+    )
 }
 
 #[cfg(test)]

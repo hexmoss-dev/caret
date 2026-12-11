@@ -58,7 +58,7 @@ impl App {
         match dropped {
             DropData::Files(uris) => self.pasted(&paths(uris.join("\n").as_bytes())),
             DropData::Text(text) => self.pasted(text.as_bytes()),
-            DropData::Internal(_) => {}
+            _ => {}
         }
     }
 }

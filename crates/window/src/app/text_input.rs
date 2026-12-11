@@ -58,12 +58,10 @@ impl App {
                     self.server.input(terminal, text.as_bytes(), bottom);
                 }
             }
-            ImeEvent::DeleteSurrounding { .. } => {}
-            ImeEvent::Disabled => {
-                if self.preedit.take().is_some() {
-                    self.changed();
-                }
+            ImeEvent::Disabled if self.preedit.take().is_some() => {
+                self.changed();
             }
+            _ => {}
         }
     }
 }

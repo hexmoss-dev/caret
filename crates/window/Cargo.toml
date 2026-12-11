@@ -39,6 +39,7 @@ zbus = "5"
 
 [dev-dependencies]
 caret-term.workspace = true
+meridian-toolkit = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

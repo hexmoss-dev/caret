@@ -1145,15 +1145,9 @@ fn font_family_choices(
         None => gettext("System Default"),
     };
     let mut choices = Vec::with_capacity(families.len() + 1);
-    choices.push(ComboChoice {
-        icon: None,
-        name: default_label,
-    });
+    choices.push(ComboChoice::new(default_label));
     for family in families {
-        choices.push(ComboChoice {
-            icon: None,
-            name: family.clone(),
-        });
+        choices.push(ComboChoice::new(family.clone()));
     }
     let chosen = match configured {
         None => Some(0),

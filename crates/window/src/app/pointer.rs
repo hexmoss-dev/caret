@@ -263,6 +263,7 @@ impl App {
                 self.pointer.position = (f64::from(x), f64::from(y));
                 self.let_go(button);
             }
+            _ => return false,
         }
         true
     }
