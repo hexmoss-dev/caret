@@ -2685,3 +2685,49 @@ fn update_changed_skips_no_op_and_frame_only_messages() {
     assert!(!window.update_changed(view::Message::Focused(true)));
     assert!(window.update_changed(view::Message::Changed));
 }
+
+#[test]
+fn narrow_sessions_dialog_collapses_row_actions_into_overflow_menu() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "shell");
+    h.deliver(Message::TabProtected {
+        terminal: TerminalId(1),
+        protected: true,
+    });
+    h.driver.send(view::Message::Act(Action::Sessions));
+    let (ask_id, _) = h.last_ask_id().expect("SessionList asked");
+    h.deliver(Message::Answer {
+        id: ask_id,
+        answer: Answer::SessionList {
+            sessions: vec![SessionEntry {
+                session: SessionId(1),
+                name: Some("work".to_owned()),
+                color: None,
+                clients: 1,
+                panes: 2,
+                tabs: vec![WireTab {
+                    terminal: TerminalId(1),
+                    title: "shell".to_owned(),
+                    name: None,
+                }],
+            }],
+        },
+    });
+    assert!(h.driver.shows("Protected"));
+    assert!(h.driver.shows("Rename work"));
+    assert!(h.driver.shows("Detach work"));
+    assert!(h.driver.shows("More Actions for work"));
+
+    h.driver.resize(360.0, 640.0);
+    assert!(h.driver.shows("Protected"));
+    assert!(!h.driver.shows("Rename work"));
+    assert!(!h.driver.shows("Detach work"));
+    assert!(h.driver.shows("More Actions for work"));
+
+    h.driver.press("More Actions for work");
+    assert!(h.driver.shows("Rename"));
+    assert!(h.driver.shows("Detach"));
+    assert!(h.driver.shows("Close"));
+    h.driver.press("Rename");
+    assert!(h.driver.shows("Rename Session"));
+}

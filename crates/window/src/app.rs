@@ -691,17 +691,34 @@ impl App {
         self.ui.close();
     }
 
-    /// Returns keyboard focus to the terminal when no overlay or find bar is open.
-    pub(super) fn focus_terminal_if_clear(&self) {
-        if self.chrome.dialog.is_none()
+    fn no_overlay_open(&self) -> bool {
+        self.chrome.dialog.is_none()
             && self.chrome.sessions.is_none()
             && self.chrome.preferences.is_none()
             && self.chrome.menu.is_none()
             && self.chrome.search.is_none()
             && !self.chrome.about
             && !self.chrome.shortcut_list
-        {
-            self.ui.focus("terminal");
+    }
+
+    /// Returns keyboard focus to the terminal when no overlay or find bar is open.
+    pub(super) fn focus_terminal_if_clear(&self) {
+        if !self.no_overlay_open() {
+            return;
+        }
+        self.ui.focus("terminal");
+        // Workaround for meridian-toolkit 0.1.1 Focus::settle restoring its saved pre-modal
+        // node (e.g. Window Menu button) over Sender::focus on the frame a modal closes.
+        if matches!(self.backend, Backend::Live(_)) {
+            let me = self.me.clone();
+            meridian_loop::idle(move || {
+                view::with(&me, |app| {
+                    if app.no_overlay_open() && !app.focused {
+                        app.ui.focus("terminal");
+                        app.changed();
+                    }
+                });
+            });
         }
     }
 
