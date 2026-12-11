@@ -12,9 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ash::vk;
-use meridian_toolkit::{
-    ColorEncoding, DamageRect, Dmabuf, DmabufPlane, FrameError, FrameSink, FrameSlot,
-};
+use meridian_toolkit::{DamageRect, Dmabuf, DmabufPlane, FrameError, FrameSink, FrameSlot};
 use rustix::event::{PollFd, PollFlags};
 
 use crate::gpu::shared::{Drawn, Exported, IMAGES, SharedGpu};
@@ -304,14 +302,13 @@ impl Presenter {
                 offset: image.offset,
                 stride: image.stride,
             };
-            let slot = self.sink.import_dmabuf(Dmabuf {
-                width: image.width,
-                height: image.height,
-                fourcc: image.fourcc,
-                modifier: image.modifier,
-                planes: &[plane],
-                encoding: ColorEncoding::default(),
-            })?;
+            let slot = self.sink.import_dmabuf(Dmabuf::new(
+                image.width,
+                image.height,
+                image.fourcc,
+                image.modifier,
+                &[plane],
+            ))?;
             self.size = (image.width, image.height);
             self.slots.push(slot);
             self.files.push(image.fd);

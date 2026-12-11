@@ -55,7 +55,7 @@ impl App {
             Phase::Down => self.finger_down(id, position, touch.clicks),
             Phase::Moved => self.finger_moved(id, position),
             Phase::Up => self.finger_up(id, touch.clicks),
-            Phase::Cancelled => {
+            Phase::Canceled => {
                 if self.touch.finger.take().is_some_and(|finger| finger.direct) {
                     self.let_go(PointerButton::Primary);
                 }

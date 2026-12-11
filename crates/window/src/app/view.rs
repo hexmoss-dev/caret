@@ -11,7 +11,7 @@ use caret_protocol::{SessionId, TerminalId};
 use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::style::{Choices, Color, Scheme, Style};
-use meridian_toolkit::{Side, ToolbarItem, about_dialog};
+use meridian_toolkit::{about_dialog, paint, shortcuts_dialog};
 
 use super::confirm::{Appearance, Dialog};
 use super::menus::{Choice, Item, Menu};
@@ -225,6 +225,10 @@ impl meridian_toolkit::App for Window {
         self.app.borrow_mut().update(message);
     }
 
+    fn update_changed(&mut self, message: Message) -> bool {
+        self.app.borrow_mut().update_changed(message)
+    }
+
     fn body(&self, cx: &Context) -> Body<Message> {
         self.app.borrow().body(cx)
     }
@@ -312,8 +316,30 @@ impl App {
         None
     }
 
+    pub(super) fn update_changed(&mut self, message: Message) -> bool {
+        let skip_if_unchanged = matches!(
+            message,
+            Message::DropOver
+                | Message::Pasted(None)
+                | Message::Placed(..)
+                | Message::Geometry(_)
+                | Message::Scale(_)
+                | Message::Focused(_)
+        );
+        let preedit_moved = matches!(message, Message::Placed(..)) && self.preedit.is_some();
+        let rebuilds = !skip_if_unchanged || preedit_moved;
+        self.dispatch_message(message, rebuilds);
+        rebuilds
+    }
+
     pub(super) fn update(&mut self, message: Message) {
-        self.change_sent = false;
+        self.dispatch_message(message, true);
+    }
+
+    fn dispatch_message(&mut self, message: Message, rebuilds: bool) {
+        if rebuilds {
+            self.change_sent = false;
+        }
         let Some(message) = self.route_tab_bar_message(message) else {
             return;
         };
@@ -683,10 +709,10 @@ impl App {
         )
         .focusable(false)
         .on_wheel(|_, dy| Message::TabWheel(dy))
-        .menu(Message::TabMenu)
-        .movable(Message::TabDragged, Message::TabOver)
+        .on_context_menu(Message::TabMenu)
+        .on_move(Message::TabDragged, Message::TabOver)
         .dragged(self.chrome.dragged_tab)
-        .detach(Message::TabDetached)
+        .on_detach(Message::TabDetached)
         .into()
     }
 

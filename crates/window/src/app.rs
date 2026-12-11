@@ -394,11 +394,6 @@ pub fn run(start: Start) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let initial_shortcuts = Shortcuts::new(
-        &config.keys,
-        config.presets.iter().map(|preset| preset.shortcut),
-    );
-    let documented = shortcut_list::sections_for(&config, &initial_shortcuts);
     let (width, height) = window_state
         .size
         .unwrap_or_else(|| fitting(&fonts, DEFAULT_CELLS));
@@ -408,7 +403,6 @@ pub fn run(start: Start) -> ExitCode {
         .size(width, height)
         .min_size(360, 200)
         .maximized(window_state.maximized)
-        .shortcuts(documented)
         .about(about_info())
         .multi_instance()
         .run_on(move |ui, display| {
@@ -429,17 +423,15 @@ pub fn run(start: Start) -> ExitCode {
 
 /// Metadata shared between `Program::about` and the hidden-toolbar About dialog.
 pub(super) fn about_info() -> About {
-    About {
-        icon: crate::APP_ID.to_owned(),
-        name: "Caret".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        developer: "sachesi".to_owned(),
-        website: Some(WEBSITE.to_owned()),
-        issues: Some(format!("{WEBSITE}/issues")),
-        license: "GPL-3.0-or-later".to_owned(),
-        comments: gettext("Terminal multiplexer for Wayland"),
-        ..About::default()
-    }
+    About::default()
+        .icon(crate::APP_ID)
+        .name("Caret")
+        .version(env!("CARGO_PKG_VERSION"))
+        .developer("sachesi")
+        .website(WEBSITE)
+        .issues(format!("{WEBSITE}/issues"))
+        .license("GPL-3.0-or-later")
+        .comments(gettext("Terminal multiplexer for Wayland"))
 }
 
 /// The window's size in logical pixels that fits `columns` by `lines` cells of `fonts`
@@ -1990,11 +1982,10 @@ impl App {
             return None;
         }
         let keysym = event.latin_keysym?;
-        Some(Keystroke {
-            keysym,
-            text: keysym.key_char().map(String::from).unwrap_or_default(),
-            ..event.clone()
-        })
+        let mut translated = event.clone();
+        translated.keysym = keysym;
+        translated.text = keysym.key_char().map(String::from).unwrap_or_default();
+        Some(translated)
     }
 
     fn show_numbered_tab(&mut self, number: u8) {

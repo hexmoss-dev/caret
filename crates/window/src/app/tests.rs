@@ -17,10 +17,10 @@ use caret_protocol::{
     Select, SessionEntry, SessionId, SessionInfo, Size, Tab as WireTab, TerminalId,
 };
 use meridian_toolkit::style::{Choices, Scheme};
-use meridian_toolkit::testing::AppDriver;
+use meridian_toolkit::testing::{AppDriver, Driver};
 use meridian_toolkit::{
     AccessHandle, App as ToolkitApp, Cursor, CursorHandle, DragPhase, ImeHandle, Keystroke, Keysym,
-    Modifiers as Held, Role, WindowGeometry, WindowState as ToolkitWindowState,
+    Modifiers as Held, Role, WindowState as ToolkitWindowState,
 };
 
 use super::view::{self, Chrome, TabKey, Window};
@@ -684,37 +684,13 @@ fn split_panes_control_mode_focus_navigation_and_rendered_quads() {
     );
 
     // Pressing 'z' in control mode zooms the focused pane to fill the tab.
-    let z = Keystroke {
-        keysym: Keysym::z,
-        plain: Keysym::z,
-        latin_keysym: Some(Keysym::z),
-        keycode: 0,
-        text: "z".to_owned(),
-        modifiers: Held::default(),
-        pressed: true,
-        repeat: false,
-    };
-    h.with_app_mut(|app| {
-        app.keystroke(&z);
-    });
+    h.driver.shortcut("z");
     assert!(h.with_app(|app| app.tabs[0].zoomed));
     let frames = h.take_frames();
     assert_eq!(frames.last().unwrap().0.panes.len(), 1);
 
     // Escape leaves control mode and clears hints.
-    let esc = Keystroke {
-        keysym: Keysym::Escape,
-        plain: Keysym::Escape,
-        latin_keysym: Some(Keysym::Escape),
-        keycode: 0,
-        text: String::new(),
-        modifiers: Held::default(),
-        pressed: true,
-        repeat: false,
-    };
-    h.with_app_mut(|app| {
-        app.keystroke(&esc);
-    });
+    h.driver.shortcut("Escape");
     assert!(h.with_app(|app| !app.control && app.chrome.hints.is_none()));
 }
 
@@ -969,19 +945,12 @@ fn scaling_resize_narrow_toolbar_hidden_and_scheme_choices() {
     assert!(cell_20.width >= cell_15.width && cell_20.height >= cell_15.height);
 
     // Suspended state stops blinking; fullscreen hides toolbar and exposes hidden-bar menu.
-    h.driver
-        .send(view::Message::Geometry(Box::new(WindowGeometry {
-            width: 800.0,
-            height: 600.0,
-            state: ToolkitWindowState {
-                active: true,
-                maximized: false,
-                fullscreen: true,
-                suspended: true,
-                ..ToolkitWindowState::default()
-            },
-            output: None,
-        })));
+    h.driver.set_window_state(
+        ToolkitWindowState::default()
+            .active(true)
+            .fullscreen(true)
+            .suspended(true),
+    );
     assert!(h.with_app(|app| app.chrome.fullscreen && app.suspended));
     h.with_app_mut(|app| app.terminal_menu((20.0, 20.0), None));
     assert!(h.driver.shows("Show Title Bar"));
@@ -1092,19 +1061,15 @@ fn input_routing_non_latin_ctrl_and_file_drop_and_accessible_terminal() {
     h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
 
     // Cyrillic 'с' with Ctrl held maps to Latin 'c' -> Ctrl+C (0x03).
-    let cyrillic_c = Keystroke {
-        keysym: Keysym::Cyrillic_es,
-        plain: Keysym::Cyrillic_es,
-        latin_keysym: Some(Keysym::c),
-        keycode: 0,
-        text: "с".to_owned(),
-        modifiers: Held {
+    let cyrillic_c = make_keystroke(
+        Keysym::Cyrillic_es,
+        Some(Keysym::c),
+        "с",
+        Held {
             control: true,
             ..Held::default()
         },
-        pressed: true,
-        repeat: false,
-    };
+    );
     h.with_app_mut(|app| {
         assert!(app.keystroke(&cyrillic_c));
     });
@@ -1953,16 +1918,7 @@ fn sessions_dialog_search_is_hidden_by_default_and_opens_on_typing_and_shortcuts
 
 #[test]
 fn sessions_dialog_key_routes_typing_and_escape_without_stealing_space_or_modifiers() {
-    let key = |keysym, text: &str, modifiers: Held| Keystroke {
-        keysym,
-        plain: keysym,
-        latin_keysym: None,
-        keycode: 0,
-        text: text.to_owned(),
-        modifiers,
-        pressed: true,
-        repeat: false,
-    };
+    let key = |keysym, text: &str, modifiers: Held| make_keystroke(keysym, None, text, modifiers);
     let none = Held::default();
     let ctrl = Held {
         control: true,
@@ -2664,4 +2620,68 @@ fn preferences_and_rename_session_use_us_english_and_live_shortcuts() {
     h.driver.press("Keyboard Shortcuts");
     assert!(h.driver.shows("New Tab"));
     assert!(h.driver.shows("F9"));
+}
+
+fn make_keystroke(
+    keysym: Keysym,
+    latin_keysym: Option<Keysym>,
+    text: &str,
+    modifiers: Held,
+) -> Keystroke {
+    static BASE: std::sync::OnceLock<Keystroke> = std::sync::OnceLock::new();
+    let mut stroke = BASE
+        .get_or_init(|| {
+            std::thread::spawn(|| {
+                struct Capture(Option<Keystroke>);
+                impl meridian_toolkit::surface::Component for Capture {
+                    type Message = Keystroke;
+                    fn update(&mut self, msg: Keystroke) {
+                        self.0 = Some(msg);
+                    }
+                    fn view(
+                        &self,
+                        _cx: &meridian_toolkit::Context,
+                    ) -> Vec<meridian_toolkit::surface::Surface<Keystroke>> {
+                        use meridian_toolkit::prelude::*;
+                        vec![meridian_toolkit::surface::window(
+                            "capture",
+                            meridian_toolkit::surface::WindowOptions::default(),
+                            empty()
+                                .focusable(true)
+                                .autofocus()
+                                .on_key(|keystroke| Some(keystroke.clone())),
+                        )]
+                    }
+                }
+                let mut driver = Driver::new(|_| Capture(None));
+                driver.shortcut("a");
+                driver.with(|c| c.0.clone()).expect("captured keystroke")
+            })
+            .join()
+            .expect("keystroke helper thread")
+        })
+        .clone();
+    stroke.keysym = keysym;
+    stroke.plain = keysym;
+    stroke.latin_keysym = latin_keysym;
+    stroke.keycode = 0;
+    stroke.text = text.to_owned();
+    stroke.modifiers = modifiers;
+    stroke.pressed = true;
+    stroke.repeat = false;
+    stroke
+}
+
+#[test]
+fn update_changed_skips_no_op_and_frame_only_messages() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "shell");
+    let app = h.driver.with(|w| Rc::clone(&w.app));
+    let mut window = Window { app };
+    assert!(!window.update_changed(view::Message::DropOver));
+    assert!(!window.update_changed(view::Message::Pasted(None)));
+    assert!(!window.update_changed(view::Message::Placed(0.0, 44.0, 800.0, 556.0)));
+    assert!(!window.update_changed(view::Message::Scale(1.0)));
+    assert!(!window.update_changed(view::Message::Focused(true)));
+    assert!(window.update_changed(view::Message::Changed));
 }
