@@ -2,54 +2,34 @@
 
 ## Packages
 
-Fedora 44, 45 and Rawhide, from the Copr project
-[sachesi/software](https://copr.fedorainfracloud.org/coprs/sachesi/software/):
+Fedora 44, 45, and Rawhide, from the Copr project
+[sachesi/meridian](https://copr.fedorainfracloud.org/coprs/sachesi/meridian/):
 
-    sudo dnf copr enable sachesi/software
+    sudo dnf copr enable sachesi/meridian
     sudo dnf install caret
 
-openSUSE Tumbleweed and Slowroll, from the OBS project
-[home:sachesi:software](https://build.opensuse.org/project/show/home:sachesi:software); for
-Slowroll the address has `openSUSE_Slowroll` in it, and on aarch64 `openSUSE_Factory_ARM`:
-
-    sudo zypper addrepo https://download.opensuse.org/repositories/home:sachesi:software/openSUSE_Tumbleweed/home:sachesi:software.repo
-    sudo zypper install caret
-
-Debian testing and Ubuntu 26.04, from the same OBS project; for Ubuntu the addresses
-have `xUbuntu_26.04` in place of `Debian_Testing`:
-
-    sudo install -d /etc/apt/keyrings
-    curl -fsSL https://download.opensuse.org/repositories/home:sachesi:software/Debian_Testing/Release.key | sudo gpg --dearmor -o /etc/apt/keyrings/sachesi-software.gpg
-    echo 'deb [signed-by=/etc/apt/keyrings/sachesi-software.gpg] https://download.opensuse.org/repositories/home:sachesi:software/Debian_Testing/ /' | sudo tee /etc/apt/sources.list.d/sachesi-software.list
-    sudo apt update
-    sudo apt install caret
-
-Debian 13 and Ubuntu 24.04 ship a Rust older than Caret needs.
-
-Arch Linux: the AUR package [caret](https://aur.archlinux.org/packages/caret), built
-from [packaging/aur/PKGBUILD](../packaging/aur/PKGBUILD), which each release tag updates.
-
-The same packages are attached to each [release](https://github.com/sachesi/caret/releases).
+The Fedora RPM and vendored source archive are attached to each
+[release](https://github.com/sachesi/caret/releases).
 
 ## What you need
 
 To build: Rust 1.92 or newer, `just`, `glslc` for the shaders, `pkg-config`, and the
-development packages of libwayland and libxkbcommon. On Fedora that is `glslc
-wayland-devel libxkbcommon-devel just`; on Debian `glslc libwayland-dev libxkbcommon-dev
-pkg-config just`. `just check` also wants `desktop-file-validate`, `appstreamcli` and gettext.
+development packages of fontconfig, libwayland, and libxkbcommon. On Fedora that is
+`glslc fontconfig-devel wayland-devel libxkbcommon-devel just`. `just check` also needs
+`desktop-file-validate`, `appstreamcli`, and `gettext`.
 
-To run: a Wayland compositor, and the Vulkan loader, `libvulkan.so.1`, with a driver for
-Vulkan 1.3. Mesa's software driver will do where there is no GPU. A session bus is used
-where there is one, for the desktop's font and style from the settings portal, for
-notifications and for screen readers.
+To run: a Wayland compositor, `meridian-picture-loader` (provided by `sachesi/meridian`),
+and the Vulkan loader, `libvulkan.so.1`, with a driver for Vulkan 1.3. Mesa's software
+driver works where there is no GPU. A session bus is used where present, for the desktop's
+font and style from the settings portal, for notifications, and for screen readers.
 
 ## Build
 
     just build          # release
     just build-debug
-    just check          # rustfmt, clippy, desktop and metainfo validation, catalogues
+    just check          # rustfmt, clippy, desktop and metainfo validation, catalogs
     just test
-    just deny           # advisories, licences and sources of the dependencies
+    just deny           # advisories, licenses, and sources of the dependencies
     just run            # debug build, uninstalled, as the separate io.github.sachesi.caret.Devel
     just run -e htop    # the same, running a command instead of the shell
 
@@ -66,8 +46,8 @@ prefix, `/usr/local/share/locale` by default; give the same prefix to `build` an
 
 `install` copies what `just build` produced; it never builds. The default prefix is
 `/usr/local`. It puts `caret` and `caret-server` in `bin`, the server's systemd user
-units in `lib/systemd/user`, and the desktop entry, metainfo, icons, translations and
-bash, zsh and fish completions under `share`, then refreshes the desktop and icon caches.
+units in `lib/systemd/user`, and the desktop entry, metainfo, icons, translations, and
+bash, zsh, and fish completions under `share`, then refreshes the desktop and icon caches.
 With `DESTDIR` set, those caches are left to the package manager.
 
 The first window starts `caret-server` when nothing listens on its socket, and the server

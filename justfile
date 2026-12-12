@@ -34,7 +34,7 @@ build-debug:
 run *args: build-debug
     target/debug/caret {{args}}
 
-# Formatting, clippy, desktop entry, metainfo and catalogues.
+# Formatting, clippy, desktop entry, metainfo, and catalogs.
 check:
     cargo fmt --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -65,7 +65,7 @@ test:
 bench *args: build
     bench/bench.py {{args}}
 
-# Advisories, licences and sources of the dependencies.
+# Advisories, licenses, and sources of the dependencies.
 deny:
     cargo deny check
 
