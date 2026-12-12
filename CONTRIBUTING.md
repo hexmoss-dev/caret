@@ -10,58 +10,57 @@ Before a change goes in:
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `fix:`, `feat:`, `perf:`, `docs:` and so on, with a subject that says what changed for
   someone using Caret.
-- Every string the user sees goes through `gettext`. `just po` updates the catalogues in
+- Every string the user sees goes through `gettext`. `just po` updates the catalogs in
   `po/`, and a change that adds strings brings their translations along where it can.
-- Behaviour described in `docs/` changes with the code that implements it.
+- Behavior described in `docs/` changes with the code that implements it.
 
 ## Where things are
 
     crates/window             caret, the window
       main.rs, cli.rs, cli/   start-up, and the command line with `caret session` and
                               `caret completions`
-      app.rs                  a window: Wayland events, keys, and the frames it hands to
-                              the render thread
-      app/                    its parts: tabs and their panes, control mode, sessions,
-                              menus, dialogs, find, the pointer, the clipboard, input
-                              methods, bells and notifications, screen readers
-      chrome.rs, chrome/      what the window draws around the terminal, as quads: the
-                              header bar, the tab strip, the find bar, menus, dialogs,
-                              toasts and the list of shortcuts
-      gpu.rs                  the Vulkan device and the swapchain
-      render.rs               the render thread
-      renderer.rs             the pipelines, the atlas texture, the draws of cells and quads
+      app.rs                  a window: toolkit lifecycle, input routing, and the frames
+                              it hands to the render thread
+      app/                    its parts: toolkit views, tabs and their panes, control mode,
+                              sessions, menus, preferences, confirmation dialogs, find,
+                              the pointer, the clipboard, input methods, bells and
+                              notifications, screen readers, and shortcuts list
+      gpu.rs, gpu/shared.rs   the Vulkan device and exported dmabuf / read-back images
+      render.rs               the render thread and FrameSink submission
+      renderer.rs             the pipelines, the atlas texture, and the cell draws
       shaders/                GLSL, compiled to SPIR-V by build.rs with glslc
       grid.rs                 the screen as the server sent it, as cells for the GPU
-      atlas.rs, fonts.rs      fonts found, shaped and rasterised, and where glyphs sit in
+      atlas.rs, fonts.rs      fonts found, shaped, and rasterized, and where glyphs sit in
                               the atlas
       box_drawing.rs          box drawing and block characters drawn to fill their cells
-      color_glyph.rs          colour glyphs of the COLRv1 table, painted on the CPU
+      color_glyph.rs          color glyphs of the COLRv1 table, painted on the CPU
       panes.rs                where a tab's panes go, and the gaps between them
-      config.rs               config.toml, profiles and keys
+      config.rs               config.toml, profiles, and keys
       shortcuts.rs, keys.rs   actions and their keys; keys as the terminal encodes them
       desktop.rs              the style and the font from the settings portal
       access.rs               what screen readers are told
+      told.rs                 eventfd channel bridging worker threads into meridian-loop
       text.rs                 a session drawn in another terminal, for `caret session attach`
                               outside a window
     crates/protocol           what clients and the server send each other, and how it
                               is written on the socket; in encode.rs, keys, mouse
-                              events and pastes as bytes for the program
+                              events, and pastes as bytes for the program
     crates/server             caret-server: terminals, their screens and history, the
-                              sessions windows attach to, links and search
+                              sessions windows attach to, links, and search
     crates/term               caret-term, the terminal emulator
 
-A window is one event loop (calloop) on the main thread, which takes the Wayland events
-and the server's messages. Its frames are drawn on a render thread with a Wayland event
-queue of its own, so a slow frame never holds up the keys. The settings portal and
-notifications talk D-Bus through zbus on threads of their own, and screen readers through
-AccessKit.
+A window runs on `meridian-toolkit` and `meridian-loop` on the main thread, taking Wayland
+events, toolkit UI messages, and the server's messages. Terminal frames are drawn on a
+render thread into shared images handed to the toolkit's `FrameSink`, so a slow frame never
+holds up input. The settings portal and notifications talk D-Bus through zbus on threads of
+their own, and screen readers connect through the toolkit's AccessKit bridge.
 
 Terminals live in `caret-server`, so that a window can detach and attach again later,
 or crash, without its programs ending. The server keeps sessions, each a list of tabs a
 window shows; one window attaches to one session. It parses what each program writes
 with Caret's own emulator, the `caret-term` crate, and sends a client the rows that
-changed when the client asks for a frame, already resolved to colours and glyphs, so a
-client never sees the terminal state itself. A client sends input, sizes, scrolling and selection as requests, and asks
+changed when the client asks for a frame, already resolved to colors and glyphs, so a
+client never sees the terminal state itself. A client sends input, sizes, scrolling, and selection as requests, and asks
 questions (the selected text, the link under a point, a search) whose answers come back
 in order with everything else on the connection.
 
@@ -82,28 +81,26 @@ reused.
 
 ## Drawing
 
-Each frame is drawn with Vulkan 1.3 into the window's swapchain, at the screen's scale:
-at a fractional scale the buffer is as large as the window in the screen's pixels and the
-viewporter maps it onto the window, so a texel lands on each pixel. The cells of each pane
-shown are kept on the GPU as a buffer of rows, of which a frame copies only those that
-changed; shaders turn them into backgrounds, glyphs from the atlas, the cursor, the
-selection and lines for underlines and strikeout. The frame, the bars, menus and dialogs
-are instanced quads over them: rounded rectangles, shadows, outlines and glyphs. An open
-menu is an xdg_popup, so the compositor can keep it on the screen; it changes seldom, and
-its quads are painted on the CPU into shared memory rather than given a swapchain.
+Each terminal frame is drawn with Vulkan 1.3 at the screen's scale into dmabuf-backed
+images shared with `meridian-toolkit`'s `FrameSink` (with a CPU read-back path on devices
+that cannot export dmabufs, such as software Vulkan). The cells of each pane shown are kept
+on the GPU as a buffer of rows, of which a frame copies only those that changed; shaders
+turn them into backgrounds, glyphs from the atlas, the cursor, the selection, and lines
+for underlines and strikeout. The window frame, toolbar, tab bar, find bar, menus,
+preferences, and dialogs are `meridian-toolkit` views composited around the terminal.
 
 Fonts are found by scanning the font folders (fontdb), runs are shaped with harfrust,
-and glyphs are rasterised by swash at the screen's scale into an atlas texture that grows
+and glyphs are rasterized by swash at the screen's scale into an atlas texture that grows
 when it fills. Box drawing and block characters are drawn by `box_drawing.rs` to the
-cell's exact size, so lines join across cells. Colour emoji in the COLRv1 table, which
+cell's exact size, so lines join across cells. Color emoji in the COLRv1 table, which
 swash does not draw, are painted by `color_glyph.rs` from skrifa's description of them.
 
 ## Running
 
     just run [-e COMMAND…]   # debug build, as io.github.sachesi.caret.Devel
-    just check               # fmt, clippy -D warnings, validators, catalogues
+    just check               # fmt, clippy -D warnings, validators, catalogs
     just test                # the tests, which run the server and `caret session` too
-    just deny                # advisories, licences and sources of the dependencies
+    just deny                # advisories, licenses, and sources of the dependencies
     just bench               # how fast the release build is, in a headless session
 
 Debug builds are a separate application, `io.github.sachesi.caret.Devel`, with a terminal
@@ -134,7 +131,7 @@ than `%s`, so a translation can put them in its own order. Counts use `ngettext`
 where English would not need it, because the plural rules of other languages do. `just
 pot` regenerates the template from the window's sources, the desktop entry and the
 metainfo, and `just po` merges it into every `po/<lang>.po`. A new language is a new
-line in `po/LINGUAS` plus the `.po` file. `install` compiles the catalogues and merges the
+line in `po/LINGUAS` plus the `.po` file. `install` compiles the catalogs and merges the
 desktop and metainfo translations with `msgfmt`.
 
 The server goes by `caret`, in its process name and the first word of its command line, as

@@ -9,15 +9,13 @@ detach a window, and you can attach again from another window, over ssh or from 
 
 ## Install
 
-On Fedora, from [Copr](https://copr.fedorainfracloud.org/coprs/sachesi/software/):
+On Fedora, from [Copr](https://copr.fedorainfracloud.org/coprs/sachesi/meridian/):
 
-    sudo dnf copr enable sachesi/software
+    sudo dnf copr enable sachesi/meridian
     sudo dnf install caret
 
-On Arch Linux, from the AUR: [caret](https://aur.archlinux.org/packages/caret).
-
-[docs/installing.md](docs/installing.md) has the openSUSE, Debian and Ubuntu packages, and
-how to build it yourself.
+[docs/installing.md](docs/installing.md) covers build requirements and installing from
+source.
 
 ## Documentation
 
