@@ -1101,9 +1101,8 @@ fn dialog_swatches_section(swatches: &[u32], picked_index: Option<usize>) -> Vie
     });
     section(gettext("Color"))
         .content(
-            row(items.collect::<Vec<_>>())
-                .spacing(8.0)
-                .align(Align::Center, Align::Center)
+            wrap_box(items.collect::<Vec<_>>())
+                .spacing(6.0)
                 .role(Role::RadioGroup),
         )
         .into()
