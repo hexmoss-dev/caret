@@ -1109,8 +1109,8 @@ impl Term {
         self.bottom = lines - 1;
         let old = self.tabs.len();
         self.tabs.resize(columns, false);
-        for column in old..columns {
-            self.tabs[column] = column % 8 == 0;
+        for (column, tab) in self.tabs.iter_mut().enumerate().skip(old) {
+            *tab = column % 8 == 0;
         }
         self.forget_last_cell();
     }

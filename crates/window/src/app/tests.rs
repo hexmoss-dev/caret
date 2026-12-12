@@ -1188,7 +1188,7 @@ fn resize_preserves_multiplexer_tabs_across_sessions() {
     assert!(resized.contains(&TerminalId(1)));
     assert!(resized.contains(&TerminalId(2)));
     assert!(h.with_app(|app| app.grid_size.is_some_and(|s| s.columns > 0 && s.lines > 0)));
-    assert!(Size::default().columns == 0);
+    assert_eq!(Size::default().columns, 0);
 }
 
 #[test]
@@ -1973,7 +1973,7 @@ fn detaching_or_moving_protected_tab_retains_protection_state() {
     assert!(h.with_app(|app| app.session_is_protected(SessionId(2))));
     let _ = h.drain_requests();
     h.with_app_mut(|app| app.close_session(SessionId(2)));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     // Moving a protected tab into a non-attached session tracks protection on the destination.
     h.deliver(Message::TabProtected {
@@ -2044,7 +2044,7 @@ fn tab_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
     );
     assert_eq!(h.with_app(|app| app.chrome.selected), 0);
     assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(1));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     h.driver.send(view::Message::TabOver(3));
     assert_eq!(
@@ -2056,7 +2056,7 @@ fn tab_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
         ]
     );
     assert_eq!(h.with_app(|app| app.chrome.dragged_tab), Some(2));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     h.driver
         .send(view::Message::TabDragged(0, DragPhase::Refused));
@@ -2070,7 +2070,7 @@ fn tab_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
     );
     assert_eq!(h.with_app(|app| app.chrome.selected), 1);
     assert_eq!(h.with_app(|app| app.chrome.dragged_tab), None);
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     h.driver
         .send(view::Message::TabDragged(0, DragPhase::Began));
@@ -2101,7 +2101,7 @@ fn tab_drag_live_shuffles_commits_on_drop_and_rolls_back_on_refusal() {
     h.driver.send(view::Message::TabOver(0));
     h.driver
         .send(view::Message::TabDragged(0, DragPhase::Ended));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 }
 
 #[test]
@@ -2119,7 +2119,7 @@ fn tab_drag_detaches_by_key_and_clears_on_remote_close() {
     assert!(h.with_app(|app| matches!(app.asked.get(&ask_id), Some(Asked::Window(TerminalId(1))))));
     h.driver
         .send(view::Message::TabDragged(0, DragPhase::Ended));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     h.driver
         .send(view::Message::TabDragged(2, DragPhase::Began));
@@ -2132,7 +2132,7 @@ fn tab_drag_detaches_by_key_and_clears_on_remote_close() {
     h.driver.send(view::Message::TabOver(0));
     h.driver
         .send(view::Message::TabDragged(2, DragPhase::Ended));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 }
 
 #[test]
@@ -2366,7 +2366,7 @@ fn protect_tab_on_older_server_warns_and_title_bar_action_and_whitespace_command
 
     h.with_app_mut(|app| app.server.version = 6);
     h.driver.send(view::Message::Act(Action::ProtectTab));
-    assert!(h.drain_requests().is_empty());
+    assert_eq!(h.drain_requests(), [] as [Request; 0]);
 
     h.driver.send(view::Message::Act(Action::TitleBar));
     assert!(h.with_app(|app| !app.config.title_bar && !app.chrome.header_bar));
