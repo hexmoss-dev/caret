@@ -33,6 +33,7 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False
           git-core rust cargo rustfmt clippy just
           glslc fontconfig-devel wayland-devel libxkbcommon-devel
+          liberation-mono-fonts
           desktop-file-utils appstream gettext
           rpm-build rpmlint cargo-rpm-macros systemd-rpm-macros
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
