@@ -1,14 +1,15 @@
 name: Copr
 
-# A release tag is built in the Copr project sachesi/software once its GitHub release is
+# A release tag is built in the Copr project sachesi/meridian once its GitHub release is
 # published (ci.yml calls this). Run by hand, it builds the given tag again.
 on:
   workflow_call:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build, such as v1.2.3
+        description: Release tag to build, such as v0.4.0
         required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,15 +21,16 @@ jobs:
     # Listed with the repository's deployments, linking to the package in Copr.
     environment:
       name: copr
-      url: https://copr.fedorainfracloud.org/coprs/sachesi/software/package/caret/
+      url: https://copr.fedorainfracloud.org/coprs/sachesi/meridian/package/caret/
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Start the build
         env:
-          # The custom webhook of sachesi/software, without the package name.
+          # The custom webhook of sachesi/meridian, without the package name.
           COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK }}
         run: |
           [ -n "$COPR_WEBHOOK" ] || { echo "COPR_WEBHOOK is not set" >&2; exit 1; }
+          printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+(\.[0-9]+)*' || { echo "not a release tag: $TAG" >&2; exit 1; }
           # Copr's script for the package builds the tag it is sent, with the spec on main.
           curl -fsS -X POST --data "$TAG" "${COPR_WEBHOOK%/}/caret/"
