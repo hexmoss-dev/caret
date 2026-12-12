@@ -32,8 +32,9 @@ jobs:
         run: >
           dnf install -y --setopt=install_weak_deps=False
           git-core rust cargo rustfmt clippy just
-          glslc wayland-devel libxkbcommon-devel
+          glslc fontconfig-devel wayland-devel libxkbcommon-devel
           desktop-file-utils appstream gettext
+          rpm-build rpmlint cargo-rpm-macros systemd-rpm-macros
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -41,6 +42,10 @@ jobs:
         run: just check
       - name: Test
         run: just test
+      - name: Validate Fedora spec
+        run: |
+          rpmspec -P packaging/fedora/caret.spec > /dev/null
+          rpmlint packaging/fedora/caret.spec
 
   msrv:
     name: Minimum Rust version
@@ -51,14 +56,14 @@ jobs:
         run: >
           dnf install -y --setopt=install_weak_deps=False
           git-core gcc rustup
-          glslc wayland-devel libxkbcommon-devel
+          glslc fontconfig-devel wayland-devel libxkbcommon-devel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check with the version Cargo.toml names
         run: |
           rustup-init -y --profile minimal --default-toolchain "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
-          ~/.cargo/bin/cargo check --all-targets --locked
+          ~/.cargo/bin/cargo check --workspace --all-targets --locked
 
   deny:
     name: Dependencies
@@ -67,7 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   workflows:
     name: Workflows
@@ -76,9 +81,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
+      - uses: zizmorcore/zizmor-action@a818f16177a5395fc11d3c73577caabaa7119391 # v0.9.1
         with:
-          # Findings fail the job instead of going to code scanning.
+          # Alerts fail the job instead of going to code scanning.
           advanced-security: false
 
   release:
@@ -93,25 +98,10 @@ jobs:
     name: Copr
     # After the release, whose files the build downloads.
     needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: $/.github/workflows/copr.yml
-    # A called workflow sees no secrets unless the caller passes them on.
-    secrets: inherit # zizmor: ignore[secrets-inherit] runs only after a release
-
-  obs:
-    name: OBS
-    # After the release, whose files the build downloads.
-    needs: release
-    uses: $/.github/workflows/obs.yml
     permissions:
-      contents: write
-    # A called workflow sees no secrets unless the caller passes them on.
-    secrets: inherit # zizmor: ignore[secrets-inherit] runs only after a release
-
-  aur:
-    name: AUR
-    # After the release, whose job also checks that the tag matches the sources.
-    needs: release
-    uses: $/.github/workflows/aur.yml
+      contents: read
     # A called workflow sees no secrets, its environment's included, unless the
     # caller passes them on.
     secrets: inherit # zizmor: ignore[secrets-inherit] runs only after a release

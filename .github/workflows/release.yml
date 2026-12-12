@@ -1,17 +1,17 @@
 name: Release
 
 # A release tag gets a GitHub release, once CI has passed (ci.yml calls this). The tag
-# must agree with the version in Cargo.toml and Cargo.lock and with the newest release in
-# the metainfo, whose notes become the release's. The release carries the crates the build
-# needs, for building without a network, and packages for Fedora, Debian, Ubuntu and Arch
-# Linux. Run by hand, it publishes a tag that was pushed before this workflow existed.
+# must agree with the version in Cargo.toml and Cargo.lock and with the top release in
+# the metainfo, whose notes become the release's. The release carries the vendored crates
+# for offline builds and the Fedora package. Run by hand, it publishes a tag directly.
 on:
   workflow_call:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to publish, such as v0.1.0
+        description: Release tag to publish, such as v0.4.0
         required: true
+        type: string
 
 permissions:
   contents: read
@@ -35,7 +35,10 @@ jobs:
           import os, re, sys, tomllib
           import xml.etree.ElementTree as ET
 
-          tag = os.environ["TAG"].removeprefix("v")
+          raw_tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]+(\.[0-9]+)*", raw_tag):
+              sys.exit(f"not a release tag: {raw_tag}")
+          tag = raw_tag.removeprefix("v")
           with open("Cargo.toml", "rb") as f:
               cargo = tomllib.load(f)["workspace"]["package"]["version"]
           with open("Cargo.lock", "rb") as f:
@@ -55,11 +58,12 @@ jobs:
                   notes.append(text(e))
               elif e.tag in ("ul", "ol"):
                   notes.append("\n".join(f"- {text(li)}" for li in e))
-          with open("notes/notes.md", "w") as f:
+          with open("notes/notes.md", "w", encoding="utf-8") as f:
               f.write("\n\n".join(notes) + "\n")
           EOF
       - name: Vendor the crates
         run: |
+          printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+(\.[0-9]+)*' || { echo "not a release tag: $TAG" >&2; exit 1; }
           dir="caret-${TAG#v}"
           mkdir -p "$dir/.cargo" dist
           cargo vendor --locked --versioned-dirs "$dir/vendor" > "$dir/.cargo/config.toml"
@@ -74,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vendor
-          path: dist/*
+          path: dist/caret-*-vendor.tar.xz
 
   fedora:
     name: Package for Fedora
@@ -95,133 +99,31 @@ jobs:
           path: rpmbuild/SOURCES
       - name: Build
         run: |
+          printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+(\.[0-9]+)*' || { echo "not a release tag: $TAG" >&2; exit 1; }
           spec=packaging/fedora/caret.spec
           sed -i "s/^Version:.*/Version:        ${TAG#v}/; s/^Release:.*/Release:        1%{?dist}/" "$spec"
           dnf builddep -y --setopt=install_weak_deps=False "$spec"
           # rpmbuild fetches Source0 from the tag into a directory it does not create itself.
           mkdir -p rpmbuild/SOURCES
           rpmbuild -bb --define "_topdir $PWD/rpmbuild" --define "_disable_source_fetch 0" "$spec"
-          mkdir dist && mv rpmbuild/RPMS/*/*.rpm dist/
-          # The dependencies resolve on the release it was built for.
+          mkdir dist
+          for rpm in rpmbuild/RPMS/*/*.rpm; do
+            case "$rpm" in
+              *-debuginfo-*.rpm|*-debugsource-*.rpm) continue ;;
+            esac
+            mv "$rpm" dist/
+          done
+          # Enable sachesi/meridian Copr so runtime dependencies resolve on the target release.
+          dnf copr enable -y sachesi/meridian
           dnf install -y dist/*.rpm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fedora
           path: dist/*
 
-  debian:
-    name: Package for ${{ matrix.name }}
-    needs: source
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Testing: stable's Rust is older than Caret needs.
-          - name: Debian
-            image: debian:forky
-            artifact: debian
-            revision: "1"
-          # Its Rust is 1.93; a newer rust-version needs one of its rustc-1.xx packages.
-          - name: Ubuntu 26.04
-            image: ubuntu:26.04
-            artifact: ubuntu
-            revision: 1~ubuntu26.04
-    container: ${{ matrix.image }}
-    env:
-      REVISION: ${{ matrix.revision }}
-    steps:
-      - name: Install the build dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git cargo rustc just \
-            dpkg-dev pkg-config glslc gettext \
-            libwayland-dev libxkbcommon-dev
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ env.TAG }}
-      - name: Build
-        run: |
-          export CARET_LOCALEDIR=/usr/share/locale
-          cargo build --locked --release
-          DESTDIR="$PWD/stage" just prefix=/usr install
-          install -Dm644 LICENSE stage/usr/share/doc/caret/copyright
-      - name: Package
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          bins="stage/usr/bin/caret stage/usr/bin/caret-server"
-          strip --strip-unneeded $bins
-          # dpkg-shlibdeps wants a source package to belong to.
-          mkdir debian
-          printf 'Source: caret\n\nPackage: caret\nArchitecture: any\n' > debian/control
-          shlibs=$(dpkg-shlibdeps -O $(printf -- '-e %s ' $bins) | sed -n 's/^shlibs:Depends=//p')
-          mkdir stage/DEBIAN
-          cat > stage/DEBIAN/control <<EOF
-          Package: caret
-          Version: ${TAG#v}-$REVISION
-          Architecture: $(dpkg --print-architecture)
-          Maintainer: sachesi <xsachesi@pm.me>
-          Installed-Size: $(du -sk stage | cut -f1)
-          Depends: $shlibs, hicolor-icon-theme, libvulkan1
-          Recommends: mesa-vulkan-drivers
-          Suggests: xdg-terminal-exec
-          Conflicts: tangent
-          Replaces: tangent
-          Section: x11
-          Priority: optional
-          Homepage: https://github.com/sachesi/caret
-          Description: GPU-rendered terminal for Wayland
-           Caret is a terminal for Wayland. Programs' output is parsed by a terminal
-           emulator of Caret's own, and Caret draws its window and text with Vulkan, one
-           texel to each pixel of the screen, so it stays sharp at fractional scales.
-           It has tabs, split panes, sessions whose programs go on running when their
-           window is detached, search through the history, links opened with Ctrl and a
-           click, and follows the desktop's font and style.
-          EOF
-          mkdir dist
-          deb="dist/caret_${TAG#v}-${REVISION}_$(dpkg --print-architecture).deb"
-          dpkg-deb --root-owner-group -Zxz --build stage "$deb"
-          # The dependencies resolve on the release it was built for.
-          apt-get install -y "./$deb"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.artifact }}
-          path: dist/*
-
-  arch:
-    name: Package for Arch Linux
-    needs: source
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      # The PKGBUILD of this workflow's revision, which packages every release's layout.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build
-        run: |
-          pacman -Syu --noconfirm --needed git
-          useradd -m builder
-          install -d -o builder pkg
-          cp packaging/aur/PKGBUILD pkg/
-          sed -i "s/^pkgver=.*/pkgver=${TAG#v}/; s/^pkgrel=.*/pkgrel=1/" pkg/PKGBUILD
-          (source pkg/PKGBUILD && pacman -S --noconfirm --needed --asdeps "${depends[@]}" "${makedepends[@]}")
-          su builder -c 'cd pkg && makepkg --noconfirm'
-          mkdir dist && mv pkg/caret-"${TAG#v}"-1-*.pkg.tar.zst dist/
-          # The dependencies resolve on Arch as it is today.
-          pacman -U --noconfirm dist/*.pkg.tar.zst
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arch
-          path: dist/*
-
   publish:
     name: Publish the release
-    needs: [source, fedora, debian, arch]
+    needs: [source, fedora]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,16 +137,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          pattern: "{vendor,fedora,debian,ubuntu,arch}"
+          pattern: "{vendor,fedora}"
           merge-multiple: true
       - name: Publish
         run: |
+          printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+(\.[0-9]+)*' || { echo "not a release tag: $TAG" >&2; exit 1; }
           cd dist
-          # GitHub turns the ~ of the Ubuntu revision into a dot in asset names; rename
-          # first, so the checksums list the names people download.
-          for f in *~*; do
-            if [ -e "$f" ]; then mv "$f" "${f//\~/.}"; fi
-          done
           sha256sum * > SHA256SUMS
           # A release that already exists keeps its notes, which may have been edited by hand.
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
