@@ -1,6 +1,3 @@
-%define _debugsource_template %{nil}
-%define debug_package %{nil}
-
 %global app_id io.github.sachesi.caret
 
 Name:           caret
@@ -9,83 +6,102 @@ Version:        0.3.3
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
-License:        GPL-3.0-or-later
+# Own crates: GPL-3.0-or-later.
+# Statically linked dependency breakdown is installed in LICENSE.dependencies.
+License:        (0BSD OR Apache-2.0 OR MIT) AND (Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT) AND (Apache-2.0 OR GPL-2.0-only) AND (Apache-2.0 OR LGPL-2.1-or-later OR MIT) AND (Apache-2.0 OR MIT) AND (Apache-2.0 OR MIT OR Zlib) AND BSD-2-Clause AND BSD-3-Clause AND GPL-3.0-or-later AND ISC AND MIT AND (MIT OR Unlicense) AND Unicode-3.0 AND Zlib
 URL:            https://github.com/sachesi/caret
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
-# The crates the build needs, from the release, so that it runs without a network.
+# Offline vendored crate sources produced for each tagged release.
 Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.tar.xz
 
-BuildRequires:  cargo
-BuildRequires:  rust >= 1.92
-BuildRequires:  gcc
-BuildRequires:  systemd-rpm-macros
-BuildRequires:  glslc
-BuildRequires:  desktop-file-utils
-BuildRequires:  gettext
+# meridian and meridian-picture-loader are packaged on x86_64, aarch64, and riscv64.
+ExclusiveArch:  x86_64 aarch64 riscv64
+
 BuildRequires:  appstream
+BuildRequires:  cargo-rpm-macros >= 24
+BuildRequires:  desktop-file-utils
+BuildRequires:  gcc
+BuildRequires:  gettext
+BuildRequires:  glslc
+BuildRequires:  rust >= 1.92
+BuildRequires:  systemd-rpm-macros
+BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(xkbcommon)
 
+# Caret uses meridian-toolkit widgets and spawns meridian-picture-loader for
+# sandboxed image decoding; ash loads libvulkan.so.1 dynamically at run time.
+Requires:       meridian
+Requires:       meridian-picture-loader%{?_isa}
 Requires:       hicolor-icon-theme
-# The renderer opens libvulkan.so.1 itself, which the automatic dependencies do not see.
 Requires:       vulkan-loader%{?_isa}
+
 Recommends:     mesa-vulkan-drivers%{?_isa}
 Suggests:       xdg-terminal-exec
-# The name before 0.2.0.
+
+# Package name prior to 0.2.0.
 Obsoletes:      tangent < 0.2.0
 Provides:       tangent = %{version}-%{release}
 
 %description
-Caret is a terminal for Wayland. Programs' output is parsed by a terminal
-emulator of Caret's own, and Caret draws its window and text with Vulkan, one
-texel to each pixel of the screen, so it stays sharp at fractional scales.
-It has tabs, split panes, sessions whose programs go on running when their
-window is detached, search through the history, links opened with Ctrl and a
-click, and follows the desktop's font and style.
+Caret is a terminal for Wayland written in Rust. Programs run in a background
+server with Caret's own terminal emulator, and Caret draws terminal frames with
+Vulkan pixel for pixel at any display scale. It supports tabs, split panes,
+sessions that stay running while detached, history search, clickable links, and
+session color scheme and font tracking.
 
 %prep
 %autosetup -n %{name}-%{version} -b 1
+%cargo_prep -v vendor
+# Upstream crates occasionally ship executable source files whose #![...]
+# attributes trip brp-mangle-shebangs when copied into debugsource.
+find vendor -type f \( -name '*.rs' -o -name '*.c' -o -name '*.h' \) -perm /111 -exec chmod -x {} +
+chmod 00755 docs
 
 %build
-export CARGO_HOME="$PWD/.cargo-home"
-export RUSTFLAGS="%{?build_rustflags}"
+# Limit concurrent thin-LTO debuginfo=2 rustc links to fit builder memory.
+# Export RPM_BUILD_NCPUS explicitly because RPM 6 expands %%{_smp_mflags} to it.
+%constrain_build -m 8192
+export RPM_BUILD_NCPUS="%{_smp_build_ncpus}"
 export CARET_LOCALEDIR="%{_datadir}/locale"
-%if 0%{?_cargo_target_dir:1}
-export CARGO_TARGET_DIR="%{_cargo_target_dir}"
-%endif
-cargo build --release --offline --locked
+%{cargo_build} --workspace
+
+%cargo_license_summary
+%{cargo_license} > LICENSE.dependencies
+%cargo_vendor_manifest
+chmod 0644 LICENSE.dependencies cargo-vendor.txt
 
 %install
-%if 0%{?_cargo_target_dir:1}
-target="%{_cargo_target_dir}/release"
-%else
-target="target/release"
-%endif
-install -Dpm 0755 "$target/caret" %{buildroot}%{_bindir}/caret
-install -Dpm 0755 "$target/caret-server" %{buildroot}%{_bindir}/caret-server
+install -Dpm 0755 target/rpm/caret %{buildroot}%{_bindir}/caret
+install -Dpm 0755 target/rpm/caret-server %{buildroot}%{_bindir}/caret-server
 install -Dpm 0644 data/caret-server.socket %{buildroot}%{_userunitdir}/caret-server.socket
-sed 's|@bindir@|%{_bindir}|' data/caret-server.service.in > caret-server.service
-install -Dpm 0644 caret-server.service %{buildroot}%{_userunitdir}/caret-server.service
+sed 's|@bindir@|%{_bindir}|' data/caret-server.service.in \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{_userunitdir}/caret-server.service
 
-install -d %{buildroot}%{_datadir}/applications %{buildroot}%{_metainfodir}
-msgfmt --desktop --template=data/%{app_id}.desktop -d po \
-  -o %{buildroot}%{_datadir}/applications/%{app_id}.desktop
-msgfmt --xml --template=data/%{app_id}.metainfo.xml -d po \
-  -o %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
+msgfmt --desktop --template=data/%{app_id}.desktop -d po -o - \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{_datadir}/applications/%{app_id}.desktop
+msgfmt --xml --template=data/%{app_id}.metainfo.xml -d po -o - \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
 install -Dpm 0644 data/icons/hicolor/scalable/apps/%{app_id}.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 install -Dpm 0644 data/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg \
   %{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
-"$target/caret" completions bash | install -Dm 0644 /dev/stdin %{buildroot}%{_datadir}/bash-completion/completions/caret
-"$target/caret" completions zsh | install -Dm 0644 /dev/stdin %{buildroot}%{_datadir}/zsh/site-functions/_caret
-"$target/caret" completions fish | install -Dm 0644 /dev/stdin %{buildroot}%{_datadir}/fish/vendor_completions.d/caret.fish
+target/rpm/caret completions bash \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{bash_completions_dir}/caret
+target/rpm/caret completions zsh \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{zsh_completions_dir}/_caret
+target/rpm/caret completions fish \
+  | install -Dpm 0644 /dev/stdin %{buildroot}%{fish_completions_dir}/caret.fish
 
 for lang in $(cat po/LINGUAS); do
-  install -d %{buildroot}%{_datadir}/locale/$lang/LC_MESSAGES
-  msgfmt -o %{buildroot}%{_datadir}/locale/$lang/LC_MESSAGES/%{name}.mo po/$lang.po
+  msgfmt -o - "po/${lang}.po" \
+    | install -Dpm 0644 /dev/stdin "%{buildroot}%{_datadir}/locale/${lang}/LC_MESSAGES/%{name}.mo"
 done
 %find_lang %{name}
+
+# Clear inherited setgid or default ACL bits on staged directories.
+find %{buildroot} -type d -exec chmod 00755 {} +
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
@@ -95,6 +111,8 @@ test -x %{buildroot}%{_bindir}/caret-server
 
 %files -f %{name}.lang
 %license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
 %doc README.md docs
 %{_bindir}/caret
 %{_bindir}/caret-server
@@ -104,8 +122,11 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{_metainfodir}/%{app_id}.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
-%{_datadir}/bash-completion/completions/caret
-%{_datadir}/zsh/site-functions/_caret
-%{_datadir}/fish/vendor_completions.d/caret.fish
+%{bash_completions_dir}/caret
+%{zsh_completions_dir}/_caret
+%{fish_completions_dir}/caret.fish
 
 %changelog
+* Sat Dec 12 2026 sachesi <xsachesi@pm.me> - 0.3.3-1
+- Build with cargo-rpm-macros, debuginfo, and vendored license metadata
+- Require fontconfig at build time and meridian runtime packages
