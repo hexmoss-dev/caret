@@ -33,6 +33,19 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.4.0" date="2026-12-13">
+      <description>
+        <p>The window draws its chrome, menus, dialogs, and alerts with meridian-toolkit widgets and shares terminal frames over dmabufs.</p>
+        <ul>
+          <li>Preferences dialog for editing settings, profiles, color schemes, and keyboard shortcuts from the window</li>
+          <li>Sessions manager for listing, searching, renaming, recoloring, detaching, and closing sessions, with search shown on demand</li>
+          <li>Toggleable find bar for searching terminal history</li>
+          <li>Tab close protection and animated drag reordering for tabs and sessions</li>
+          <li>Built-in palette that follows the desktop surface tint and accent color, alongside redrawn scalable and symbolic icons</li>
+          <li>Adaptive layouts for narrow tab bars, session rows, and session color swatches, with terminal focus restored after modals close</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-11-12">
       <description>
         <p>A tab moved to another session shown in the same window no longer stops updating.</p>

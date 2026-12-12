@@ -2,7 +2,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.3.3
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,9 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Sun Dec 13 2026 sachesi <xsachesi@pm.me> - 0.4.0-1
+- Release 0.4.0 built with meridian-toolkit and meridian-loop 0.2.0
+
 * Sat Dec 12 2026 sachesi <xsachesi@pm.me> - 0.3.3-1
 - Build with cargo-rpm-macros, debuginfo, and vendored license metadata
 - Require fontconfig at build time and meridian runtime packages
