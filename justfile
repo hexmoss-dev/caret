@@ -9,7 +9,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-app_id := "io.github.sachesi.caret"
+app_id := "org.meridian.Caret"
 prefix := env("PREFIX", "/usr/local")
 destdir := env("DESTDIR", "")
 bindir := destdir + prefix + "/bin"
@@ -45,11 +45,11 @@ check:
 # Regenerate po/caret.pot from the sources, desktop entry and metainfo.
 pot:
     xgettext --from-code=UTF-8 --package-name=caret --package-version={{version}} \
-        --msgid-bugs-address=https://github.com/sachesi/caret/issues \
+        --msgid-bugs-address=https://github.com/meridian-de/caret/issues \
         --keyword=gettext_f --keyword=ngettext_f:1,2 \
         --add-comments=Translators --sort-by-file -o po/caret.pot $(find crates/window/src -name '*.rs' | sort)
-    xgettext -j --from-code=UTF-8 --package-name=caret --package-version={{version}} --msgid-bugs-address=https://github.com/sachesi/caret/issues --language=Desktop --sort-by-file -o po/caret.pot data/{{app_id}}.desktop
-    xgettext -j --from-code=UTF-8 --package-name=caret --package-version={{version}} --msgid-bugs-address=https://github.com/sachesi/caret/issues --sort-by-file -o po/caret.pot data/{{app_id}}.metainfo.xml
+    xgettext -j --from-code=UTF-8 --package-name=caret --package-version={{version}} --msgid-bugs-address=https://github.com/meridian-de/caret/issues --language=Desktop --sort-by-file -o po/caret.pot data/{{app_id}}.desktop
+    xgettext -j --from-code=UTF-8 --package-name=caret --package-version={{version}} --msgid-bugs-address=https://github.com/meridian-de/caret/issues --sort-by-file -o po/caret.pot data/{{app_id}}.metainfo.xml
 
 # Merge the current template into every po/<lang>.po.
 po: pot
