@@ -1,0 +1,6 @@
+[profiles.work]
+font = "Liberation Mono 11"
+
+[profiles.logs]
+scrollback-lines = 50000
+scroll-on-output = true

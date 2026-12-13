@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: caret 0.4.0\n"
 "Report-Msgid-Bugs-To: https://github.com/meridian-de/caret/issues\n"
-"POT-Creation-Date: 2026-12-13 01:21+0200\n"
+"POT-Creation-Date: 2026-12-13 11:03+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1395,8 +1395,9 @@ msgstr ""
 
 #: data/org.meridian.Caret.metainfo.xml:9
 msgid ""
-"Caret is a terminal for Wayland. It draws its window and its text with "
-"Vulkan, pixel for pixel at any display scale."
+"Caret is the terminal of the Meridian desktop. It uses meridian-toolkit for "
+"its window and draws terminal text with Vulkan, pixel for pixel at any "
+"display scale."
 msgstr ""
 
 #: data/org.meridian.Caret.metainfo.xml:11
@@ -1430,120 +1431,136 @@ msgid "sachesi"
 msgstr ""
 
 #: data/org.meridian.Caret.metainfo.xml:39
+msgid "Arrange tabs and split panes inside one window"
+msgstr ""
+
+#: data/org.meridian.Caret.metainfo.xml:43
+msgid "Search terminal history with highlighted matches"
+msgstr ""
+
+#: data/org.meridian.Caret.metainfo.xml:47
+msgid "Manage active and detached sessions from the window"
+msgstr ""
+
+#: data/org.meridian.Caret.metainfo.xml:51
+msgid "Adjust appearance, profiles, and keyboard shortcuts in Preferences"
+msgstr ""
+
+#: data/org.meridian.Caret.metainfo.xml:57
 msgid ""
 "The window draws its chrome, menus, dialogs, and alerts with meridian-"
 "toolkit widgets and shares terminal frames over dmabufs."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:41
+#: data/org.meridian.Caret.metainfo.xml:59
 msgid ""
 "Preferences dialog for editing settings, profiles, color schemes, and "
 "keyboard shortcuts from the window"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:42
+#: data/org.meridian.Caret.metainfo.xml:60
 msgid ""
 "Sessions manager for listing, searching, renaming, recoloring, detaching, "
 "and closing sessions, with search shown on demand"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:43
+#: data/org.meridian.Caret.metainfo.xml:61
 msgid "Toggleable find bar for searching terminal history"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:44
+#: data/org.meridian.Caret.metainfo.xml:62
 msgid "Tab close protection and animated drag reordering for tabs and sessions"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:45
+#: data/org.meridian.Caret.metainfo.xml:63
 msgid ""
 "Built-in palette that follows the desktop surface tint and accent color, "
 "alongside redrawn scalable and symbolic icons"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:46
+#: data/org.meridian.Caret.metainfo.xml:64
 msgid ""
 "Adaptive layouts for narrow tab bars, session rows, and session color "
 "swatches, with terminal focus restored after modals close"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:52
+#: data/org.meridian.Caret.metainfo.xml:70
 msgid ""
 "A tab moved to another session shown in the same window no longer stops "
 "updating."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:57
+#: data/org.meridian.Caret.metainfo.xml:75
 msgid "Fixes for the window's colours."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:59
+#: data/org.meridian.Caret.metainfo.xml:77
 msgid ""
 "A window opened on a dark desktop no longer flashes light while the settings "
 "portal starts, as for the first window after login"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:60
+#: data/org.meridian.Caret.metainfo.xml:78
 msgid ""
 "The header bar and the terminal change together when the style switches "
 "between light and dark"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:66
+#: data/org.meridian.Caret.metainfo.xml:84
 msgid "Fixes for closing, copying and drawing."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:68
+#: data/org.meridian.Caret.metainfo.xml:86
 msgid ""
 "Closing a tab, a pane or a window asks first when it would end a program the "
 "tab was started with, or a job stopped or running in the background"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:69
+#: data/org.meridian.Caret.metainfo.xml:87
 msgid ""
 "Closing a window leaves running the sessions another window or caret session "
 "attach shows"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:70
+#: data/org.meridian.Caret.metainfo.xml:88
 msgid "Closing several tabs in quick succession closes all of them"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:71
+#: data/org.meridian.Caret.metainfo.xml:89
 msgid "A scroll bar set to show on hover shows only with the pointer on it"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:72
+#: data/org.meridian.Caret.metainfo.xml:90
 msgid ""
 "Programs can copy to the clipboard in a window before any key or click in it"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:73
+#: data/org.meridian.Caret.metainfo.xml:91
 msgid "New windows open after an update replaced Caret"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:74
+#: data/org.meridian.Caret.metainfo.xml:92
 msgid ""
 "A window keeps drawing after the GPU is reset or lost, as after a suspend"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:75
+#: data/org.meridian.Caret.metainfo.xml:93
 msgid ""
 "caret session attach takes a paste as one paste, and no longer types out "
 "mouse reports cut in two"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:76
+#: data/org.meridian.Caret.metainfo.xml:94
 msgid "The window size is kept when windows close together, as at logout"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:77
+#: data/org.meridian.Caret.metainfo.xml:95
 msgid ""
 "Saving a layout no longer freezes every terminal while a program is stuck on "
 "an unresponsive file system"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:83
+#: data/org.meridian.Caret.metainfo.xml:101
 msgid ""
 "Caret is written anew: programs run in a background server and output goes "
 "through a terminal emulator of its own, drawn with Vulkan and without GTK. "
@@ -1551,105 +1568,105 @@ msgid ""
 "config.toml and start from the defaults."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:85
+#: data/org.meridian.Caret.metainfo.xml:103
 msgid ""
 "Programs keep running after a window is detached, and can be attached to "
 "again from another window, over ssh or from a console"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:86
+#: data/org.meridian.Caret.metainfo.xml:104
 msgid ""
 "Sessions: several can be shown in one window, named, given a colour, listed, "
 "and managed with caret session"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:87
+#: data/org.meridian.Caret.metainfo.xml:105
 msgid ""
 "Tabs split into panes, which can be swapped, moved, resized and zoomed by "
 "key and mouse; split presets lay out a tab from a file"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:88
+#: data/org.meridian.Caret.metainfo.xml:106
 msgid ""
 "Settings, colour schemes and presets are files that apply as soon as they "
 "are saved, and any key can be rebound"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:89
+#: data/org.meridian.Caret.metainfo.xml:107
 msgid ""
 "Scrolling moves by the pixel, with a scroll bar along each pane and a "
 "setting for how fast the wheel and the touchpad go"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:90
+#: data/org.meridian.Caret.metainfo.xml:108
 msgid "Text stays sharp at fractional scales"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:91
+#: data/org.meridian.Caret.metainfo.xml:109
 msgid ""
 "Scrolling, clicking and menus work with a finger, screen readers are told "
 "what the window shows, and shell completions are included"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:92
+#: data/org.meridian.Caret.metainfo.xml:110
 msgid ""
 "Ctrl+Shift+W closes the pane rather than the tab, which close-tab in the "
 "settings can bind, and Ctrl+Shift+O splits the pane rather than showing all "
 "tabs"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:98
+#: data/org.meridian.Caret.metainfo.xml:116
 msgid "Tangent is now called Caret. Its settings start from the defaults."
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:100
+#: data/org.meridian.Caret.metainfo.xml:118
 msgid ""
 "New tabs open in the folder of the current one, and in its Toolbox or "
 "Distrobox container, where the shell reports them"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:101
+#: data/org.meridian.Caret.metainfo.xml:119
 msgid ""
 "Tabs show a running command, and a finished one or a notification in a tab "
 "that is not in view; Ctrl+Shift+Up and Down scroll between prompts"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:102
+#: data/org.meridian.Caret.metainfo.xml:120
 msgid "Tabs can be renamed from their context menu"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:103
+#: data/org.meridian.Caret.metainfo.xml:121
 msgid "The title bar can be hidden, and is in full screen"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:104
+#: data/org.meridian.Caret.metainfo.xml:122
 msgid "Selecting with the mouse scrolls past the edge; Select All and Deselect"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:105
+#: data/org.meridian.Caret.metainfo.xml:123
 msgid ""
 "The link under the pointer is underlined, and one a program broke into lines "
 "is followed"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:106
+#: data/org.meridian.Caret.metainfo.xml:124
 msgid ""
 "Symbols the font joins, such as -> and !=, are drawn joined, and a setting "
 "turns features of the font on and off"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:107
+#: data/org.meridian.Caret.metainfo.xml:125
 msgid ""
 "Settings for a command to run instead of the shell and for scrolling on "
 "output and on keystroke"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:108
+#: data/org.meridian.Caret.metainfo.xml:126
 msgid ""
 "Pasting several lines asks first where they would run, and programs can be "
 "kept from notifying and from copying"
 msgstr ""
 
-#: data/org.meridian.Caret.metainfo.xml:114
+#: data/org.meridian.Caret.metainfo.xml:132
 msgid "The first release."
 msgstr ""

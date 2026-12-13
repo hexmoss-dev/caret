@@ -6,7 +6,7 @@
   <name>Caret</name>
   <summary>Use the command line</summary>
   <description>
-    <p>Caret is a terminal for Wayland. It draws its window and its text with Vulkan, pixel for pixel at any display scale.</p>
+    <p>Caret is the terminal of the Meridian desktop. It uses meridian-toolkit for its window and draws terminal text with Vulkan, pixel for pixel at any display scale.</p>
     <ul>
       <li>Tabs and split panes, and new tabs and windows in the folder of the current one</li>
       <li>Sessions whose programs go on running while no window shows them, and windows that show several</li>
@@ -33,6 +33,24 @@
     <control>keyboard</control>
     <control>pointing</control>
   </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.4.1/data/screenshots/splits.png</image>
+      <caption>Arrange tabs and split panes inside one window</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.4.1/data/screenshots/search.png</image>
+      <caption>Search terminal history with highlighted matches</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.4.1/data/screenshots/sessions.png</image>
+      <caption>Manage active and detached sessions from the window</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.4.1/data/screenshots/preferences.png</image>
+      <caption>Adjust appearance, profiles, and keyboard shortcuts in Preferences</caption>
+    </screenshot>
+  </screenshots>
   <releases>
     <release version="0.4.0" date="2026-12-13">
       <description>
