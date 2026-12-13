@@ -26,12 +26,10 @@ use caret_protocol::{
 };
 use rustix::termios::{self, OptionalActions};
 
-use gettextrs::gettext;
-
 use crate::app::sessions::session_color;
 use crate::config::Config;
-use crate::i18n::gettext_f;
 use crate::panes::{self, Direction, Divider, Rect};
+use crate::tr;
 use canvas::{Canvas, Colors, Pen};
 use host::{Host, Input, Mouse};
 
@@ -1051,10 +1049,7 @@ impl Client {
 
     /// The session's part of the bar.
     fn session_label(&self) -> String {
-        let number = gettext_f(
-            "Session {number}",
-            &[("number", &self.session.0.to_string())],
-        );
+        let number = tr!("session-number", number = self.session.0);
         match &self.session_name {
             Some(name) => format!(" {number} · {} ", status::shortened(name, TAB_TITLE)),
             None => format!(" {number} "),
@@ -1090,19 +1085,19 @@ impl Client {
         let badge = self.badge_pen();
         let hint = bar_hint;
         status::wrapped(
-            vec![(format!(" {} ", gettext("CONTROL")), badge)],
+            vec![(format!(" {} ", tr!("bar-control-badge")), badge)],
             vec![
-                hint(&gettext("arrows"), &gettext("focus")),
-                hint(&gettext("shift"), &gettext("swap")),
-                hint(&gettext("ctrl"), &gettext("resize")),
-                hint("n p", &gettext("tab")),
-                hint("v s", &gettext("split")),
-                hint("x", &gettext("close")),
-                hint("P", &gettext("protect")),
-                hint("z", &gettext("zoom")),
-                hint("t", &gettext("to tab")),
-                hint("d", &gettext("detach")),
-                hint("Esc", &gettext("leave")),
+                hint(&tr!("bar-key-arrows"), &tr!("bar-hint-focus")),
+                hint(&tr!("bar-key-shift"), &tr!("bar-hint-swap")),
+                hint(&tr!("bar-key-ctrl"), &tr!("bar-hint-resize")),
+                hint("n p", &tr!("bar-hint-tab")),
+                hint("v s", &tr!("bar-hint-split")),
+                hint("x", &tr!("bar-hint-close")),
+                hint("P", &tr!("bar-hint-protect")),
+                hint("z", &tr!("bar-hint-zoom")),
+                hint("t", &tr!("bar-hint-to-tab")),
+                hint("d", &tr!("bar-hint-detach")),
+                hint("Esc", &tr!("bar-hint-leave")),
             ],
             usize::from(self.size.0),
         )
@@ -1165,9 +1160,9 @@ impl Client {
         };
         let mut right = Vec::new();
         if self.zoomed {
-            right.push((format!(" {} ", gettext("zoomed")), key));
+            right.push((format!(" {} ", tr!("bar-zoomed-badge")), key));
         }
-        right.extend(hint(control, &gettext("control")));
+        right.extend(hint(control, &tr!("bar-hint-control")));
         let room = right
             .iter()
             .map(|(text, _): &status::Span| text.chars().count());

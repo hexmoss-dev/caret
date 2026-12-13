@@ -57,11 +57,6 @@ fn main() -> ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
-    // SAFETY: no thread has started yet.
-    #[expect(unsafe_code, reason = "the locale is set before any thread starts")]
-    unsafe {
-        i18n::init();
-    }
     let mut start = match cli::Cli::parse().parsed() {
         Err(start) => start,
         Ok(cli::Noun::Session(command)) => return cli::session(command),

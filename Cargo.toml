@@ -13,6 +13,7 @@ repository = "https://github.com/meridian-de/caret"
 caret-protocol = { path = "crates/protocol" }
 caret-term = { path = "crates/term" }
 libc = "0.2"
+meridian-i18n = "0.2.0"
 meridian-loop = "0.2.0"
 meridian-toolkit = "0.2.0"
 thiserror = "2"

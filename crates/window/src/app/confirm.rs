@@ -3,10 +3,9 @@
 //! tab's or a session's name.
 
 use caret_protocol::{Answer, Question, Request, SessionId, TerminalId, encode};
-use gettextrs::gettext;
 
 use super::{App, Asked, sessions};
-use crate::i18n::{gettext_f, ngettext_f};
+use crate::tr;
 
 /// A dialog over the window: asking before it does what the user may not mean, or for a
 /// line of text.
@@ -296,12 +295,12 @@ impl App {
         let custom = self.tab_custom_name(terminal).unwrap_or_default();
         let placeholder = self.tab_program_title(terminal);
         let mut dialog = Dialog::asking(
-            &gettext("Rename Tab"),
-            &gettext("Without a name, the tab shows the program’s title."),
-            [&gettext("Cancel"), &gettext("Rename")],
+            &tr!("rename-tab"),
+            &tr!("rename-tab-body"),
+            [&tr!("cancel"), &tr!("rename")],
             &custom,
         );
-        dialog.field_label = gettext("Name");
+        dialog.field_label = tr!("name");
         dialog.placeholder = placeholder;
         self.confirm(dialog, Confirm::Rename(terminal));
     }
@@ -309,7 +308,7 @@ impl App {
     pub(super) fn rename_session(&mut self, session: SessionId) {
         if self.server.version < 2 {
             self.return_to_sessions = false;
-            self.toast(gettext("Naming sessions needs a newer terminal server"));
+            self.toast(tr!("naming-sessions-needs-newer-server"));
             return;
         }
         let name = self
@@ -318,13 +317,13 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let mut dialog = Dialog::asking(
-            &gettext("Rename Session"),
-            &gettext("Without a name, the session is known by its number."),
-            [&gettext("Cancel"), &gettext("Rename")],
+            &tr!("rename-session"),
+            &tr!("rename-session-body"),
+            [&tr!("cancel"), &tr!("rename")],
             &name,
         );
-        dialog.field_label = gettext("Name");
-        dialog.placeholder = gettext_f("Session {number}", &[("number", &session.0.to_string())]);
+        dialog.field_label = tr!("name");
+        dialog.placeholder = tr!("session-number", number = session.0);
         if self.config.session_colors {
             dialog.swatches = sessions::COLORS.to_vec();
             dialog.picked = Some(self.session_color_index(session));
@@ -345,9 +344,7 @@ impl App {
     pub(super) fn close_session(&mut self, session: SessionId) {
         if self.session_is_protected(session) {
             self.return_to_sessions = false;
-            self.toast(gettext(
-                "This session has a protected tab. Unprotect it before closing.",
-            ));
+            self.toast(tr!("session-protected-cannot-close"));
             return;
         }
         if self.server.version < 5 {
@@ -368,12 +365,12 @@ impl App {
             .session_tab_pane_counts(session)
             .map(|(tabs, panes)| format_tab_pane_counts(tabs, panes));
         let body = close_session_body(&name, summary.as_deref(), programs);
-        let cancel = gettext("Cancel");
-        let close = gettext("Close");
-        let heading = gettext_f("Close “{session}”?", &[("session", &name)]);
+        let cancel = tr!("cancel");
+        let close = tr!("close");
+        let heading = tr!("close-session-named-heading", session = &name);
         let mut dialog = Dialog::new(&heading, &body, [&cancel, &close]);
         if self.sessions.contains(&session) {
-            dialog.responses.insert(1, gettext("Detach"));
+            dialog.responses.insert(1, tr!("detach"));
         }
         self.confirm(dialog, Confirm::CloseSession(session));
     }
@@ -411,9 +408,7 @@ impl App {
         if closable.is_empty() {
             self.return_to_sessions = false;
             if skipped > 0 {
-                self.toast(gettext(
-                    "Protected sessions cannot be closed. Unprotect their tabs first.",
-                ));
+                self.toast(tr!("protected-sessions-cannot-close"));
             }
             return None;
         }
@@ -499,28 +494,18 @@ impl App {
         let count = sessions.len() as u32;
         let (heading, ending, close_label) = match kind {
             BulkClose::Detached => (
-                gettext("Close All Detached?"),
-                ngettext_f(
-                    "{count} detached session will end.",
-                    "{count} detached sessions will end.",
-                    count,
-                    &[("count", &count.to_string())],
-                ),
-                gettext("Close All"),
+                tr!("close-all-detached-heading"),
+                tr!("detached-sessions-will-end", count = count),
+                tr!("close-all"),
             ),
             BulkClose::Selected => (
-                gettext("Close Selected Sessions?"),
-                ngettext_f(
-                    "{count} selected session will end.",
-                    "{count} selected sessions will end.",
-                    count,
-                    &[("count", &count.to_string())],
-                ),
-                gettext("Close Selected"),
+                tr!("close-selected-sessions-heading"),
+                tr!("selected-sessions-will-end", count = count),
+                tr!("close-selected"),
             ),
         };
         let body = bulk_close_body(ending, programs, skipped_protected);
-        let dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &close_label]);
+        let dialog = Dialog::new(&heading, &body, [&tr!("cancel"), &close_label]);
         self.confirm(dialog, Confirm::CloseSessions(sessions));
     }
 
@@ -569,9 +554,7 @@ impl App {
             return;
         };
         if tab.protected {
-            self.toast(gettext(
-                "This tab is protected. Unprotect it before closing.",
-            ));
+            self.toast(tr!("tab-protected-cannot-close"));
             return;
         }
         let (key, panes) = (tab.key, tab.root.panes());
@@ -637,12 +620,7 @@ impl App {
         if let Some(program) = program {
             self.confirm_close_tab(key, &stopped(&program, false));
         } else if panes > 1 {
-            let body = ngettext_f(
-                "{count} pane in this tab will be closed.",
-                "{count} panes in this tab will be closed.",
-                panes,
-                &[("count", &panes.to_string())],
-            );
+            let body = tr!("tab-panes-will-close", count = panes);
             self.confirm_close_tab(key, &body);
         } else {
             self.server.send(&Request::CloseTab { terminal: key });
@@ -661,9 +639,9 @@ impl App {
 
     fn confirm_close_tab(&mut self, key: TerminalId, body: &str) {
         let dialog = Dialog::new(
-            &gettext("Close Tab?"),
+            &tr!("close-tab-heading"),
             body,
-            [&gettext("Cancel"), &gettext("Close Tab")],
+            [&tr!("cancel"), &tr!("close-tab")],
         );
         self.confirm(
             dialog,
@@ -680,9 +658,7 @@ impl App {
             .tab_of(terminal)
             .is_some_and(|index| self.tabs[index].protected)
         {
-            self.toast(gettext(
-                "This tab is protected. Unprotect it before closing.",
-            ));
+            self.toast(tr!("tab-protected-cannot-close"));
             return;
         }
         let id = self.server.ask(Question::Busy { terminal });
@@ -718,14 +694,14 @@ impl App {
             return;
         };
         let (title, close_label) = if alone {
-            (gettext("Close Tab?"), gettext("Close Tab"))
+            (tr!("close-tab-heading"), tr!("close-tab"))
         } else {
-            (gettext("Close Pane?"), gettext("Close Pane"))
+            (tr!("close-pane-heading"), tr!("close-pane"))
         };
         let dialog = Dialog::new(
             &title,
             &stopped(&program, !alone),
-            [&gettext("Cancel"), &close_label],
+            [&tr!("cancel"), &close_label],
         );
         self.confirm(
             dialog,
@@ -744,23 +720,20 @@ impl App {
     ) {
         let name = self.session_label(session);
         let body = match program {
-            Some(program) if !program.is_empty() => gettext_f(
-                "“{program}” is still running, and the session “{session}” will end with its last tab.",
-                &[("program", program), ("session", &name)],
-            ),
-            Some(_) => gettext_f(
-                "A program is still running, and the session “{session}” will end with its last tab.",
-                &[("session", &name)],
-            ),
-            None => gettext_f(
-                "The session “{session}” will end with its last tab.",
-                &[("session", &name)],
-            ),
+            Some(program) if !program.is_empty() => {
+                tr!(
+                    "program-running-session-ends",
+                    program = program,
+                    session = &name
+                )
+            }
+            Some(_) => tr!("unnamed-program-running-session-ends", session = &name),
+            None => tr!("session-ends-with-last-tab", session = &name),
         };
-        let cancel = gettext("Cancel");
-        let close = gettext("Close");
-        let mut dialog = Dialog::new(&gettext("Close Session?"), &body, [&cancel, &close]);
-        dialog.responses.insert(1, gettext("Detach"));
+        let cancel = tr!("cancel");
+        let close = tr!("close");
+        let mut dialog = Dialog::new(&tr!("close-session-heading"), &body, [&cancel, &close]);
+        dialog.responses.insert(1, tr!("detach"));
         self.confirm(dialog, confirm);
     }
 
@@ -875,13 +848,13 @@ impl App {
 
     fn confirm_window_close(&mut self, body: &str, several: bool, shown_elsewhere: Vec<SessionId>) {
         let close = if several {
-            gettext("Close All")
+            tr!("close-all")
         } else {
-            gettext("Close")
+            tr!("close")
         };
-        let cancel = gettext("Cancel");
-        let detach = gettext("Detach");
-        let mut dialog = Dialog::new(&gettext("Close Window?"), body, [&cancel, &close]);
+        let cancel = tr!("cancel");
+        let detach = tr!("detach");
+        let mut dialog = Dialog::new(&tr!("close-window-heading"), body, [&cancel, &close]);
         dialog.responses.insert(1, detach);
         self.confirm(dialog, Confirm::CloseWindow(shown_elsewhere));
     }
@@ -901,19 +874,12 @@ impl App {
     }
 
     fn confirm_protected_window_close(&mut self, protected_tabs: u32) {
-        let heading = ngettext_f(
-            "Protected Tab Open",
-            "Protected Tabs Open",
-            protected_tabs,
-            &[],
+        let heading = tr!("protected-tabs-open-heading", count = protected_tabs);
+        let body = tr!(
+            "protected-tabs-prevent-window-close",
+            count = protected_tabs
         );
-        let body = ngettext_f(
-            "{count} protected tab prevents closing this window. Detach to keep it running, or unprotect the tab first.",
-            "{count} protected tabs prevent closing this window. Detach to keep them running, or unprotect the tabs first.",
-            protected_tabs,
-            &[("count", &protected_tabs.to_string())],
-        );
-        let mut dialog = Dialog::new(&heading, &body, [&gettext("Cancel"), &gettext("Detach")]);
+        let mut dialog = Dialog::new(&heading, &body, [&tr!("cancel"), &tr!("detach")]);
         dialog.appearance = Appearance::Suggested;
         self.confirm(dialog, Confirm::DetachOnlyWindow);
     }
@@ -923,11 +889,9 @@ impl App {
     pub(super) fn paste_into(&mut self, terminal: TerminalId, text: &[u8], bracketed: bool) {
         if !bracketed && text.iter().any(|&byte| byte == b'\n' || byte == b'\r') {
             let dialog = Dialog::new(
-                &gettext("Paste Several Lines?"),
-                &gettext(
-                    "The program here does not mark pasted text, so each line runs as if typed and entered.",
-                ),
-                [&gettext("Cancel"), &gettext("Paste")],
+                &tr!("paste-several-lines-heading"),
+                &tr!("paste-several-lines-body"),
+                [&tr!("cancel"), &tr!("paste")],
             );
             let text = text.to_vec();
             self.confirm(dialog, Confirm::Paste { terminal, text });
@@ -953,37 +917,33 @@ fn trimmed_name(field: Option<String>) -> Option<String> {
 
 fn close_session_body(name: &str, summary: Option<&str>, programs: Option<&[String]>) -> String {
     match (programs, summary) {
-        (Some(running), Some(summary)) if !running.is_empty() => gettext_f(
-            "“{session}” ({summary}) is running {programs}. Closing it will stop them.",
-            &[
-                ("session", name),
-                ("summary", summary),
-                ("programs", &format_program_list(running)),
-            ],
+        (Some(running), Some(summary)) if !running.is_empty() => tr!(
+            "close-session-running-summary",
+            session = name,
+            summary = summary,
+            programs = format_program_list(running),
         ),
-        (Some(running), None) if !running.is_empty() => gettext_f(
-            "“{session}” is running {programs}. Closing it will stop them.",
-            &[
-                ("session", name),
-                ("programs", &format_program_list(running)),
-            ],
+        (Some(running), None) if !running.is_empty() => tr!(
+            "close-session-running",
+            session = name,
+            programs = format_program_list(running),
         ),
-        (Some(_), Some(summary)) => gettext_f(
-            "“{session}” ({summary}) has no running programs and will be closed.",
-            &[("session", name), ("summary", summary)],
-        ),
-        (Some(_), None) => gettext_f(
-            "“{session}” has no running programs and will be closed.",
-            &[("session", name)],
-        ),
-        (None, Some(summary)) => gettext_f(
-            "The programs in “{session}” ({summary}) will be stopped.",
-            &[("session", name), ("summary", summary)],
-        ),
-        (None, None) => gettext_f(
-            "The programs in the tabs of “{session}” will be stopped.",
-            &[("session", name)],
-        ),
+        (Some(_), Some(summary)) => {
+            tr!(
+                "close-session-idle-summary",
+                session = name,
+                summary = summary
+            )
+        }
+        (Some(_), None) => tr!("close-session-idle", session = name),
+        (None, Some(summary)) => {
+            tr!(
+                "close-session-programs-summary",
+                session = name,
+                summary = summary
+            )
+        }
+        (None, None) => tr!("close-session-programs", session = name),
     }
 }
 
@@ -992,23 +952,13 @@ fn close_session_body(name: &str, summary: Option<&str>, programs: Option<&[Stri
 fn bulk_close_body(ending: String, programs: Option<u32>, skipped_protected: u32) -> String {
     let mut body = match programs.filter(|&programs| programs > 0) {
         Some(programs) => {
-            let running = ngettext_f(
-                "{count} program in them will be stopped.",
-                "{count} programs in them will be stopped.",
-                programs,
-                &[("count", &programs.to_string())],
-            );
+            let running = tr!("programs-in-sessions-will-stop", count = programs);
             format!("{ending} {running}")
         }
         None => ending,
     };
     if skipped_protected > 0 {
-        let kept = ngettext_f(
-            "{count} protected session will stay open.",
-            "{count} protected sessions will stay open.",
-            skipped_protected,
-            &[("count", &skipped_protected.to_string())],
-        );
+        let kept = tr!("protected-sessions-stay-open", count = skipped_protected);
         body.push(' ');
         body.push_str(&kept);
     }
@@ -1027,96 +977,42 @@ fn close_window_body(
         return Some(close_window_busy_body(busy, several, named));
     }
     if let Some(count) = several {
-        return Some(ngettext_f(
-            "{count} session will end with this window.",
-            "{count} sessions will end with this window.",
-            count,
-            &[("count", &count.to_string())],
-        ));
+        return Some(tr!("sessions-end-with-window", count = count));
     }
     if let Some(name) = named {
-        return Some(gettext_f(
-            "The session “{session}” will end with this window.",
-            &[("session", name)],
-        ));
+        return Some(tr!("session-ends-with-window", session = name));
     }
     if ending_tabs > 1 {
-        return Some(ngettext_f(
-            "{count} tab in this window will be closed.",
-            "{count} tabs in this window will be closed.",
-            ending_tabs,
-            &[("count", &ending_tabs.to_string())],
-        ));
+        return Some(tr!("window-tabs-will-close", count = ending_tabs));
     }
     if ending_panes > 1 {
-        return Some(ngettext_f(
-            "{count} pane in this window will be closed.",
-            "{count} panes in this window will be closed.",
-            ending_panes,
-            &[("count", &ending_panes.to_string())],
-        ));
+        return Some(tr!("window-panes-will-close", count = ending_panes));
     }
     None
 }
 
 fn close_window_busy_body(busy: u32, several: Option<u32>, named: Option<&str>) -> String {
     if let Some(count) = several {
-        let ending_text = ngettext_f(
-            "{count} session will end with this window.",
-            "{count} sessions will end with this window.",
-            count,
-            &[("count", &count.to_string())],
-        );
-        let running_text = ngettext_f(
-            "{count} program in them will be stopped.",
-            "{count} programs in them will be stopped.",
-            busy,
-            &[("count", &busy.to_string())],
-        );
+        let ending_text = tr!("sessions-end-with-window", count = count);
+        let running_text = tr!("programs-in-sessions-will-stop", count = busy);
         return format!("{ending_text} {running_text}");
     }
     if let Some(name) = named {
-        let ending_text = gettext_f(
-            "The session “{session}” will end with this window.",
-            &[("session", name)],
-        );
-        let running_text = ngettext_f(
-            "A program running in it will be stopped.",
-            "{count} programs running in it will be stopped.",
-            busy,
-            &[("count", &busy.to_string())],
-        );
+        let ending_text = tr!("session-ends-with-window", session = name);
+        let running_text = tr!("programs-in-session-will-stop", count = busy);
         return format!("{ending_text} {running_text}");
     }
-    ngettext_f(
-        "A program is still running in this window and will be stopped.",
-        "{count} programs are still running in this window and will be stopped.",
-        busy,
-        &[("count", &busy.to_string())],
-    )
+    tr!("programs-in-window-will-stop", count = busy)
 }
 
 /// Formats tab and pane counts for confirmation and session descriptions.
 pub(super) fn format_tab_pane_counts(tabs: u32, panes: u32) -> String {
-    let tab_text = ngettext_f(
-        "{count} tab",
-        "{count} tabs",
-        tabs,
-        &[("count", &tabs.to_string())],
-    );
+    let tab_text = tr!("tab-count", count = tabs);
     if panes <= tabs {
         tab_text
     } else {
-        let pane_text = ngettext_f(
-            "{count} pane",
-            "{count} panes",
-            panes,
-            &[("count", &panes.to_string())],
-        );
-        gettext_f(
-            "{tabs}, {panes}",
-            &[("tabs", &tab_text), ("panes", &pane_text)],
-        )
+        let pane_text = tr!("pane-count", count = panes);
+        tr!("tab-pane-counts", tabs = &tab_text, panes = &pane_text)
     }
 }
 
@@ -1128,26 +1024,20 @@ fn format_program_list(programs: &[String]) -> String {
         shown.join(", ")
     } else {
         let more = (programs.len() - SHOWN) as u32;
-        gettext_f(
-            "{programs} and {more} more",
-            &[("programs", &shown.join(", ")), ("more", &more.to_string())],
+        tr!(
+            "programs-and-more",
+            programs = shown.join(", "),
+            more = more
         )
     }
 }
 
 /// Says `program` runs in the tab, or the `pane`, and will be stopped.
 fn stopped(program: &str, pane: bool) -> String {
-    let named = [("program", program)];
     match (program.is_empty(), pane) {
-        (true, false) => gettext("A program is still running in this tab and will be stopped."),
-        (true, true) => gettext("A program is still running in this pane and will be stopped."),
-        (false, false) => gettext_f(
-            "“{program}” is still running in this tab and will be stopped.",
-            &named,
-        ),
-        (false, true) => gettext_f(
-            "“{program}” is still running in this pane and will be stopped.",
-            &named,
-        ),
+        (true, false) => tr!("unnamed-program-running-in-tab"),
+        (true, true) => tr!("unnamed-program-running-in-pane"),
+        (false, false) => tr!("program-running-in-tab", program = program),
+        (false, true) => tr!("program-running-in-pane", program = program),
     }
 }

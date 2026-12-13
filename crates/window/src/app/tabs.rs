@@ -9,7 +9,6 @@ use std::time::Duration;
 use caret_protocol::layout::{MOST_PANES, Node};
 use caret_protocol::{Bytes, Command, Frame, Question, Request, Rgb, SessionId, Size, TerminalId};
 
-use gettextrs::gettext;
 use meridian_toolkit::DragPhase;
 
 use super::view::{TabKey, TabLabel};
@@ -17,8 +16,8 @@ use super::{App, Asked};
 use crate::config::SessionListClick;
 use crate::glide::Glide;
 use crate::grid::{Grid, Unresolved};
-use crate::i18n::{gettext_f, ngettext_f};
 use crate::panes::{self, Direction, Placed, Rect};
+use crate::tr;
 
 /// The first protocol version with split panes.
 const PANES: u16 = 2;
@@ -254,15 +253,13 @@ impl App {
         self.session_names
             .get(&session)
             .cloned()
-            .unwrap_or_else(|| gettext_f("Session {number}", &[("number", &session.0.to_string())]))
+            .unwrap_or_else(|| tr!("session-number", number = session.0))
     }
 
     /// Shows `session`'s tabs in the window too, after the others.
     pub(super) fn show_session(&mut self, session: SessionId) {
         if self.server.version < PANES {
-            self.toast(gettext(
-                "Showing sessions together needs a newer terminal server",
-            ));
+            self.toast(tr!("showing-sessions-needs-newer-server"));
             return;
         }
         if self.sessions.contains(&session) {
@@ -712,7 +709,7 @@ impl App {
     /// Sets or clears close protection on the tab `terminal` names.
     pub(super) fn protect_tab(&mut self, terminal: TerminalId, protected: bool) {
         if self.server.version < PROTECT_TABS {
-            self.toast(gettext("Protecting tabs needs a newer terminal server"));
+            self.toast(tr!("protecting-tabs-needs-newer-server"));
             return;
         }
         self.server.send(&Request::ProtectTab {
@@ -973,7 +970,7 @@ impl App {
     /// where the focused one's is.
     pub(super) fn split(&mut self, vertical: bool) {
         if self.server.version < PANES {
-            self.toast(gettext("Splitting needs a newer terminal server"));
+            self.toast(tr!("splitting-needs-newer-server"));
             return;
         }
         let panes = self
@@ -981,7 +978,7 @@ impl App {
             .get(self.selected)
             .map_or(0, |tab| tab.root.panes().len());
         if panes >= MOST_PANES {
-            self.toast(gettext("This tab cannot be split any further"));
+            self.toast(tr!("tab-split-limit"));
             return;
         }
         if let Some(terminal) = self.terminal() {
@@ -1205,19 +1202,14 @@ fn tab_label(tab: &Tab) -> TabLabel {
     let title = tab.label().to_owned();
     let panes = u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
     let tooltip = if panes > 1 {
-        let pane_text = ngettext_f(
-            "{count} pane",
-            "{count} panes",
-            panes,
-            &[("count", &panes.to_string())],
-        );
+        let pane_text = tr!("pane-count", count = panes);
         if tab.protected {
-            format!("{title} ({pane_text} · {})", gettext("Protected"))
+            format!("{title} ({pane_text} · {})", tr!("protected"))
         } else {
             format!("{title} ({pane_text})")
         }
     } else if tab.protected {
-        format!("{title} · {}", gettext("Protected"))
+        format!("{title} · {}", tr!("protected"))
     } else {
         title.clone()
     };

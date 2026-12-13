@@ -17,7 +17,6 @@ use caret_protocol::{
     Answer, Bytes, Command, Message, Options, Question, Request, Rgb, Scroll, Select, SessionId,
     Size, TerminalId,
 };
-use gettextrs::gettext;
 use meridian_toolkit::{
     About, AccessHandle, Cursor, CursorHandle, Display, FrameSink, ImeHandle, Keystroke,
     Modifiers as Held, Program, Sender, WindowGeometry,
@@ -31,7 +30,6 @@ use crate::desktop::{self, Desktop};
 use crate::fonts::{self, Fonts};
 use crate::gpu::shared::{ARGB8888, SharedGpu};
 use crate::grid::{Grid, packed};
-use crate::i18n::gettext_f;
 use crate::notifications::Notifier;
 use crate::palette::Palette;
 use crate::panes::{Direction, Placed};
@@ -41,6 +39,7 @@ use crate::renderer::{CURSOR_FOCUSED, CURSOR_WIDE, Constants, Job, PaneJob, Quad
 use crate::shortcuts::{Action, Shortcuts};
 use crate::state::WindowState;
 use crate::told;
+use crate::tr;
 
 /// The cells a window fits when it opens without a size of its own to open at.
 const DEFAULT_CELLS: (u32, u32) = (80, 24);
@@ -431,7 +430,7 @@ pub(super) fn about_info() -> About {
         .website(WEBSITE)
         .issues(format!("{WEBSITE}/issues"))
         .license("GPL-3.0-or-later")
-        .comments(gettext("Terminal multiplexer for Wayland"))
+        .comments(tr!("about-summary"))
 }
 
 /// The window's size in logical pixels that fits `columns` by `lines` cells of `fonts`
@@ -924,7 +923,7 @@ impl App {
             Message::Bell { terminal } => self.bell(terminal),
             Message::Failed { terminal, reason } => {
                 tracing::warn!("terminal {terminal:?} failed: {reason}");
-                self.toast(gettext("This terminal could not run its program"));
+                self.toast(tr!("terminal-program-failed"));
             }
             Message::Notification {
                 terminal,
@@ -1260,10 +1259,7 @@ impl App {
     /// Says why the settings file is not being used, if it is not.
     fn tell_unreadable_settings(&mut self) {
         if let Some(why) = self.config.unreadable.clone() {
-            self.toast(gettext_f(
-                "The settings file cannot be read and is not used: {why}",
-                &[("why", &why)],
-            ));
+            self.toast(tr!("settings-unreadable", why = &why));
         }
     }
 

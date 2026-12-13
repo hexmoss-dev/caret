@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::rc::{Rc, Weak};
 
 use caret_protocol::{SessionId, TerminalId};
-use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::style::{Choices, Color, Scheme, Style};
 use meridian_toolkit::{about_dialog, paint, shortcuts_dialog};
@@ -18,8 +17,8 @@ use super::menus::{Choice, Item, Menu};
 use super::preferences::{PrefMsg, PreferencesState};
 use super::{App, about_info, sessions};
 use crate::config::SessionListClick;
-use crate::i18n::{gettext_f, ngettext_f};
 use crate::shortcuts::Action;
+use crate::tr;
 
 /// What `#rrggbbaa` is to the toolkit.
 fn rgba(color: u32) -> Color {
@@ -392,7 +391,7 @@ impl App {
             .default_shortcuts(false)
             .shortcuts(self.shortcut_sections())
             .menu(menu_items(&self.main_sections()))
-            .menu_footer(vec![MenuItem::new(gettext("Quit"), Message::Close)])
+            .menu_footer(vec![MenuItem::new(tr!("quit"), Message::Close)])
             .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
             .on_close(Message::Close);
         for (accelerator, action) in self.window_shortcuts() {
@@ -430,7 +429,7 @@ impl App {
             search_bar(search.is_some(), search.unwrap_or_else(empty)),
             self.terminal_view(),
         ]);
-        let new_tab_button = icon_button("list-add-symbolic", gettext("New Tab"))
+        let new_tab_button = icon_button("list-add-symbolic", tr!("new-tab"))
             .focusable(false)
             .on_press(Message::Act(Action::NewTab))
             .on_secondary_press(Message::NewTabMenu);
@@ -482,14 +481,9 @@ impl App {
 
     fn sessions_toolbar_button(&self) -> View<Message> {
         let tooltip = if self.chrome.detached > 0 {
-            ngettext_f(
-                "Sessions ({count} detached)",
-                "Sessions ({count} detached)",
-                self.chrome.detached,
-                &[("count", &self.chrome.detached.to_string())],
-            )
+            tr!("sessions-detached-tooltip", count = self.chrome.detached)
         } else {
-            gettext("Sessions")
+            tr!("sessions")
         };
         let button = icon_button("focus-windows-symbolic", tooltip)
             .focusable(false)
@@ -511,7 +505,7 @@ impl App {
     }
 
     fn protected_toolbar_button() -> Button<Message> {
-        icon_button("changes-prevent-symbolic", gettext("Unprotect Tab"))
+        icon_button("changes-prevent-symbolic", tr!("unprotect-tab"))
             .focusable(false)
             .toggled(true)
             .background(paint::ACCENT_SOFT)
@@ -521,7 +515,7 @@ impl App {
 
     fn find_toolbar_button(&self) -> Button<Message> {
         let search_open = self.chrome.search.is_some();
-        let button = icon_button("system-search-symbolic", gettext("Find"))
+        let button = icon_button("system-search-symbolic", tr!("find"))
             .focusable(false)
             .toggled(search_open)
             .on_press(if search_open {
@@ -806,7 +800,7 @@ fn narrow_tab_menu(tabs: &[TabLabel], selected: usize, grouped: bool) -> View<Me
     if !grouped {
         let protected = tabs.get(selected).is_some_and(|tab| tab.protected);
         sections.push(vec![
-            MenuItem::new(gettext("Close Tab"), Message::CloseTab(selected))
+            MenuItem::new(tr!("close-tab"), Message::CloseTab(selected))
                 .enabled(!protected)
                 .destructive(),
         ]);
@@ -882,25 +876,25 @@ fn session_tab_leading(tabs: usize, attention: bool) -> Option<View<Message>> {
 fn find_bar(search: &Search) -> View<Message> {
     let has_text = !search.text.is_empty();
     let not_found = has_text && !search.found;
-    let prev = icon_button("go-up-symbolic", gettext("Find Previous"))
+    let prev = icon_button("go-up-symbolic", tr!("find-previous"))
         .flat()
         .small()
         .enabled(has_text)
         .on_press(Message::Find { upwards: true });
-    let next = icon_button("go-down-symbolic", gettext("Find Next"))
+    let next = icon_button("go-down-symbolic", tr!("find-next"))
         .flat()
         .small()
         .enabled(has_text)
         .on_press(Message::Find { upwards: false });
-    let close = icon_button("window-close-symbolic", gettext("Close Find"))
+    let close = icon_button("window-close-symbolic", tr!("close-find"))
         .flat()
         .small()
         .on_press(Message::CloseSearch);
-    let mut field = search_entry(&search.text, gettext("Find"), Message::SearchText).autofocus();
+    let mut field = search_entry(&search.text, tr!("find"), Message::SearchText).autofocus();
     if not_found {
         field = field
-            .suffix(badge(gettext("No matches"), BadgeKind::Error))
-            .accessible_description(gettext("No matches"));
+            .suffix(badge(tr!("find-no-matches"), BadgeKind::Error))
+            .accessible_description(tr!("find-no-matches"));
     }
     field
         .suffix(prev)
@@ -1063,7 +1057,7 @@ fn dialog_field_section(
         field = field.on_submit(Message::Respond(last));
     }
     let field_label = if dialog.field_label.is_empty() {
-        gettext("Name")
+        tr!("name")
     } else {
         dialog.field_label.clone()
     };
@@ -1099,7 +1093,7 @@ fn dialog_swatches_section(swatches: &[u32], picked_index: Option<usize>) -> Vie
             .focusable(true)
             .on_press(Message::Swatch(index))
     });
-    section(gettext("Color"))
+    section(tr!("color"))
         .content(
             wrap_box(items.collect::<Vec<_>>())
                 .spacing(6.0)
@@ -1133,7 +1127,7 @@ pub(super) fn session_row_matches(row: &SessionRow, query: &str) -> bool {
     }
     row.title.to_lowercase().contains(&needle)
         || row.subtitle.to_lowercase().contains(&needle)
-        || (row.protected_tabs > 0 && gettext("Protected").to_lowercase().contains(&needle))
+        || (row.protected_tabs > 0 && tr!("protected").to_lowercase().contains(&needle))
         || row
             .programs
             .as_deref()
@@ -1180,7 +1174,7 @@ impl App {
         }
         let selecting = sheet.selecting;
         let can_search = !sheet.selecting && !sheet.rows.is_empty();
-        let mut sheet_dialog = dialog(gettext("Sessions"), Message::CloseSessions, content)
+        let mut sheet_dialog = dialog(tr!("sessions"), Message::CloseSessions, content)
             .width(580.0)
             .dismiss_on_scrim()
             .shortcut("<Control>a", Message::SessionSelectAll)
@@ -1230,7 +1224,7 @@ pub(super) fn sessions_dialog_key(
 }
 
 fn sessions_filter_bar(filter: &str, side_margin: f32) -> View<Message> {
-    search_entry(filter, gettext("Filter sessions"), Message::SessionFilter)
+    search_entry(filter, tr!("filter-sessions"), Message::SessionFilter)
         .on_submit(Message::SessionFilterSubmit)
         .on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape)
@@ -1293,17 +1287,21 @@ fn sessions_groups(sheet: &SessionsSheet, filtering: bool, narrow: bool) -> Vec<
     let grouped = partition_sessions(sheet, filtering, narrow);
     let mut groups: Vec<View<Message>> = Vec::new();
     if !grouped.here.is_empty() {
-        groups.push(section(gettext("In This Window")).rows(grouped.here).into());
+        groups.push(
+            section(tr!("sessions-in-this-window"))
+                .rows(grouped.here)
+                .into(),
+        );
     }
     if !grouped.elsewhere.is_empty() {
         groups.push(
-            section(gettext("In Other Windows"))
+            section(tr!("sessions-in-other-windows"))
                 .rows(grouped.elsewhere)
                 .into(),
         );
     }
     if !grouped.detached.is_empty() {
-        let mut group = section(gettext("Detached")).rows(grouped.detached);
+        let mut group = section(tr!("sessions-detached")).rows(grouped.detached);
         if !sheet.selecting
             && !filtering
             && let Some(suffix) = detached_section_suffix(
@@ -1325,18 +1323,12 @@ fn sessions_groups(sheet: &SessionsSheet, filtering: bool, narrow: bool) -> Vec<
 
 fn sessions_empty_state(filtering: bool) -> View<Message> {
     let view = if filtering {
-        empty_state("system-search-symbolic", gettext("No Matching Sessions"))
-            .description(gettext(
-                "Try a different session name, tab title, or running program.",
-            ))
-            .action(
-                gettext("Clear Filter"),
-                Message::SessionFilter(String::new()),
-            )
+        empty_state("system-search-symbolic", tr!("no-matching-sessions"))
+            .description(tr!("no-matching-sessions-description"))
+            .action(tr!("clear-filter"), Message::SessionFilter(String::new()))
     } else {
-        empty_state("focus-windows-symbolic", gettext("No Active Sessions")).description(gettext(
-            "Start a new session to run programs in the background.",
-        ))
+        empty_state("focus-windows-symbolic", tr!("no-active-sessions"))
+            .description(tr!("no-active-sessions-description"))
     };
     view.min_size(0.0, 180.0).into()
 }
@@ -1352,7 +1344,7 @@ fn detached_overflow_menu(
 ) -> View<Message> {
     icon_button(
         "view-more-horizontal-symbolic",
-        gettext("Detached Session Actions"),
+        tr!("detached-session-actions"),
     )
     .flat()
     .small()
@@ -1361,12 +1353,12 @@ fn detached_overflow_menu(
         move || {
             meridian_toolkit::menu(vec![
                 vec![MenuItem::new(
-                    gettext("Open All Detached"),
+                    tr!("open-all-detached"),
                     Message::Chose(Box::new(Choice::OpenDetached(open_ids.clone()))),
                 )],
                 vec![
                     MenuItem::new(
-                        gettext("Close All Detached"),
+                        tr!("close-all-detached"),
                         Message::Chose(Box::new(Choice::CloseDetached {
                             sessions: close_ids.clone(),
                             skipped_protected: protected_detached,
@@ -1392,12 +1384,7 @@ fn detached_section_suffix(
     let mut actions: Vec<View<Message>> = Vec::new();
     if !idle_detached_ids.is_empty() {
         let count = u32::try_from(idle_detached_ids.len()).unwrap_or(u32::MAX);
-        let text = ngettext_f(
-            "Close {count} Idle",
-            "Close {count} Idle",
-            count,
-            &[("count", &count.to_string())],
-        );
+        let text = tr!("close-idle-sessions-button", count = count);
         actions.push(small_flat_button(
             text,
             Message::Chose(Box::new(Choice::CloseIdleDetached(idle_detached_ids))),
@@ -1416,14 +1403,9 @@ fn detached_section_suffix(
 fn sessions_selection_bar(sheet: &SessionsSheet, side_margin: f32) -> View<Message> {
     let count = u32::try_from(sheet.selected.len()).unwrap_or(u32::MAX);
     let status = if count == 0 {
-        gettext("Select Sessions")
+        tr!("select-sessions")
     } else {
-        ngettext_f(
-            "{count} Selected",
-            "{count} Selected",
-            count,
-            &[("count", &count.to_string())],
-        )
+        tr!("sessions-selected-count", count = count)
     };
     let mut controls: Vec<View<Message>> = vec![
         label(status)
@@ -1434,20 +1416,17 @@ fn sessions_selection_bar(sheet: &SessionsSheet, side_margin: f32) -> View<Messa
     ];
     if sheet.selected.len() < sheet.rows.len() {
         controls.push(small_flat_button(
-            gettext("Select All"),
+            tr!("select-all"),
             Message::SessionSelectAll,
         ));
     }
     if !sheet.selected.is_empty() {
         controls.push(small_flat_button(
-            gettext("Deselect All"),
+            tr!("deselect-all"),
             Message::SessionDeselectAll,
         ));
     }
-    controls.push(small_flat_button(
-        gettext("Done"),
-        Message::SessionSelectCancel,
-    ));
+    controls.push(small_flat_button(tr!("done"), Message::SessionSelectCancel));
     row(controls)
         .spacing(6.0)
         .margin(Insets {
@@ -1498,19 +1477,16 @@ fn sessions_selection_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
         .map(|row| row.session)
         .collect();
     let detach_button = if selected_here.is_empty() {
-        button(gettext("Detach")).enabled(false)
+        button(tr!("detach")).enabled(false)
     } else {
-        button(gettext("Detach")).on_press(Message::Chose(Box::new(
-            Choice::DetachSelectedSessions(selected_here),
-        )))
+        button(tr!("detach")).on_press(Message::Chose(Box::new(Choice::DetachSelectedSessions(
+            selected_here,
+        ))))
     };
     let close_label = if closable_ids.is_empty() {
-        gettext("Close Selected")
+        tr!("close-selected")
     } else {
-        gettext_f(
-            "Close Selected ({count})",
-            &[("count", &closable_ids.len().to_string())],
-        )
+        tr!("close-selected-count", count = closable_ids.len())
     };
     let close_button = if closable_ids.is_empty() {
         button(close_label).enabled(false)
@@ -1533,14 +1509,14 @@ fn sessions_default_footer(sheet: &SessionsSheet) -> Vec<View<Message>> {
     let mut footer: Vec<View<Message>> = Vec::new();
     if !sheet.rows.is_empty() {
         footer.push(
-            button(gettext("Select"))
+            button(tr!("select"))
                 .on_press(Message::SessionSelectStart)
                 .into(),
         );
     }
     footer.push(empty().expand_width());
     footer.push(
-        button(gettext("New Session"))
+        button(tr!("new-session"))
             .suggested()
             .on_press(Message::Chose(Box::new(Choice::Act(Action::NewSession))))
             .into(),
@@ -1594,13 +1570,13 @@ fn append_session_badges(
         item = item.suffix(
             icon("changes-prevent-symbolic", 14.0)
                 .opacity(meridian_toolkit::style::DIM)
-                .tooltip(gettext("Protected"))
-                .accessible_name(gettext("Protected")),
+                .tooltip(tr!("protected"))
+                .accessible_name(tr!("protected")),
         );
     }
     if narrow {
         if entry.current {
-            item = item.suffix(badge(gettext("Active"), BadgeKind::Accent));
+            item = item.suffix(badge(tr!("session-active"), BadgeKind::Accent));
         } else if let Some(status_badge) = session_program_badge(entry) {
             item = item.suffix(status_badge);
         }
@@ -1610,7 +1586,7 @@ fn append_session_badges(
         item = item.suffix(status_badge);
     }
     if entry.current {
-        item = item.suffix(badge(gettext("Active"), BadgeKind::Accent));
+        item = item.suffix(badge(tr!("session-active"), BadgeKind::Accent));
     }
     item
 }
@@ -1631,16 +1607,11 @@ fn session_program_badge(entry: &SessionRow) -> Option<View<Message>> {
             programs[0].clone()
         } else {
             let count = u32::try_from(programs.len()).unwrap_or(u32::MAX);
-            ngettext_f(
-                "{count} running",
-                "{count} running",
-                count,
-                &[("count", &count.to_string())],
-            )
+            tr!("running-programs-badge", count = count)
         };
         Some(badge(text, BadgeKind::Warning))
     } else if !entry.current && entry.placement == SessionPlacement::Detached {
-        Some(badge(gettext("Idle"), BadgeKind::Neutral))
+        Some(badge(tr!("session-idle"), BadgeKind::Neutral))
     } else {
         None
     }
@@ -1671,22 +1642,22 @@ fn session_row_actions(
     let session = entry.session;
     let mut buttons = vec![session_action_icon(
         "document-edit-symbolic",
-        gettext_f("Rename {session}", &[("session", &entry.title)]),
+        tr!("rename-session-tooltip", session = &entry.title),
         Choice::RenameSession(session),
         true,
     )];
     if entry.placement == SessionPlacement::Here {
         buttons.push(session_action_icon(
             "media-eject-symbolic",
-            gettext_f("Detach {session}", &[("session", &entry.title)]),
+            tr!("detach-session-tooltip", session = &entry.title),
             Choice::DetachSession(session),
             true,
         ));
     }
     let close_tip = if entry.protected_tabs > 0 {
-        gettext("Protected tab prevents closing")
+        tr!("protected-tab-prevents-closing")
     } else {
-        gettext_f("Close {session}", &[("session", &entry.title)])
+        tr!("close-session-tooltip", session = &entry.title)
     };
     buttons.push(session_action_icon(
         "window-close-symbolic",
@@ -1708,7 +1679,7 @@ fn session_row_more_button(
     let menu_color = entry.color;
     let menu_placement = entry.placement;
     let protected = entry.protected_tabs > 0;
-    let more_tip = gettext_f("More Actions for {session}", &[("session", &entry.title)]);
+    let more_tip = tr!("more-actions-for-session", session = &entry.title);
     icon_button("view-more-horizontal-symbolic", more_tip)
         .flat()
         .small()
@@ -1758,29 +1729,29 @@ fn session_row_overflow_menu(
     if placement != SessionPlacement::Here {
         let alt = match list_click {
             SessionListClick::Add => MenuItem::new(
-                gettext("Replace Current Session"),
+                tr!("session-list-click-replace"),
                 Message::Chose(Box::new(Choice::ReplaceSession(session))),
             ),
             SessionListClick::Replace => MenuItem::new(
-                gettext("Add to This Window"),
+                tr!("session-list-click-add"),
                 Message::Chose(Box::new(Choice::ShowSession(session))),
             ),
         };
         open_actions.push(alt);
     }
     open_actions.push(MenuItem::new(
-        gettext("Open in New Window"),
+        tr!("open-in-new-window"),
         Message::Chose(Box::new(Choice::SessionWindow(session))),
     ));
     let mut sections = vec![open_actions];
     if include_row_actions {
         let mut manage = vec![MenuItem::new(
-            gettext("Rename"),
+            tr!("rename"),
             Message::Chose(Box::new(Choice::RenameSession(session))),
         )];
         if placement == SessionPlacement::Here {
             manage.push(MenuItem::new(
-                gettext("Detach"),
+                tr!("detach"),
                 Message::Chose(Box::new(Choice::DetachSession(session))),
             ));
         }
@@ -1788,18 +1759,18 @@ fn session_row_overflow_menu(
     }
     sections.push(vec![
         MenuItem::new(
-            gettext("Select"),
+            tr!("select"),
             Message::Chose(Box::new(Choice::SelectSession(session))),
         ),
         MenuItem::new(
-            gettext("Select All"),
+            tr!("select-all"),
             Message::Chose(Box::new(Choice::SelectAllSessions)),
         ),
     ]);
     if include_row_actions {
         sections.push(vec![
             MenuItem::new(
-                gettext("Close"),
+                tr!("close"),
                 Message::Chose(Box::new(Choice::CloseSession(session))),
             )
             .enabled(!protected)

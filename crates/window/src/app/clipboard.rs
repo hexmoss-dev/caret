@@ -2,10 +2,10 @@
 //! it pastes from them; and what is dropped on it, typed as a paste is.
 
 use caret_protocol::{Mode, encode};
-use gettextrs::gettext;
 use meridian_toolkit::DropData;
 
 use super::App;
+use crate::tr;
 
 /// The most of another program's text typed at once: half a paste could run half of what
 /// was meant.
@@ -42,7 +42,7 @@ impl App {
     /// Types text read from a selection, marked as pasted for a program that asks.
     pub(super) fn pasted(&mut self, bytes: &[u8]) {
         if bytes.len() > LONGEST_PASTE {
-            self.toast(gettext("The text is too long to paste"));
+            self.toast(tr!("paste-too-long"));
             return;
         }
         let Some(terminal) = self.terminal() else {

@@ -16,7 +16,7 @@ The Fedora RPM and vendored source archive are attached to each
 To build: Rust 1.92 or newer, `just`, `glslc` for the shaders, `pkg-config`, and the
 development packages of fontconfig, libwayland, and libxkbcommon. On Fedora that is
 `glslc fontconfig-devel wayland-devel libxkbcommon-devel just`. `just check` also needs
-`desktop-file-validate`, `appstreamcli`, and `gettext`.
+`desktop-file-validate` and `appstreamcli`.
 
 To run: a Wayland compositor, `meridian-picture-loader` (provided by `sachesi/meridian`),
 and the Vulkan loader, `libvulkan.so.1`, with a driver for Vulkan 1.3. Mesa's software
@@ -27,16 +27,15 @@ font and style from the settings portal, for notifications, and for screen reade
 
     just build          # release
     just build-debug
-    just check          # rustfmt, clippy, desktop and metainfo validation, catalogs
+    just check          # rustfmt, clippy, desktop and metainfo validation
     just test
     just deny           # advisories, licenses, and sources of the dependencies
     just run            # debug build, uninstalled, as the separate org.meridian.Caret.Devel
     just run -e htop    # the same, running a command instead of the shell
 
-The locale directory is compiled in (`CARET_LOCALEDIR`). `just build` sets it from the
-prefix, `/usr/local/share/locale` by default; give the same prefix to `build` and
-`install`. A plain `cargo build` uses that default unless `CARET_LOCALEDIR` is set.
-`GLSLC` names another shader compiler than the `glslc` on the path.
+English strings are compiled into the binary; translations are loaded at runtime from
+`locale/<lang>/caret.ftl` under `XDG_DATA_HOME` and `XDG_DATA_DIRS`. `GLSLC` names another
+shader compiler than the `glslc` on the path.
 
 ## Install
 

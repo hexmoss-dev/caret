@@ -21,9 +21,9 @@ clap_complete_nushell = "4.6"
 # Already in the build through hashbrown. The glyph of each cell drawn is looked up by it.
 foldhash = "0.2"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
 harfrust = "0.15"
 libc.workspace = true
+meridian-i18n.workspace = true
 meridian-loop.workspace = true
 meridian-toolkit.workspace = true
 rustix = { version = "1", features = ["event", "fs", "termios"] }
@@ -39,6 +39,7 @@ zbus = "5"
 
 [dev-dependencies]
 caret-term.workspace = true
+fluent-syntax = "0.12"
 meridian-toolkit = { workspace = true, features = ["testing"] }
 
 [lints]
