@@ -1,4 +1,4 @@
-%global app_id io.github.sachesi.caret
+%global app_id io.github.meridian_de.caret
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
@@ -9,7 +9,7 @@ Summary:        GPU-rendered terminal for Wayland
 # Own crates: GPL-3.0-or-later.
 # Statically linked dependency breakdown is installed in LICENSE.dependencies.
 License:        (0BSD OR Apache-2.0 OR MIT) AND (Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT) AND (Apache-2.0 OR GPL-2.0-only) AND (Apache-2.0 OR LGPL-2.1-or-later OR MIT) AND (Apache-2.0 OR MIT) AND (Apache-2.0 OR MIT OR Zlib) AND BSD-2-Clause AND BSD-3-Clause AND GPL-3.0-or-later AND ISC AND MIT AND (MIT OR Unlicense) AND Unicode-3.0 AND Zlib
-URL:            https://github.com/sachesi/caret
+URL:            https://github.com/meridian-de/caret
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 # Offline vendored crate sources produced for each tagged release.
 Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.tar.xz

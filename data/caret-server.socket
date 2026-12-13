@@ -2,7 +2,7 @@
 Description=Caret terminal server socket
 
 [Socket]
-ListenStream=%t/io.github.sachesi.caret/server
+ListenStream=%t/io.github.meridian_de.caret/server
 SocketMode=0600
 DirectoryMode=0700
 

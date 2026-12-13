@@ -7,7 +7,7 @@ version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/sachesi/caret"
+repository = "https://github.com/meridian-de/caret"
 
 [workspace.dependencies]
 caret-protocol = { path = "crates/protocol" }
