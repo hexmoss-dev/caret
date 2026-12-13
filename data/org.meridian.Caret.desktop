@@ -1,6 +1,12 @@
 [Desktop Entry]
+Name[ru]=Caret
+Name[uk]=Caret
 Name=Caret
+GenericName[ru]=Терминал
+GenericName[uk]=Термінал
 GenericName=Terminal
+Comment[ru]=Работа с командной строкой
+Comment[uk]=Робота з командним рядком
 Comment=Use the command line
 Exec=caret
 Icon=org.meridian.Caret
@@ -8,11 +14,15 @@ Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;
 StartupNotify=true
+Keywords[ru]=оболочка;приглашение;команда;командная строка;консоль;shell;prompt;command;commandline;console;
+Keywords[uk]=оболонка;запрошення;команда;командний рядок;консоль;shell;prompt;command;commandline;console;
 Keywords=shell;prompt;command;commandline;console;
 Actions=new-window;
 X-TerminalArgExec=-e
 X-TerminalArgDir=--working-directory
 
 [Desktop Action new-window]
+Name[ru]=Новое окно
+Name[uk]=Нове вікно
 Name=New Window
 Exec=caret

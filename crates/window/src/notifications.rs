@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use caret_protocol::TerminalId;
-use gettextrs::gettext;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::Value;
 
 use crate::told::Sender;
+use crate::tr;
 
 /// The time between notifications. A program can send them as fast as it can write, and
 /// each goes to the desktop's notification server.
@@ -94,7 +94,7 @@ fn send(notices: &mpsc::Receiver<Notice>, clicked: Sender<Clicked>) -> zbus::Res
                     crate::APP_ID,
                     &notice.title,
                     &notice.body,
-                    ["default", gettext("Show").as_str()].as_slice(),
+                    ["default", tr!("show").as_str()].as_slice(),
                     &hints,
                     -1i32,
                 ),

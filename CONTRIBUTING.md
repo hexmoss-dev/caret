@@ -10,8 +10,9 @@ Before a change goes in:
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `fix:`, `feat:`, `perf:`, `docs:` and so on, with a subject that says what changed for
   someone using Caret.
-- Every string the user sees goes through `gettext`. `just po` updates the catalogs in
-  `po/`, and a change that adds strings brings their translations along where it can.
+- Every string the user sees goes through `tr!` backed by Fluent catalogs in
+  `locale/<lang>/caret.ftl`. `just test` checks catalog parity and variable sets across
+  languages, and a change that adds strings brings their translations along.
 - Behavior described in `docs/` changes with the code that implements it.
 
 ## Where things are
@@ -98,7 +99,7 @@ swash does not draw, are painted by `color_glyph.rs` from skrifa's description o
 ## Running
 
     just run [-e COMMAND…]   # debug build, as org.meridian.Caret.Devel
-    just check               # fmt, clippy -D warnings, validators, catalogs
+    just check               # fmt, clippy -D warnings, desktop and metainfo validation
     just test                # the tests, which run the server and `caret session` too
     just deny                # advisories, licenses, and sources of the dependencies
     just bench               # how fast the release build is, in a headless session
@@ -124,15 +125,17 @@ fair share of the CPU. Programs must not inherit them, or a build would take the
 back: anything Caret starts other than itself goes through `start_with_usual_turns`, or
 `ask_for_usual_turns` where it already has code between fork and exec.
 
-User-visible strings go through `gettext`, called by that name so xgettext finds it, and
-not inside a macro, whose body xgettext skips. Values go in through named placeholders
-with `gettext_f` and `ngettext_f` from `crates/window/src/i18n.rs`, `{program}` rather
-than `%s`, so a translation can put them in its own order. Counts use `ngettext` even
-where English would not need it, because the plural rules of other languages do. `just
-pot` regenerates the template from the window's sources, the desktop entry and the
-metainfo, and `just po` merges it into every `po/<lang>.po`. A new language is a new
-line in `po/LINGUAS` plus the `.po` file. `install` compiles the catalogs and merges the
-desktop and metainfo translations with `msgfmt`.
+User-visible strings go through `tr!` from `crates/window/src/i18n.rs`, backed by
+`meridian-i18n` and the Fluent catalogs in `locale/<lang>/caret.ftl`. English
+(`locale/en-US/caret.ftl`) is compiled into the binary as the fallback; other languages are
+loaded at runtime from `locale/<lang>/caret.ftl` under the XDG data folders. Pass dynamic
+values as named variables (`tr!("preset-saved", name = &name)`) so translations can reorder
+them, and pass numeric counts directly (`count = panes`) so Fluent selects the language's
+plural forms. Desktop entry and AppStream metadata translations live inline in
+`data/org.meridian.Caret.desktop` and `data/org.meridian.Caret.metainfo.xml`. A new language
+adds `locale/<lang>/caret.ftl` along with inline entries in those metadata files; `just test`
+verifies that every `tr!` call matches `locale/en-US/caret.ftl` and that every translation
+matches its keys and variables.
 
 The server goes by `caret`, in its process name and the first word of its command line, as
 programs in a terminal have it for a parent and system information tools take the parent's

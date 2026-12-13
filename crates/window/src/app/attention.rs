@@ -5,10 +5,10 @@
 use std::time::Duration;
 
 use caret_protocol::TerminalId;
-use gettextrs::gettext;
 
 use super::App;
 use crate::notifications::{Clicked, Notice, Notifier};
+use crate::tr;
 
 /// A command that ran this long notifies the desktop when it finishes out of sight.
 const NOTIFY_AFTER: Duration = Duration::from_secs(10);
@@ -56,8 +56,8 @@ impl App {
             return;
         }
         let title = match status {
-            Some(0) | None => gettext("Command Finished"),
-            Some(_) => gettext("Command Failed"),
+            Some(0) | None => tr!("command-finished"),
+            Some(_) => tr!("command-failed"),
         };
         self.notify(Notice {
             terminal,

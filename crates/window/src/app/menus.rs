@@ -2,14 +2,13 @@
 //! click, with what it can do where it was clicked.
 
 use caret_protocol::{Question, Request, SessionEntry, SessionId, SessionInfo, TerminalId};
-use gettextrs::gettext;
 
 use super::confirm::format_tab_pane_counts;
 use super::view::{SessionPlacement, SessionRow, SessionsSheet};
 use super::{App, Asked};
 use crate::config::SessionListClick;
-use crate::i18n::{gettext_f, ngettext_f};
 use crate::shortcuts::Action;
+use crate::tr;
 
 /// What a menu's item does.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,9 +127,9 @@ pub(super) fn destructive_item(label: &str, choice: Choice, enabled: bool) -> (I
 /// A menu item toggling close protection on the tab `key`.
 pub(super) fn protect_tab_item(key: TerminalId, protected: bool) -> (Item, Choice) {
     let label = if protected {
-        gettext("Unprotect Tab")
+        tr!("unprotect-tab")
     } else {
-        gettext("Protect Tab")
+        tr!("protect-tab")
     };
     item(&label, Choice::ProtectTab(key, !protected), true)
 }
@@ -155,14 +154,14 @@ impl App {
     /// What the window menu holds over the toolkit's own items.
     pub(super) fn main_sections(&self) -> Vec<Vec<(Item, Choice)>> {
         let mut sections = vec![vec![
-            act_item(&gettext("New Window"), Action::NewWindow),
-            act_item(&gettext("New Tab"), Action::NewTab),
-            act_item(&gettext("New Session"), Action::NewSession),
+            act_item(&tr!("new-window"), Action::NewWindow),
+            act_item(&tr!("new-tab"), Action::NewTab),
+            act_item(&tr!("new-session"), Action::NewSession),
         ]];
         sections[0].extend(self.presets_item());
         if !self.config.profiles.is_empty() {
             let profiles = self.config.profiles.iter().map(|profile| {
-                let label = gettext_f("New “{profile}” Window", &[("profile", profile)]);
+                let label = tr!("new-profile-window", profile = profile);
                 item(&label, Choice::Profile(profile.clone()), true)
             });
             sections.push(profiles.collect());
@@ -177,18 +176,18 @@ impl App {
             && let Some(session) = session
         {
             detach_items.push(item(
-                &gettext("Detach Session"),
+                &tr!("detach-session"),
                 Choice::DetachSession(session),
                 true,
             ));
         }
-        detach_items.push(item(&gettext("Detach Window"), Choice::Detach, true));
-        let mut session_section = vec![act_item(&gettext("Sessions"), Action::Sessions)];
+        detach_items.push(item(&tr!("detach-window"), Choice::Detach, true));
+        let mut session_section = vec![act_item(&tr!("sessions"), Action::Sessions)];
         if let Some((key, protected)) = current_tab {
             session_section.push(protect_tab_item(key, protected));
         }
         session_section.push(item(
-            &gettext("Rename Session"),
+            &tr!("rename-session"),
             Choice::RenameSession(session.unwrap_or(SessionId(0))),
             session.is_some(),
         ));
@@ -197,14 +196,14 @@ impl App {
             session_section,
             vec![
                 self.fullscreen_item(),
-                act_item(&gettext("Preferences"), Action::Preferences),
+                act_item(&tr!("preferences"), Action::Preferences),
             ],
         ]);
         sections
     }
 
     fn fullscreen_item(&self) -> (Item, Choice) {
-        let mut fullscreen = act_item(&gettext("Full Screen"), Action::Fullscreen);
+        let mut fullscreen = act_item(&tr!("full-screen"), Action::Fullscreen);
         fullscreen.0.checked = self.chrome.fullscreen;
         fullscreen
     }
@@ -213,10 +212,10 @@ impl App {
     pub(super) fn open_main_menu(&mut self, at: (f32, f32)) {
         let mut sections = self.main_sections();
         sections.push(vec![
-            act_item(&gettext("Keyboard Shortcuts"), Action::ShortcutList),
-            item(&gettext("About Caret"), Choice::About, true),
+            act_item(&tr!("keyboard-shortcuts"), Action::ShortcutList),
+            item(&tr!("about-caret"), Choice::About, true),
         ]);
-        sections.push(vec![act_item(&gettext("Quit"), Action::CloseWindow)]);
+        sections.push(vec![act_item(&tr!("quit"), Action::CloseWindow)]);
         self.show_menu(sections, at);
     }
 
@@ -236,39 +235,35 @@ impl App {
     pub(super) fn terminal_menu(&mut self, at: (f32, f32), link: Option<String>) {
         let selected = self.grid.has_selection();
         let mut sections = vec![vec![
-            item(&gettext("Copy"), Choice::Act(Action::Copy), selected),
-            act_item(&gettext("Paste"), Action::Paste),
-            act_item(&gettext("Select All"), Action::SelectAll),
-            item(
-                &gettext("Deselect"),
-                Choice::Act(Action::Deselect),
-                selected,
-            ),
+            item(&tr!("copy"), Choice::Act(Action::Copy), selected),
+            act_item(&tr!("paste"), Action::Paste),
+            act_item(&tr!("select-all"), Action::SelectAll),
+            item(&tr!("deselect"), Choice::Act(Action::Deselect), selected),
         ]];
         if let Some(link) = link {
             sections.push(vec![
-                item(&gettext("Open Link"), Choice::OpenLink(link.clone()), true),
-                item(&gettext("Copy Link Address"), Choice::CopyLink(link), true),
+                item(&tr!("open-link"), Choice::OpenLink(link.clone()), true),
+                item(&tr!("copy-link-address"), Choice::CopyLink(link), true),
             ]);
         }
         // What the toolbar holds, for when it is hidden.
         let bar = self.chrome.header_bar && !self.chrome.fullscreen;
         let mut window = Vec::new();
         if !bar {
-            window.push(act_item(&gettext("New Window"), Action::NewWindow));
+            window.push(act_item(&tr!("new-window"), Action::NewWindow));
         }
-        window.push(act_item(&gettext("New Tab"), Action::NewTab));
-        window.push(act_item(&gettext("Find"), Action::Find));
+        window.push(act_item(&tr!("new-tab"), Action::NewTab));
+        window.push(act_item(&tr!("find"), Action::Find));
         sections.push(window);
         sections.push(self.terminal_pane_items());
         if !bar {
             sections.push(vec![
-                act_item(&gettext("Show Title Bar"), Action::TitleBar),
+                act_item(&tr!("show-title-bar"), Action::TitleBar),
                 self.fullscreen_item(),
             ]);
             sections.push(vec![
-                item(&gettext("Main Menu"), Choice::MainMenu, true),
-                destructive_item(&gettext("Quit"), Choice::Act(Action::CloseWindow), true),
+                item(&tr!("main-menu"), Choice::MainMenu, true),
+                destructive_item(&tr!("quit"), Choice::Act(Action::CloseWindow), true),
             ]);
         }
         self.show_menu(sections, at);
@@ -276,15 +271,15 @@ impl App {
 
     fn terminal_pane_items(&self) -> Vec<(Item, Choice)> {
         let mut panes = vec![
-            act_item(&gettext("Split Right"), Action::SplitRight),
-            act_item(&gettext("Split Down"), Action::SplitDown),
+            act_item(&tr!("split-right"), Action::SplitRight),
+            act_item(&tr!("split-down"), Action::SplitDown),
         ];
         panes.extend(self.presets_item());
         if let Some(tab) = self.tabs.get(self.selected)
             && tab.panes.len() > 1
         {
             panes.push(destructive_item(
-                &gettext("Close Pane"),
+                &tr!("close-pane"),
                 Choice::Act(Action::ClosePane),
                 !tab.protected,
             ));
@@ -322,11 +317,7 @@ impl App {
         let mut targets = Vec::new();
         // A session's only tab would be just as alone in a new one.
         if !sessions.is_empty() && tabs_at_home > 1 {
-            targets.push(item(
-                &gettext("New Session"),
-                Choice::MoveTabToNew(key),
-                true,
-            ));
+            targets.push(item(&tr!("new-session"), Choice::MoveTabToNew(key), true));
         }
         for entry in sessions.iter().filter(|entry| Some(entry.session) != home) {
             let label = format!(
@@ -342,16 +333,16 @@ impl App {
             .tab_of(key)
             .is_some_and(|index| self.tabs[index].protected);
         let mut sections = vec![vec![
-            item(&gettext("Rename Tab"), Choice::RenameTab(key), true),
+            item(&tr!("rename-tab"), Choice::RenameTab(key), true),
             protect_tab_item(key, protected),
         ]];
         if !targets.is_empty() {
-            let mut section = vec![title_item(&gettext("Move to Session"))];
+            let mut section = vec![title_item(&tr!("move-to-session"))];
             section.extend(targets);
             sections.push(section);
         }
         sections.push(vec![destructive_item(
-            &gettext("Close Tab"),
+            &tr!("close-tab"),
             Choice::CloseTab(key),
             !protected,
         )]);
@@ -505,7 +496,7 @@ impl App {
     /// Asks for the sessions, to list them in a menu.
     pub(super) fn ask_sessions(&mut self) {
         if self.server.version < 2 {
-            self.toast(gettext("Listing sessions needs a newer terminal server"));
+            self.toast(tr!("listing-sessions-needs-newer-server"));
             return;
         }
         if self.server.version >= 7 {
@@ -726,12 +717,7 @@ impl App {
         }
         self.chrome.detached = self.chrome.detached.saturating_sub(count);
         self.changed();
-        let message = ngettext_f(
-            "Closed {count} idle session",
-            "Closed {count} idle sessions",
-            count,
-            &[("count", &count.to_string())],
-        );
+        let message = tr!("closed-idle-sessions", count = count);
         self.toast(message);
     }
 
@@ -839,7 +825,7 @@ impl App {
     /// Asks for a session of its own in this window, with a tab.
     pub(super) fn new_session(&mut self) {
         if self.server.version < 2 {
-            self.toast(gettext("New sessions need a newer terminal server"));
+            self.toast(tr!("new-sessions-need-newer-server"));
             return;
         }
         if self.grid_size.is_none() {
@@ -866,12 +852,10 @@ impl App {
             .iter()
             .filter(|entry| !self.sessions.contains(&entry.session))
             .map(|entry| {
-                let label = gettext_f(
-                    "Show {session} · {title}",
-                    &[
-                        ("session", &self.session_label(entry.session)),
-                        ("title", &self.listed_title(entry)),
-                    ],
+                let label = tr!(
+                    "show-session-title",
+                    session = self.session_label(entry.session),
+                    title = self.listed_title(entry),
                 );
                 let mut item = item(&label, Choice::ShowSession(entry.session), true);
                 item.0.dot = self.session_color(entry.session);
@@ -879,7 +863,7 @@ impl App {
             })
             .collect();
         let sections = vec![
-            vec![act_item(&gettext("New Session"), Action::NewSession)],
+            vec![act_item(&tr!("new-session"), Action::NewSession)],
             others,
         ];
         self.show_menu(sections, at);
@@ -904,12 +888,7 @@ impl App {
         if count == 0 || !self.config.detached_hint {
             return;
         }
-        let text = ngettext_f(
-            "{count} detached session",
-            "{count} detached sessions",
-            count,
-            &[("count", &count.to_string())],
-        );
-        self.toast_sessions(text, gettext("Show"));
+        let text = tr!("detached-session-count", count = count);
+        self.toast_sessions(text, tr!("show"));
     }
 }
