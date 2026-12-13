@@ -2,7 +2,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -129,6 +129,11 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Sun Dec 13 2026 sachesi <xsachesi@pm.me> - 0.4.1-1
+- Switch application ID to io.github.meridian_de.caret
+- Migrate translations to meridian-i18n Fluent catalogs
+- Build with Meridian toolkit 0.2.1 crates
+
 * Sun Dec 13 2026 sachesi <xsachesi@pm.me> - 0.4.0-1
 - Release 0.4.0 built with meridian-toolkit and meridian-loop 0.2.0
 
