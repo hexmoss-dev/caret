@@ -1,0 +1,14 @@
+08:02:11 INFO  opened ridge.log (1482 rows)
+08:02:12 INFO  trailhead 642 m calibrated
+08:02:14 INFO  Pine Creek 718 m (+76 m)
+08:02:19 WARN  barometer drift +3.4 m
+08:02:24 INFO  switchbacks 895 m (+177 m)
+08:02:31 INFO  cedar overlook 1040 m (+145 m)
+08:02:38 WARN  GPS multipath under cliff wall
+08:02:44 INFO  meadow saddle 1192 m (+152 m)
+08:02:51 INFO  granite ledge 1348 m (+156 m)
+08:02:59 WARN  gust spike on wind sensor
+08:03:05 INFO  North Ridge 1496 m (+148 m)
+08:03:12 INFO  ascent +854 m across 14.6 km
+08:03:13 INFO  median climb 4.3 m/min
+08:03:14 INFO  wrote @HOME@/meadow/report.json
