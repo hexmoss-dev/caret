@@ -1,6 +1,6 @@
 # Contributing
 
-Bugs and ideas go to the [issue tracker](https://github.com/sachesi/caret/issues);
+Bugs and ideas go to the [issue tracker](https://github.com/meridian-de/caret/issues);
 security problems do not, see [SECURITY.md](SECURITY.md).
 
 Before a change goes in:
@@ -97,13 +97,13 @@ swash does not draw, are painted by `color_glyph.rs` from skrifa's description o
 
 ## Running
 
-    just run [-e COMMAND…]   # debug build, as io.github.sachesi.caret.Devel
+    just run [-e COMMAND…]   # debug build, as io.github.meridian_de.caret.Devel
     just check               # fmt, clippy -D warnings, validators, catalogs
     just test                # the tests, which run the server and `caret session` too
     just deny                # advisories, licenses, and sources of the dependencies
     just bench               # how fast the release build is, in a headless session
 
-Debug builds are a separate application, `io.github.sachesi.caret.Devel`, with a terminal
+Debug builds are a separate application, `io.github.meridian_de.caret.Devel`, with a terminal
 server of their own, so they run beside an installed Caret. They read the same
 `config.toml`, unless `XDG_CONFIG_HOME` points elsewhere. A second `just run` opens a
 window of its own on the first one's server. Warnings go to

@@ -18,7 +18,7 @@ another terminal, or to tmux or screen around the command line (`TMUX`, `VTE_VER
 `KITTY_WINDOW_ID` and the like), are left out.
 
 Launchers that go through xdg-terminal-exec open Caret once
-`io.github.sachesi.caret.desktop` is the first line of `~/.config/xdg-terminals.list`.
+`io.github.meridian_de.caret.desktop` is the first line of `~/.config/xdg-terminals.list`.
 
 A tab closes when its program exits, and the window goes with its last tab. A command
 named on the command line that fails stays on screen instead, with its output and how it
