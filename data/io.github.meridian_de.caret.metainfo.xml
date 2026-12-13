@@ -79,6 +79,27 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.1" date="2026-12-13">
+      <description>
+        <p>Caret moves to the meridian-de/caret repository under the io.github.meridian_de.caret application ID and builds against meridian-toolkit 0.2.1.</p>
+        <p xml:lang="uk">Caret переходить до репозиторію meridian-de/caret з ідентифікатором застосунку io.github.meridian_de.caret і збирається з meridian-toolkit 0.2.1.</p>
+        <p xml:lang="ru">Caret переходит в репозиторий meridian-de/caret с идентификатором приложения io.github.meridian_de.caret и собирается с meridian-toolkit 0.2.1.</p>
+        <ul>
+          <li>Switch the application ID, desktop entry, icons, and AppStream metadata to io.github.meridian_de.caret and point project links to meridian-de/caret</li>
+          <li xml:lang="uk">Перехід ідентифікатора застосунку, файлу запуску, піктограм і метаданих AppStream на io.github.meridian_de.caret із посиланнями проєкту на meridian-de/caret</li>
+          <li xml:lang="ru">Переход идентификатора приложения, файла запуска, значков и метаданных AppStream на io.github.meridian_de.caret со ссылками проекта на meridian-de/caret</li>
+          <li>Migrate interface translations to Meridian Fluent catalogs through meridian-i18n</li>
+          <li xml:lang="uk">Перенесення перекладів інтерфейсу до каталогів Fluent через meridian-i18n</li>
+          <li xml:lang="ru">Перенос переводов интерфейса в каталоги Fluent через meridian-i18n</li>
+          <li>Add README and AppStream screenshots showing split panes, history search, sessions, and Preferences</li>
+          <li xml:lang="uk">Додано знімки екрана в README та AppStream із поділеними панелями, пошуком в історії, сеансами й діалогом параметрів</li>
+          <li xml:lang="ru">Добавлены снимки экрана в README и AppStream с разделёнными панелями, поиском по истории, сеансами и диалогом параметров</li>
+          <li>Build with Meridian toolkit 0.2.1 for windowing, event loop, and localization</li>
+          <li xml:lang="uk">Збірка з Meridian toolkit 0.2.1 для вікон, циклу подій і локалізації</li>
+          <li xml:lang="ru">Сборка с Meridian toolkit 0.2.1 для окон, цикла событий и локализации</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-13">
       <description>
         <p>The window draws its chrome, menus, dialogs, and alerts with meridian-toolkit widgets and shares terminal frames over dmabufs.</p>
