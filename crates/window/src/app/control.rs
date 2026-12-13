@@ -4,12 +4,12 @@
 use caret_protocol::encode::Modifiers;
 use caret_protocol::layout::Side;
 use caret_protocol::{Request, TerminalId};
-use gettextrs::gettext;
 use meridian_toolkit::{Keystroke, Keysym};
 
 use super::App;
 use crate::panes::{self, Direction, Placed, Rect};
 use crate::renderer::{ALL_CORNERS, Quad};
+use crate::tr;
 
 /// The radius of the corners inside the ring around the focused pane, in logical pixels.
 const PANE_RING_RADIUS: u32 = 8;
@@ -17,9 +17,7 @@ const PANE_RING_RADIUS: u32 = 8;
 impl App {
     pub(super) fn enter_control(&mut self) {
         self.control = true;
-        self.chrome.hints = Some(gettext(
-            "Arrows focus · Shift swap · Ctrl resize · V S split · X close · Z zoom · T tab · D detach",
-        ));
+        self.chrome.hints = Some(tr!("control-mode-hints"));
         self.changed();
         self.dirty = true;
         self.draw();
@@ -111,7 +109,7 @@ impl App {
     fn moves_panes(&mut self) -> bool {
         let moves = self.server.version >= 2;
         if !moves {
-            self.toast(gettext("Moving panes needs a newer terminal server"));
+            self.toast(tr!("moving-panes-needs-newer-server"));
         }
         moves
     }

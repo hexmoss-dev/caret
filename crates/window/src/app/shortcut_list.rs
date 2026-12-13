@@ -1,11 +1,11 @@
 //! The list of shortcuts: what each action is and the keys that do it, as bound.
 
-use gettextrs::gettext;
 use meridian_toolkit::ShortcutSection;
 
 use super::App;
 use crate::config::Config;
 use crate::shortcuts::{Action, Shortcuts};
+use crate::tr;
 
 /// An action as the list has it: its section's title, its name and its keys.
 type Listed = (String, Vec<(String, Vec<String>)>);
@@ -129,36 +129,36 @@ fn listed_actions(config: &Config) -> Vec<(String, Vec<(String, Action)>)> {
     };
     vec![
         section(
-            gettext("Windows and Tabs"),
+            tr!("shortcuts-windows-and-tabs"),
             vec![
-                line(gettext("New Window"), Action::NewWindow),
-                line(gettext("Close Window"), Action::CloseWindow),
-                line(gettext("New Tab"), Action::NewTab),
-                line(gettext("New Session"), Action::NewSession),
-                line(gettext("Close Tab"), Action::CloseTab),
-                line(gettext("Protect Tab"), Action::ProtectTab),
-                line(gettext("Next Tab"), Action::NextTab),
-                line(gettext("Previous Tab"), Action::PreviousTab),
-                numbered(gettext("Switch to Tab 1 to 9"), Action::ShowTab),
-                line(gettext("Full Screen"), Action::Fullscreen),
-                line(gettext("Toggle Title Bar"), Action::TitleBar),
+                line(tr!("new-window"), Action::NewWindow),
+                line(tr!("close-window"), Action::CloseWindow),
+                line(tr!("new-tab"), Action::NewTab),
+                line(tr!("new-session"), Action::NewSession),
+                line(tr!("close-tab"), Action::CloseTab),
+                line(tr!("protect-tab"), Action::ProtectTab),
+                line(tr!("next-tab"), Action::NextTab),
+                line(tr!("previous-tab"), Action::PreviousTab),
+                numbered(tr!("switch-to-tab-range"), Action::ShowTab),
+                line(tr!("full-screen"), Action::Fullscreen),
+                line(tr!("toggle-title-bar"), Action::TitleBar),
             ],
         ),
         section(
-            gettext("Panes"),
+            tr!("panes"),
             vec![
-                line(gettext("Split Right"), Action::SplitRight),
-                line(gettext("Split Down"), Action::SplitDown),
-                line(gettext("Close Pane"), Action::ClosePane),
-                line(gettext("Focus Pane Left"), Action::FocusLeft),
-                line(gettext("Focus Pane Right"), Action::FocusRight),
-                line(gettext("Focus Pane Above"), Action::FocusUp),
-                line(gettext("Focus Pane Below"), Action::FocusDown),
-                line(gettext("Move and Resize Panes"), Action::ControlMode),
+                line(tr!("split-right"), Action::SplitRight),
+                line(tr!("split-down"), Action::SplitDown),
+                line(tr!("close-pane"), Action::ClosePane),
+                line(tr!("focus-pane-left"), Action::FocusLeft),
+                line(tr!("focus-pane-right"), Action::FocusRight),
+                line(tr!("focus-pane-above"), Action::FocusUp),
+                line(tr!("focus-pane-below"), Action::FocusDown),
+                line(tr!("move-and-resize-panes"), Action::ControlMode),
             ],
         ),
         section(
-            gettext("Presets"),
+            tr!("presets"),
             config
                 .presets
                 .iter()
@@ -167,37 +167,37 @@ fn listed_actions(config: &Config) -> Vec<(String, Vec<(String, Action)>)> {
                 .collect(),
         ),
         section(
-            gettext("Sessions"),
+            tr!("sessions"),
             vec![
-                line(gettext("Sessions"), Action::Sessions),
-                line(gettext("Session Tabs"), Action::SessionTabs),
-                line(gettext("Next Session"), Action::NextSession),
-                line(gettext("Previous Session"), Action::PreviousSession),
-                numbered(gettext("Switch to Session 1 to 9"), Action::ShowSession),
+                line(tr!("sessions"), Action::Sessions),
+                line(tr!("session-tabs"), Action::SessionTabs),
+                line(tr!("next-session"), Action::NextSession),
+                line(tr!("previous-session"), Action::PreviousSession),
+                numbered(tr!("switch-to-session-range"), Action::ShowSession),
             ],
         ),
         section(
-            gettext("Terminal"),
+            tr!("terminal"),
             vec![
-                line(gettext("Copy"), Action::Copy),
-                line(gettext("Paste"), Action::Paste),
-                line(gettext("Select All"), Action::SelectAll),
-                line(gettext("Deselect"), Action::Deselect),
-                line(gettext("Find"), Action::Find),
-                line(gettext("Zoom In"), Action::ZoomIn),
-                line(gettext("Zoom Out"), Action::ZoomOut),
-                line(gettext("Original Size"), Action::ZoomReset),
-                line(gettext("Scroll Page Up"), Action::PageUp),
-                line(gettext("Scroll Page Down"), Action::PageDown),
-                line(gettext("Previous Prompt"), Action::PreviousPrompt),
-                line(gettext("Next Prompt"), Action::NextPrompt),
+                line(tr!("copy"), Action::Copy),
+                line(tr!("paste"), Action::Paste),
+                line(tr!("select-all"), Action::SelectAll),
+                line(tr!("deselect"), Action::Deselect),
+                line(tr!("find"), Action::Find),
+                line(tr!("zoom-in"), Action::ZoomIn),
+                line(tr!("zoom-out"), Action::ZoomOut),
+                line(tr!("original-size"), Action::ZoomReset),
+                line(tr!("scroll-page-up"), Action::PageUp),
+                line(tr!("scroll-page-down"), Action::PageDown),
+                line(tr!("previous-prompt"), Action::PreviousPrompt),
+                line(tr!("next-prompt"), Action::NextPrompt),
             ],
         ),
         section(
-            gettext("General"),
+            tr!("shortcuts-general"),
             vec![
-                line(gettext("Preferences"), Action::Preferences),
-                line(gettext("Keyboard Shortcuts"), Action::ShortcutList),
+                line(tr!("preferences"), Action::Preferences),
+                line(tr!("keyboard-shortcuts"), Action::ShortcutList),
             ],
         ),
     ]
