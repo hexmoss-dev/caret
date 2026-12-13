@@ -52,6 +52,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.1" date="2026-12-13">
+      <description>
+        <p>Caret switches its application ID to org.meridian.Caret and moves to the meridian-de organization.</p>
+        <ul>
+          <li>Desktop entry, AppStream metadata, icons, and server socket use org.meridian.Caret, recording io.github.sachesi.caret as a replaced identifier</li>
+          <li>Repository, issue tracker, release, and security advisory links point to meridian-de/caret</li>
+          <li>Added README and AppStream screenshots with Russian and Ukrainian translations</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-13">
       <description>
         <p>The window draws its chrome, menus, dialogs, and alerts with meridian-toolkit widgets and shares terminal frames over dmabufs.</p>
