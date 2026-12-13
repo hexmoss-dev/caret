@@ -38,9 +38,9 @@ use tracing_subscriber::filter::LevelFilter;
 
 /// Debug builds run as the separate `.Devel` application, with a server of their own.
 const APP_ID: &str = if cfg!(debug_assertions) {
-    "io.github.sachesi.caret.Devel"
+    "org.meridian.Caret.Devel"
 } else {
-    "io.github.sachesi.caret"
+    "org.meridian.Caret"
 };
 
 fn main() -> ExitCode {

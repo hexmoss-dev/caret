@@ -22,9 +22,9 @@ pub const VERSION: &str = match option_env!("CARET_VERSION") {
 
 /// The application whose windows connect: debug builds serve the separate `.Devel` one.
 const APP_ID: &str = if cfg!(debug_assertions) {
-    "io.github.sachesi.caret.Devel"
+    "org.meridian.Caret.Devel"
 } else {
-    "io.github.sachesi.caret"
+    "org.meridian.Caret"
 };
 
 const USAGE: &str = "Usage: caret-server [--socket PATH]

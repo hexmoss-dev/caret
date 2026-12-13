@@ -9,7 +9,7 @@ Fedora 44, 45, and Rawhide, from the Copr project
     sudo dnf install caret
 
 The Fedora RPM and vendored source archive are attached to each
-[release](https://github.com/sachesi/caret/releases).
+[release](https://github.com/meridian-de/caret/releases).
 
 ## What you need
 
@@ -30,7 +30,7 @@ font and style from the settings portal, for notifications, and for screen reade
     just check          # rustfmt, clippy, desktop and metainfo validation, catalogs
     just test
     just deny           # advisories, licenses, and sources of the dependencies
-    just run            # debug build, uninstalled, as the separate io.github.sachesi.caret.Devel
+    just run            # debug build, uninstalled, as the separate org.meridian.Caret.Devel
     just run -e htop    # the same, running a command instead of the shell
 
 The locale directory is compiled in (`CARET_LOCALEDIR`). `just build` sets it from the
