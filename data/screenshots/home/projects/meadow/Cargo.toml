@@ -1,0 +1,8 @@
+[package]
+name = "meadow"
+version = "0.4.2"
+edition = "2024"
+description = "Trail elevation log parser"
+
+[dependencies]
+thiserror = "2"
