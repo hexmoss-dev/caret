@@ -79,6 +79,24 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.2" date="2026-12-13">
+      <description>
+        <p>Caret now loads translations from Fluent catalogs through meridian-i18n instead of gettext.</p>
+        <p xml:lang="uk">Caret тепер завантажує переклади з каталогів Fluent через meridian-i18n замість gettext.</p>
+        <p xml:lang="ru">Caret теперь загружает переводы из каталогов Fluent через meridian-i18n вместо gettext.</p>
+        <ul>
+          <li>English strings compile into the binary while Russian and Ukrainian catalogs load at runtime from XDG data folders</li>
+          <li xml:lang="uk">Англійські рядки вбудовано у виконуваний файл, а український і російський каталоги завантажуються під час роботи з тек даних XDG</li>
+          <li xml:lang="ru">Английские строки встроены в исполняемый файл, а русский и украинский каталоги загружаются во время работы из папок данных XDG</li>
+          <li>Desktop entry and AppStream metadata carry their Russian and Ukrainian translations inline, dropping gettext as a build dependency</li>
+          <li xml:lang="uk">Файл запуску та метадані AppStream містять українські й російські переклади безпосередньо, без залежності від gettext під час збирання</li>
+          <li xml:lang="ru">Файл запуска и метаданные AppStream содержат русские и украинские переводы напрямую, без зависимости от gettext при сборке</li>
+          <li>The About dialog describes Caret as the terminal of the Meridian desktop</li>
+          <li xml:lang="uk">Вікно «Про Caret» описує програму як термінал стільниці Meridian</li>
+          <li xml:lang="ru">Окно «О Caret» описывает программу как терминал рабочего стола Meridian</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-13">
       <description>
         <p>Caret switches its application ID to org.meridian.Caret and moves to the meridian-de organization.</p>
