@@ -2,7 +2,6 @@
 //! updating the window live and persisting changes back to `config.toml` via `toml_edit`.
 
 use caret_protocol::CursorShape;
-use gettextrs::gettext;
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{Choice as ComboChoice, Steps, banner, search_combo_row, settings_dialog};
 
@@ -11,8 +10,8 @@ use super::confirm::{Confirm, Dialog};
 use super::view::Message;
 use crate::config::{self, ColorScheme, Config, ScrollBars, SessionClick, SessionListClick};
 use crate::fonts::Fonts;
-use crate::i18n::gettext_f;
 use crate::palette::{self, Palette};
+use crate::tr;
 
 /// State of the open Preferences dialog.
 #[derive(Debug, Clone)]
@@ -171,7 +170,7 @@ impl App {
         if matches!(self.backend, super::Backend::Live(_)) {
             let profile = self.pref_target_profile();
             if !config::write_in(profile.as_deref(), key, value) {
-                self.toast(gettext("Could not save settings"));
+                self.toast(tr!("settings-save-failed"));
             }
         }
     }
@@ -180,7 +179,7 @@ impl App {
         if matches!(self.backend, super::Backend::Live(_)) {
             let profile = self.pref_target_profile();
             if !config::remove_in(profile.as_deref(), key) {
-                self.toast(gettext("Could not save settings"));
+                self.toast(tr!("settings-save-failed"));
             }
         }
     }
@@ -189,7 +188,7 @@ impl App {
     pub(super) fn open_config_file(&mut self) {
         match config::editable() {
             Some(path) => self.ui.open_file(path),
-            None => self.toast(gettext("Could not create the configuration file")),
+            None => self.toast(tr!("config-file-create-failed")),
         }
     }
 
@@ -197,7 +196,7 @@ impl App {
     pub(super) fn apply_reset_settings(&mut self, target: Option<&str>) {
         let live = matches!(self.backend, super::Backend::Live(_));
         if live && !config::reset_settings(target) {
-            self.toast(gettext("Could not save settings"));
+            self.toast(tr!("settings-save-failed"));
             return;
         }
         let before = self.style();
@@ -217,7 +216,7 @@ impl App {
         self.chrome.header_bar = self.config.title_bar;
         self.restyle(&before);
         self.sync_preferences_from_config();
-        self.toast(gettext("Settings reset to defaults"));
+        self.toast(tr!("settings-reset-done"));
     }
 
     pub(super) fn apply_pref(&mut self, msg: PrefMsg) {
@@ -402,9 +401,7 @@ impl App {
         let parsed = config::parse_features(text);
         if let Some(prefs) = &mut self.chrome.preferences {
             text.clone_into(&mut prefs.font_features_text);
-            prefs.font_features_error = parsed
-                .is_none()
-                .then(|| gettext("Use OpenType tags such as zero, ss01, calt=0"));
+            prefs.font_features_error = parsed.is_none().then(|| tr!("font-features-invalid"));
         }
         let Some(features) = parsed else {
             self.changed();
@@ -492,7 +489,7 @@ impl App {
     fn set_custom_command(&mut self, text: String) {
         let trimmed = text.trim();
         let error = (!trimmed.is_empty() && shlex::split(trimmed).is_none())
-            .then(|| gettext("Unclosed quote in command"));
+            .then(|| tr!("custom-command-unclosed-quote"));
         if let Some(prefs) = &mut self.chrome.preferences {
             prefs.custom_command_text.clone_from(&text);
             prefs.custom_command_error.clone_from(&error);
@@ -585,18 +582,13 @@ impl App {
         let target = self.pref_target_profile();
         let edit_profile = self.editing_profile();
         let body = match &target {
-            Some(name) => gettext_f(
-                "Settings for profile “{profile}” will return to global defaults.",
-                &[("profile", name)],
-            ),
-            None => gettext(
-                "All settings will return to their defaults. Profiles and custom keyboard shortcuts will be kept.",
-            ),
+            Some(name) => tr!("reset-profile-settings-body", profile = name),
+            None => tr!("reset-all-settings-body"),
         };
         let dialog = Dialog::new(
-            &gettext("Reset Settings?"),
+            &tr!("reset-settings-heading"),
             &body,
-            [&gettext("Cancel"), &gettext("Reset")],
+            [&tr!("cancel"), &tr!("reset")],
         );
         self.return_to_preferences = Some(edit_profile);
         self.confirm(dialog, Confirm::ResetSettings(target));
@@ -623,11 +615,11 @@ impl App {
         let appearance = self.appearance_sections(state);
         let terminal = self.terminal_sections(state);
         let sessions = self.sessions_sections(state);
-        settings_dialog(gettext("Preferences"), Message::ClosePreferences)
+        settings_dialog(tr!("preferences"), Message::ClosePreferences)
             .search(state.search.clone(), |q| pref(PrefMsg::Search(q)))
-            .page(gettext("Appearance"), appearance)
-            .page(gettext("Terminal"), terminal)
-            .page(gettext("Sessions"), sessions)
+            .page(tr!("appearance"), appearance)
+            .page(tr!("terminal"), terminal)
+            .page(tr!("sessions"), sessions)
             .into()
     }
 
@@ -635,19 +627,13 @@ impl App {
         let profile = self.profile.as_deref()?;
         let (text, action_label) = if state.edit_profile {
             (
-                gettext_f(
-                    "Editing settings for profile “{profile}”",
-                    &[("profile", profile)],
-                ),
-                gettext("Edit Global"),
+                tr!("editing-profile-settings", profile = profile),
+                tr!("edit-global"),
             )
         } else {
             (
-                gettext_f(
-                    "Editing global settings (window uses profile “{profile}”)",
-                    &[("profile", profile)],
-                ),
-                gettext("Edit Profile"),
+                tr!("editing-global-settings-with-profile", profile = profile),
+                tr!("edit-profile"),
             )
         };
         Some(section("").content(banner(text).action(action_label, pref(PrefMsg::ToggleTarget))))
@@ -665,7 +651,11 @@ impl App {
     }
 
     fn style_section(&self, state: &PreferencesState) -> Section<Message> {
-        let scheme_choices = vec![gettext("System"), gettext("Light"), gettext("Dark")];
+        let scheme_choices = vec![
+            tr!("color-scheme-system"),
+            tr!("color-scheme-light"),
+            tr!("color-scheme-dark"),
+        ];
         let scheme_index = match self.config.color_scheme {
             ColorScheme::System => 0,
             ColorScheme::Light => 1,
@@ -676,37 +666,34 @@ impl App {
         let dark_index = scheme_position(&state.schemes, &self.config.dark_scheme);
         let light_active = self.config.color_scheme != ColorScheme::Dark;
         let dark_active = self.config.color_scheme != ColorScheme::Light;
-        section(gettext("Style")).rows([
+        section(tr!("style")).rows([
             View::from(combo_row(
-                gettext("Color Scheme"),
+                tr!("color-scheme"),
                 &scheme_choices,
                 scheme_index,
                 |index| pref(PrefMsg::ColorScheme(index)),
             )),
             View::from(
                 combo_row(
-                    gettext("Light Palette"),
+                    tr!("light-palette"),
                     &palette_labels,
                     light_index,
                     |index| pref(PrefMsg::LightScheme(index)),
                 )
-                .subtitle(gettext("Used when the window is in light style"))
+                .subtitle(tr!("light-palette-subtitle"))
                 .enabled(light_active),
             ),
             View::from(
-                combo_row(
-                    gettext("Dark Palette"),
-                    &palette_labels,
-                    dark_index,
-                    |index| pref(PrefMsg::DarkScheme(index)),
-                )
-                .subtitle(gettext("Used when the window is in dark style"))
+                combo_row(tr!("dark-palette"), &palette_labels, dark_index, |index| {
+                    pref(PrefMsg::DarkScheme(index))
+                })
+                .subtitle(tr!("dark-palette-subtitle"))
                 .enabled(dark_active),
             ),
             palette_preview_row(state, light_active, dark_active),
             opacity_row(self.config.opacity),
             View::from(switch_row(
-                gettext("Show Title Bar"),
+                tr!("show-title-bar"),
                 self.config.title_bar,
                 pref(PrefMsg::TitleBar(!self.config.title_bar)),
             )),
@@ -726,7 +713,7 @@ impl App {
         let mut rows: Vec<View<Message>> = vec![
             View::from(
                 search_combo_row(
-                    gettext("Font Family"),
+                    tr!("font-family"),
                     &family_choices,
                     chosen_family,
                     &state.font_search,
@@ -737,7 +724,7 @@ impl App {
             ),
             View::from(
                 spin_row(
-                    gettext("Font Size"),
+                    tr!("font-size"),
                     effective_size,
                     Steps::new(6.0, 48.0, 0.5),
                     |value| pref(PrefMsg::FontSize(value)),
@@ -750,11 +737,11 @@ impl App {
         }
         rows.push(View::from(
             switch_row(
-                gettext("Ligatures"),
+                tr!("ligatures"),
                 self.config.ligatures,
                 pref(PrefMsg::Ligatures(!self.config.ligatures)),
             )
-            .subtitle(gettext("Join symbol sequences such as -> and !=")),
+            .subtitle(tr!("ligatures-subtitle")),
         ));
         rows.push(font_features_row(state));
         let active_palette = if self.chrome.dark {
@@ -763,24 +750,28 @@ impl App {
             &state.light_palette
         };
         rows.push(font_preview_row(&self.config, desktop_font, active_palette));
-        section(gettext("Font")).rows(rows)
+        section(tr!("font")).rows(rows)
     }
 
     fn cursor_section(&self) -> Section<Message> {
-        let cursor_choices = vec![gettext("Block"), gettext("Beam"), gettext("Underline")];
+        let cursor_choices = vec![
+            tr!("cursor-block"),
+            tr!("cursor-beam"),
+            tr!("cursor-underline"),
+        ];
         let cursor_index = match self.config.cursor_shape {
             CursorShape::Block | CursorShape::HollowBlock => 0,
             CursorShape::Beam => 1,
             CursorShape::Underline => 2,
         };
-        section(gettext("Cursor")).rows([View::from(
+        section(tr!("cursor")).rows([View::from(
             combo_row(
-                gettext("Cursor Shape"),
+                tr!("cursor-shape"),
                 &cursor_choices,
                 cursor_index,
                 |index| pref(PrefMsg::CursorShape(index)),
             )
-            .subtitle(gettext("Default shape before a program changes it")),
+            .subtitle(tr!("cursor-shape-subtitle")),
         )])
     }
 
@@ -797,9 +788,9 @@ impl App {
 
     fn scroll_bars_row(&self) -> View<Message> {
         let bar_choices = vec![
-            gettext("When Scrolling or Hovering"),
-            gettext("Always Visible"),
-            gettext("Hidden"),
+            tr!("scroll-bars-hover"),
+            tr!("scroll-bars-visible"),
+            tr!("scroll-bars-hidden"),
         ];
         let bar_index = match self.config.scroll_bars {
             ScrollBars::Hover => 0,
@@ -807,7 +798,7 @@ impl App {
             ScrollBars::Hidden => 2,
         };
         View::from(combo_row(
-            gettext("Scroll Bars"),
+            tr!("scroll-bars"),
             &bar_choices,
             bar_index,
             |index| pref(PrefMsg::ScrollBars(index)),
@@ -815,47 +806,47 @@ impl App {
     }
 
     fn scrolling_section(&self) -> Section<Message> {
-        section(gettext("Scrolling")).rows([
+        section(tr!("scrolling")).rows([
             View::from(
                 spin_row(
-                    gettext("Scrollback Lines"),
+                    tr!("scrollback-lines"),
                     f64::from(self.config.scrollback_lines),
                     Steps::new(0.0, 1_000_000.0, 1000.0),
                     |value| pref(PrefMsg::ScrollbackLines(value)),
                 )
-                .subtitle(gettext("Lines of history kept per newly opened terminal")),
+                .subtitle(tr!("scrollback-lines-subtitle")),
             ),
             self.scroll_bars_row(),
             pref_switch_row(
-                gettext("Smooth Scrolling"),
-                gettext("Move history by pixel instead of whole lines"),
+                tr!("smooth-scrolling"),
+                tr!("smooth-scrolling-subtitle"),
                 self.config.smooth_scroll,
                 PrefMsg::SmoothScroll,
             ),
             View::from(
                 spin_row(
-                    gettext("Scroll Speed"),
+                    tr!("scroll-speed"),
                     self.config.scroll_speed,
                     Steps::new(0.1, 10.0, 0.1),
                     |value| pref(PrefMsg::ScrollSpeed(value)),
                 )
-                .subtitle(gettext("Multiplier for wheel and touchpad scrolling")),
+                .subtitle(tr!("scroll-speed-subtitle")),
             ),
             pref_switch_row(
-                gettext("Scroll on Keystroke"),
-                gettext("Jump to the bottom when typing"),
+                tr!("scroll-on-keystroke"),
+                tr!("scroll-on-keystroke-subtitle"),
                 self.config.scroll_on_keystroke,
                 PrefMsg::ScrollOnKeystroke,
             ),
             pref_switch_row(
-                gettext("Scroll on Output"),
-                gettext("Jump to the bottom when new output arrives"),
+                tr!("scroll-on-output"),
+                tr!("scroll-on-output-subtitle"),
                 self.config.scroll_on_output,
                 PrefMsg::ScrollOnOutput,
             ),
             pref_switch_row(
-                gettext("Scroll Pane Under Pointer"),
-                gettext("Scroll the hovered pane without changing focus"),
+                tr!("scroll-pane-under-pointer"),
+                tr!("scroll-pane-under-pointer-subtitle"),
                 self.config.scroll_under_pointer,
                 PrefMsg::ScrollUnderPointer,
             ),
@@ -864,45 +855,41 @@ impl App {
 
     fn shell_section(&self, state: &PreferencesState) -> Section<Message> {
         let command_field = entry(&state.custom_command_text)
-            .placeholder(gettext("Default shell (new tabs and panes)"))
+            .placeholder(tr!("custom-command-placeholder"))
             .on_input(|text| pref(PrefMsg::CustomCommand(text)));
-        let mut command_row = entry_row(gettext("Custom Command"), command_field);
+        let mut command_row = entry_row(tr!("custom-command"), command_field);
         if let Some(error) = &state.custom_command_error {
             command_row = command_row.error(error.clone());
         }
-        section(gettext("Shell and Programs"))
-            .description(gettext(
-                "Custom command applies to newly opened tabs and panes.",
-            ))
+        section(tr!("shell-and-programs"))
+            .description(tr!("shell-and-programs-description"))
             .rows([
                 View::from(command_row),
                 View::from(
                     switch_row(
-                        gettext("Audible Bell"),
+                        tr!("audible-bell"),
                         self.config.audible_bell,
                         pref(PrefMsg::AudibleBell(!self.config.audible_bell)),
                     )
-                    .subtitle(gettext("Play a sound when a program rings the bell")),
+                    .subtitle(tr!("audible-bell-subtitle")),
                 ),
                 View::from(
                     switch_row(
-                        gettext("Program Notifications"),
+                        tr!("program-notifications"),
                         self.config.program_notifications,
                         pref(PrefMsg::ProgramNotifications(
                             !self.config.program_notifications,
                         )),
                     )
-                    .subtitle(gettext(
-                        "Allow background tabs to send desktop notifications",
-                    )),
+                    .subtitle(tr!("program-notifications-subtitle")),
                 ),
                 View::from(
                     switch_row(
-                        gettext("Program Clipboard Access"),
+                        tr!("program-clipboard-access"),
                         self.config.program_clipboard,
                         pref(PrefMsg::ProgramClipboard(!self.config.program_clipboard)),
                     )
-                    .subtitle(gettext("Allow programs to copy text to the clipboard")),
+                    .subtitle(tr!("program-clipboard-access-subtitle")),
                 ),
             ])
     }
@@ -918,15 +905,14 @@ impl App {
     }
 
     fn session_click_rows(&self) -> [View<Message>; 2] {
-        let session_click_choices =
-            vec![gettext("Switch to Session"), gettext("Show Session Tabs")];
+        let session_click_choices = vec![tr!("session-click-switch"), tr!("session-click-popup")];
         let session_click_index = match self.config.session_click {
             SessionClick::Switch => 0,
             SessionClick::Popup => 1,
         };
         let list_click_choices = vec![
-            gettext("Add to This Window"),
-            gettext("Replace Current Session"),
+            tr!("session-list-click-add"),
+            tr!("session-list-click-replace"),
         ];
         let list_click_index = match self.config.session_list_click {
             SessionListClick::Add => 0,
@@ -934,13 +920,13 @@ impl App {
         };
         [
             View::from(combo_row(
-                gettext("Session Tab Click"),
+                tr!("session-tab-click"),
                 &session_click_choices,
                 session_click_index,
                 |index| pref(PrefMsg::SessionClick(index)),
             )),
             View::from(combo_row(
-                gettext("Sessions List Click"),
+                tr!("sessions-list-click"),
                 &list_click_choices,
                 list_click_index,
                 |index| pref(PrefMsg::SessionListClick(index)),
@@ -950,29 +936,29 @@ impl App {
 
     fn sessions_behavior_section(&self) -> Section<Message> {
         let [tab_click_row, list_click_row] = self.session_click_rows();
-        section(gettext("Sessions")).rows([
+        section(tr!("sessions")).rows([
             pref_switch_row(
-                gettext("Detach on Window Close"),
-                gettext("Keep programs running in the background when closing a window"),
+                tr!("detach-on-window-close"),
+                tr!("detach-on-window-close-subtitle"),
                 self.config.close_detaches,
                 PrefMsg::CloseDetaches,
             ),
             pref_switch_row(
-                gettext("Detached Sessions Notice"),
-                gettext("Show a toast in new windows when detached sessions exist"),
+                tr!("detached-sessions-notice"),
+                tr!("detached-sessions-notice-subtitle"),
                 self.config.detached_hint,
                 PrefMsg::DetachedHint,
             ),
             tab_click_row,
             list_click_row,
             View::from(switch_row(
-                gettext("Middle-Click Session Tab to Detach"),
+                tr!("middle-click-detach"),
                 self.config.middle_click_detach,
                 pref(PrefMsg::MiddleClickDetach(!self.config.middle_click_detach)),
             )),
             pref_switch_row(
-                gettext("Session Colors"),
-                gettext("Assign each session an accent color on tabs and borders"),
+                tr!("session-colors"),
+                tr!("session-colors-subtitle"),
                 self.config.session_colors,
                 PrefMsg::SessionColors,
             ),
@@ -980,35 +966,31 @@ impl App {
     }
 
     fn panes_section(&self) -> Section<Message> {
-        section(gettext("Panes")).rows([
+        section(tr!("panes")).rows([
             View::from(
                 spin_row(
-                    gettext("Pane Divider Width"),
+                    tr!("pane-divider-width"),
                     f64::from(self.config.pane_line_width),
                     Steps::new(1.0, 12.0, 1.0),
                     |value| pref(PrefMsg::PaneLineWidth(value)),
                 )
-                .subtitle(gettext("Thickness of lines between split panes in pixels")),
+                .subtitle(tr!("pane-divider-width-subtitle")),
             ),
             View::from(
                 switch_row(
-                    gettext("Highlight Focused Pane in Session Color"),
+                    tr!("active-pane-session-color"),
                     self.config.active_pane_color,
                     pref(PrefMsg::ActivePaneColor(!self.config.active_pane_color)),
                 )
-                .subtitle(gettext(
-                    "Off uses high contrast instead of the session color",
-                )),
+                .subtitle(tr!("active-pane-session-color-subtitle")),
             ),
             View::from(
                 switch_row(
-                    gettext("Rounded Control Mode Ring"),
+                    tr!("rounded-control-ring"),
                     self.config.rounded_pane_ring,
                     pref(PrefMsg::RoundedPaneRing(!self.config.rounded_pane_ring)),
                 )
-                .subtitle(gettext(
-                    "Round the corners of the highlight ring in control mode",
-                )),
+                .subtitle(tr!("rounded-control-ring-subtitle")),
             ),
         ])
     }
@@ -1030,25 +1012,21 @@ fn configuration_section() -> Section<Message> {
         || "config.toml".to_owned(),
         |path| path.display().to_string(),
     );
-    section(gettext("Configuration"))
-        .description(gettext(
-            "Changes apply immediately to all open Caret windows. Profiles, custom color schemes, split presets, and key bindings can be edited in the configuration file.",
-        ))
+    section(tr!("configuration"))
+        .description(tr!("configuration-description"))
         .rows([
             View::from(
-                list_row(gettext("Open Configuration File"))
+                list_row(tr!("open-configuration-file"))
                     .subtitle(path_hint)
                     .ellipsize()
                     .suffix(icon("external-link-symbolic", 16.0))
                     .on_press(pref(PrefMsg::OpenConfigFile)),
             ),
             View::from(
-                list_row(gettext("Reset Settings to Defaults"))
-                    .subtitle(gettext(
-                        "Restore all settings above while keeping profiles and shortcuts",
-                    ))
+                list_row(tr!("reset-settings-to-defaults"))
+                    .subtitle(tr!("reset-settings-to-defaults-subtitle"))
                     .suffix(
-                        button(gettext("Reset"))
+                        button(tr!("reset"))
                             .destructive()
                             .small()
                             .on_press(pref(PrefMsg::ResetSettings)),
@@ -1092,7 +1070,7 @@ fn palette_choice_labels(schemes: &[String]) -> Vec<String> {
         .iter()
         .map(|name| {
             if name == palette::OWN {
-                gettext("Caret")
+                tr!("palette-caret")
             } else {
                 name.clone()
             }
@@ -1109,12 +1087,16 @@ fn palette_preview_row(
     light_active: bool,
     dark_active: bool,
 ) -> View<Message> {
-    list_row(gettext("Palette Preview"))
+    list_row(tr!("palette-preview"))
         .in_form()
         .suffix(
             row([
-                palette_chip(&state.light_palette, gettext("Light"), light_active),
-                palette_chip(&state.dark_palette, gettext("Dark"), dark_active),
+                palette_chip(
+                    &state.light_palette,
+                    tr!("color-scheme-light"),
+                    light_active,
+                ),
+                palette_chip(&state.dark_palette, tr!("color-scheme-dark"), dark_active),
             ])
             .spacing(6.0),
         )
@@ -1123,11 +1105,8 @@ fn palette_preview_row(
 
 fn opacity_row(opacity: f32) -> View<Message> {
     let opacity_pct = (opacity * 100.0).round() as u32;
-    list_row(gettext("Background Opacity"))
-        .subtitle(gettext_f(
-            "{percent}%",
-            &[("percent", &opacity_pct.to_string())],
-        ))
+    list_row(tr!("background-opacity"))
+        .subtitle(tr!("opacity-percent", percent = opacity_pct))
         .in_form()
         .suffix(slider(opacity, |value, held| {
             pref(PrefMsg::Opacity(value, held))
@@ -1141,8 +1120,8 @@ fn font_family_choices(
     configured: Option<&str>,
 ) -> (Vec<ComboChoice>, Option<usize>) {
     let default_label = match desktop_family {
-        Some(family) => gettext_f("System Default ({family})", &[("family", family)]),
-        None => gettext("System Default"),
+        Some(family) => tr!("system-default-font", family = family),
+        None => tr!("system-default"),
     };
     let mut choices = Vec::with_capacity(families.len() + 1);
     choices.push(ComboChoice::new(default_label));
@@ -1162,20 +1141,20 @@ fn font_family_choices(
 
 fn font_size_subtitle(custom: Option<f32>, desktop: Option<f32>) -> String {
     match (custom, desktop) {
-        (None, Some(size)) => gettext_f(
-            "Following system default ({size} pt)",
-            &[("size", &config::format_points(size))],
+        (None, Some(size)) => tr!(
+            "following-system-font-size",
+            size = config::format_points(size),
         ),
-        (None, None) => gettext("Following default size in points"),
-        (Some(_), _) => gettext("Custom size in points"),
+        (None, None) => tr!("following-default-font-size"),
+        (Some(_), _) => tr!("custom-font-size"),
     }
 }
 
 fn reset_font_size_row() -> View<Message> {
-    list_row(gettext("Use System Font Size"))
-        .subtitle(gettext("Clear custom font size override"))
+    list_row(tr!("use-system-font-size"))
+        .subtitle(tr!("use-system-font-size-subtitle"))
         .suffix(
-            button(gettext("Reset"))
+            button(tr!("reset"))
                 .flat()
                 .small()
                 .on_press(pref(PrefMsg::ResetFontSize)),
@@ -1185,9 +1164,9 @@ fn reset_font_size_row() -> View<Message> {
 
 fn font_features_row(state: &PreferencesState) -> View<Message> {
     let field = entry(&state.font_features_text)
-        .placeholder(gettext("zero, ss01, calt=0"))
+        .placeholder(tr!("font-features-placeholder"))
         .on_input(|text| pref(PrefMsg::FontFeatures(text)));
-    let mut row = entry_row(gettext("OpenType Features"), field);
+    let mut row = entry_row(tr!("opentype-features"), field);
     if let Some(error) = &state.font_features_error {
         row = row.error(error.clone());
     }
@@ -1247,7 +1226,7 @@ fn font_preview_row(
     .background(rgb_color(palette.background))
     .border(1.0, Paint::Foreground(0.15))
     .radius(8.0);
-    list_row(gettext("Preview")).in_form().suffix(sample).into()
+    list_row(tr!("preview")).in_form().suffix(sample).into()
 }
 
 fn preview_font(config: &Config, desktop_font: Option<&str>) -> Font {

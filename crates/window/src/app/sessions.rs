@@ -2,13 +2,13 @@
 //! shows the session's last tab or lists its tabs, and the keys between sessions.
 
 use caret_protocol::{Question, Request, SessionId, TerminalId};
-use gettextrs::gettext;
 
 use super::confirm::format_tab_pane_counts;
 use super::menus::{Choice, Item, Menu, destructive_item, item, protect_tab_item};
 use super::view::{SessionLabel, TabKey, TabLabel};
 use super::{App, Asked};
 use crate::config::{Config, SessionClick};
+use crate::tr;
 
 /// The colours sessions take by their number, unless the user gave one another.
 pub const COLORS: [u32; 9] = [
@@ -29,15 +29,15 @@ pub const ACCENT: u32 = COLORS[0];
 /// Localized name of the session colour at `index`, for tooltips and assistive tech.
 pub fn color_name(index: usize) -> String {
     match index % COLORS.len() {
-        0 => gettext("Blue"),
-        1 => gettext("Teal"),
-        2 => gettext("Green"),
-        3 => gettext("Yellow"),
-        4 => gettext("Orange"),
-        5 => gettext("Red"),
-        6 => gettext("Pink"),
-        7 => gettext("Purple"),
-        _ => gettext("Slate"),
+        0 => tr!("color-blue"),
+        1 => tr!("color-teal"),
+        2 => tr!("color-green"),
+        3 => tr!("color-yellow"),
+        4 => tr!("color-orange"),
+        5 => tr!("color-red"),
+        6 => tr!("color-pink"),
+        7 => tr!("color-purple"),
+        _ => tr!("color-slate"),
     }
 }
 
@@ -108,7 +108,7 @@ impl App {
                     format!(
                         "{} · {shown} ({counts} · {})",
                         self.session_label(session),
-                        gettext("Protected")
+                        tr!("protected")
                     )
                 } else {
                     format!("{} · {shown} ({counts})", self.session_label(session))
@@ -271,15 +271,15 @@ impl App {
 
     /// `session`'s tabs, then actions for its active tab and for the session itself.
     fn popup_sections(&self, session: SessionId) -> Vec<Vec<(Item, Choice)>> {
-        let mut tab_actions = vec![item(&gettext("New Tab"), Choice::NewTabIn(session), true)];
+        let mut tab_actions = vec![item(&tr!("new-tab"), Choice::NewTabIn(session), true)];
         if let Some(key) = self.session_tab(session).map(|index| self.tabs[index].key) {
             let active_protected = self
                 .tab_of(key)
                 .is_some_and(|index| self.tabs[index].protected);
-            tab_actions.push(item(&gettext("Rename Tab"), Choice::RenameTab(key), true));
+            tab_actions.push(item(&tr!("rename-tab"), Choice::RenameTab(key), true));
             tab_actions.push(protect_tab_item(key, active_protected));
             tab_actions.push(destructive_item(
-                &gettext("Close Tab"),
+                &tr!("close-tab"),
                 Choice::CloseTab(key),
                 !active_protected,
             ));
@@ -289,19 +289,11 @@ impl App {
             self.popup_tab_items(session),
             tab_actions,
             vec![
-                item(
-                    &gettext("Rename Session"),
-                    Choice::RenameSession(session),
-                    true,
-                ),
-                item(
-                    &gettext("Detach Session"),
-                    Choice::DetachSession(session),
-                    true,
-                ),
+                item(&tr!("rename-session"), Choice::RenameSession(session), true),
+                item(&tr!("detach-session"), Choice::DetachSession(session), true),
             ],
             vec![destructive_item(
-                &gettext("Close Session"),
+                &tr!("close-session"),
                 Choice::CloseSession(session),
                 !session_protected,
             )],

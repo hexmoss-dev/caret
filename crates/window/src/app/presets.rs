@@ -7,16 +7,15 @@ use std::path::{Path, PathBuf};
 
 use caret_protocol::layout::{Node, Plan};
 use caret_protocol::{Answer, Bytes, Command, Question, TerminalId};
-use gettextrs::gettext;
 
 use super::confirm::Dialog;
 use super::menus::{Choice, Item, item};
 use super::{App, Asked};
 use crate::config;
-use crate::i18n::gettext_f;
 use crate::panes::Placed;
 use crate::presets::{self, Preset, Shape};
 use crate::shortcuts::Action;
+use crate::tr;
 
 /// Since this version of the protocol, a server lays out a tab in one step.
 const ARRANGING: u16 = 4;
@@ -58,9 +57,9 @@ impl App {
             .collect();
         let save = self
             .tab_is_split()
-            .then(|| item(&gettext("Save Layout as Preset"), Choice::SavePreset, true));
+            .then(|| item(&tr!("save-layout-as-preset"), Choice::SavePreset, true));
         let sections = vec![presets, save.into_iter().collect()];
-        let mut item = item(&gettext("Presets"), Choice::Title, true);
+        let mut item = item(&tr!("presets"), Choice::Title, true);
         item.0.submenu = Some(sections);
         Some(item)
     }
@@ -78,7 +77,7 @@ impl App {
             return;
         };
         if self.server.version < ARRANGING {
-            self.toast(gettext("Presets need a newer terminal server"));
+            self.toast(tr!("presets-need-newer-server"));
             return;
         }
         let Some(terminal) = self.terminal() else {
@@ -119,9 +118,9 @@ impl App {
             self.server.version >= ARRANGING,
         ) else {
             let message = if self.server.version < ARRANGING {
-                gettext("Presets need a newer terminal server")
+                tr!("presets-need-newer-server")
             } else {
-                gettext_f("There is no preset “{name}”", &[("name", name)])
+                tr!("preset-not-found", name = name)
             };
             self.toast(message);
             self.open_tab(first);
@@ -212,23 +211,20 @@ impl App {
     /// Says what is wrong with the first preset that cannot be used; the log has them all.
     pub(super) fn tell_wrong_presets(&mut self) {
         if let Some((name, why)) = self.config.wrong_presets.first().cloned() {
-            self.toast(gettext_f(
-                "Preset “{name}” cannot be used: {why}",
-                &[("name", &name), ("why", &why)],
-            ));
+            self.toast(tr!("preset-unusable", name = &name, why = &why));
         }
     }
 
     /// Asks for a name to save the tab's layout under.
     pub(super) fn ask_preset_name(&mut self) {
         let mut dialog = Dialog::asking(
-            &gettext("Save Layout as Preset"),
-            &gettext("Each pane keeps its directory and the program running in it."),
-            [&gettext("Cancel"), &gettext("Save")],
+            &tr!("save-layout-as-preset"),
+            &tr!("save-preset-body"),
+            [&tr!("cancel"), &tr!("save")],
             "",
         );
-        dialog.field_label = gettext("Name");
-        dialog.placeholder = gettext("dev");
+        dialog.field_label = tr!("name");
+        dialog.placeholder = tr!("preset-name-placeholder");
         dialog.require_field = true;
         self.confirm(dialog, super::confirm::Confirm::SavePreset);
     }
@@ -249,12 +245,10 @@ impl App {
             return None;
         }
         if !config::valid_preset_name(name) {
-            return Some(gettext(
-                "A preset name cannot start with a dot or contain a slash",
-            ));
+            return Some(tr!("preset-name-invalid"));
         }
         self.preset_name_in_use(name)
-            .then(|| gettext_f("There is already a preset “{name}”", &[("name", name)]))
+            .then(|| tr!("preset-already-exists", name = name))
     }
 
     /// Asks what the panes of the tab shown run, to save them under `name`.
@@ -263,16 +257,11 @@ impl App {
             return;
         }
         if !config::valid_preset_name(&name) {
-            self.toast(gettext(
-                "A preset’s name cannot start with a dot or hold a slash",
-            ));
+            self.toast(tr!("preset-name-invalid-toast"));
             return;
         }
         if self.preset_name_in_use(&name) {
-            self.toast(gettext_f(
-                "There is already a preset “{name}”",
-                &[("name", &name)],
-            ));
+            self.toast(tr!("preset-already-exists", name = &name));
             return;
         }
         let Some(tab) = self.tabs.get(self.selected) else {
@@ -334,9 +323,9 @@ impl App {
             &saving.directories,
         );
         let message = if config::add_preset(&saving.name, &layout, &panes) {
-            gettext_f("Saved preset “{name}”", &[("name", &saving.name)])
+            tr!("preset-saved", name = &saving.name)
         } else {
-            gettext("Could not write the preset")
+            tr!("preset-write-failed")
         };
         self.toast(message);
     }
