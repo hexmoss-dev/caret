@@ -79,6 +79,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.2" date="2026-12-14">
+      <description>
+        <p>Caret updates to the Meridian 0.3.0 toolkit, loop, and localization crates for compatibility with Meridian 0.3 sessions and updated window controls.</p>
+        <p xml:lang="uk">Caret оновлюється до пакунків Meridian 0.3.0 для інтерфейсу, циклу подій і локалізації для сумісності із сеансами Meridian 0.3 та оновленими елементами вікон.</p>
+        <p xml:lang="ru">Caret обновляется до пакетов Meridian 0.3.0 для интерфейса, цикла событий и локализации для совместимости с сеансами Meridian 0.3 и обновлёнными элементами окон.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-13">
       <description>
         <p>Caret moves to the meridian-de/caret repository under the io.github.meridian_de.caret application ID and builds against meridian-toolkit 0.2.1.</p>
