@@ -21,14 +21,14 @@ clap_complete_nushell = "4.6"
 # Already in the build through hashbrown. The glyph of each cell drawn is looked up by it.
 foldhash = "0.2"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
-harfrust = "0.15"
+harfrust = "0.16"
 libc.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
 meridian-toolkit.workspace = true
 rustix = { version = "1", features = ["event", "fs", "termios"] }
 shlex = "2"
-skrifa = { version = "0.49", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 swash = "0.2"
 thiserror.workspace = true
 toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
