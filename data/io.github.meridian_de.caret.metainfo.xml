@@ -79,6 +79,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.3" date="2026-12-16">
+      <description>
+        <p>Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.4.0 and uses toolkit menu headings for session menus.</p>
+        <p xml:lang="uk">Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.4.0 і використовує заголовки меню тулкіта для меню сеансів.</p>
+        <p xml:lang="ru">Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.4.0 и использует заголовки меню тулкита для меню сеансов.</p>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-14">
       <description>
         <p>Caret updates to the Meridian 0.3.0 toolkit, loop, and localization crates for compatibility with Meridian 0.3 sessions and updated window controls.</p>
