@@ -263,7 +263,7 @@ impl App {
         self.chrome.menu = Some(Menu {
             sections,
             at,
-            heading: Some((self.session_label(session), self.session_color(session))),
+            heading: Some(self.session_label(session)),
         });
         self.popup = Some(session);
         self.changed();

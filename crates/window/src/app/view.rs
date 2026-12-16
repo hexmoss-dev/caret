@@ -989,12 +989,16 @@ fn diagram(rects: &[[f32; 4]]) -> View<Message> {
 }
 
 fn menu_view(menu: &Menu) -> View<Message> {
-    let sections = menu_items(&menu.sections);
-    let shown = match &menu.heading {
-        Some((heading, color)) => headed_menu(menu_header(heading, *color), sections),
-        None => meridian_toolkit::menu(sections),
-    };
-    menu_at(menu.at, true, shown, Message::MenuClosed)
+    let mut sections = menu_items(&menu.sections);
+    if let Some(heading) = &menu.heading {
+        sections.insert(0, vec![MenuItem::heading(heading.clone())]);
+    }
+    menu_at(
+        menu.at,
+        true,
+        meridian_toolkit::menu(sections),
+        Message::MenuClosed,
+    )
 }
 
 fn dialog_view(dialog: &Dialog) -> View<Message> {
@@ -1676,7 +1680,6 @@ fn session_row_more_button(
 ) -> View<Message> {
     let session = entry.session;
     let menu_title = entry.title.clone();
-    let menu_color = entry.color;
     let menu_placement = entry.placement;
     let protected = entry.protected_tabs > 0;
     let more_tip = tr!("more-actions-for-session", session = &entry.title);
@@ -1689,7 +1692,6 @@ fn session_row_more_button(
                 session_row_overflow_menu(
                     session,
                     &menu_title,
-                    menu_color,
                     menu_placement,
                     list_click,
                     include_row_actions,
@@ -1702,24 +1704,9 @@ fn session_row_more_button(
         .into()
 }
 
-fn menu_header(title: &str, color: Option<u32>) -> View<Message> {
-    let mut head: Vec<View<Message>> = Vec::new();
-    if let Some(color) = color {
-        head.push(session_color_dot(color));
-    }
-    head.push(
-        label(title.to_owned())
-            .font(Font::HEADING)
-            .ellipsize()
-            .into(),
-    );
-    row(head).spacing(8.0).margin(Insets::xy(12.0, 6.0)).into()
-}
-
 fn session_row_overflow_menu(
     session: SessionId,
     title: &str,
-    color: Option<u32>,
     placement: SessionPlacement,
     list_click: SessionListClick,
     include_row_actions: bool,
@@ -1743,7 +1730,7 @@ fn session_row_overflow_menu(
         tr!("open-in-new-window"),
         Message::Chose(Box::new(Choice::SessionWindow(session))),
     ));
-    let mut sections = vec![open_actions];
+    let mut sections = vec![vec![MenuItem::heading(title)], open_actions];
     if include_row_actions {
         let mut manage = vec![MenuItem::new(
             tr!("rename"),
@@ -1777,5 +1764,5 @@ fn session_row_overflow_menu(
             .destructive(),
         ]);
     }
-    headed_menu(menu_header(title, color), sections)
+    meridian_toolkit::menu(sections)
 }

@@ -98,8 +98,8 @@ pub struct Menu {
     pub sections: Vec<Vec<(Item, Choice)>>,
     /// The point it opens at, in logical pixels from the window's corner.
     pub at: (f32, f32),
-    /// A line over the items saying what they are, and a colour beside it.
-    pub heading: Option<(String, Option<u32>)>,
+    /// A line over the items saying what they are.
+    pub heading: Option<String>,
 }
 
 /// An item labelled `label` doing `choice`, shown dimmed and doing nothing unless
