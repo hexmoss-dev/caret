@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "caret"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ash",
  "blocking",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "caret-protocol"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "libc",
  "thiserror",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "caret-server"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "caret-protocol",
  "caret-term",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "caret-term"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
