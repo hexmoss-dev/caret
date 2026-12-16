@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.4.3
+Version:        0.4.4
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,11 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Wed Dec 16 2026 sachesi <xsachesi@pm.me> - 0.4.4-1
+- Build with meridian-toolkit, meridian-loop, and meridian-i18n 0.5.0
+- Bump skrifa to 0.50 and harfrust to 0.16
+- Emit line-table debuginfo and remove RPM build parallelism cap
+
 * Wed Dec 16 2026 sachesi <xsachesi@pm.me> - 0.4.3-1
 - Build with meridian-toolkit, meridian-loop, and meridian-i18n 0.4.0
 
