@@ -1,4 +1,6 @@
 %global app_id io.github.meridian_de.caret
+# Line-table debuginfo preserves -debuginfo/-debugsource packages with half the link memory.
+%global rustflags_debuginfo 1
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
@@ -58,10 +60,6 @@ find vendor -type f \( -name '*.rs' -o -name '*.c' -o -name '*.h' \) -perm /111 
 chmod 00755 docs
 
 %build
-# Limit concurrent thin-LTO debuginfo=2 rustc links to fit builder memory.
-# Export RPM_BUILD_NCPUS explicitly because RPM 6 expands %%{_smp_mflags} to it.
-%constrain_build -m 8192
-export RPM_BUILD_NCPUS="%{_smp_build_ncpus}"
 %{cargo_build} --workspace
 
 %cargo_license_summary
