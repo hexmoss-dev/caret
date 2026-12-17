@@ -79,6 +79,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.5" date="2026-12-17">
+      <description>
+        <p>Session color picker swatches render as continuous squircles across corner tiers, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.6.0.</p>
+        <p xml:lang="uk">Зразки кольорів у виборі кольору сеансу відображаються як неперервні суперквадрати на всіх рівнях заокруглення, а Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.6.0.</p>
+        <p xml:lang="ru">Образцы цветов в выборе цвета сеанса отображаются как непрерывные суперквадраты на всех уровнях скругления, а Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.6.0.</p>
+      </description>
+    </release>
     <release version="0.4.4" date="2026-12-16">
       <description>
         <p>Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.5.0, together with skrifa 0.50 and harfrust 0.16 for text shaping and color glyph rendering.</p>
