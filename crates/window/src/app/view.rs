@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 
 use caret_protocol::{SessionId, TerminalId};
 use meridian_toolkit::prelude::*;
-use meridian_toolkit::style::{Choices, Color, Scheme, Style};
+use meridian_toolkit::style::{Choices, Color, Scheme, Style, control_radius};
 use meridian_toolkit::{about_dialog, paint, shortcuts_dialog};
 
 use super::confirm::{Appearance, Dialog};
@@ -1085,7 +1085,7 @@ fn dialog_swatches_section(swatches: &[u32], picked_index: Option<usize>) -> Vie
             .min_size(32.0, 32.0)
             .max_width(32.0)
             .max_height(32.0)
-            .radius(16.0)
+            .radius(control_radius(32.0))
             .background(rgba(color))
             .border(1.0, Paint::Foreground(0.15))
             .press_scale()
