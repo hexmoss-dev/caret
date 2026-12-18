@@ -155,9 +155,10 @@ pub enum Message {
     Changed,
     /// Where the terminals' frame is laid out on the window, in logical pixels.
     Placed(f32, f32, f32, f32),
-    /// The window's logical size, compositor state, or active output changed.
+    /// The window's logical size, display scale, compositor state, or active output changed.
     Geometry(Box<WindowGeometry>),
     /// Display scale factor changed.
+    #[cfg(test)]
     Scale(f32),
     /// Session accent (`0xRRGGBB`) or surface tint strength changed.
     Surface(u32, f32),
@@ -316,15 +317,16 @@ impl App {
     }
 
     pub(super) fn update_changed(&mut self, message: Message) -> bool {
-        let skip_if_unchanged = matches!(
-            message,
+        let skip_if_unchanged = match &message {
             Message::DropOver
-                | Message::Pasted(None)
-                | Message::Placed(..)
-                | Message::Geometry(_)
-                | Message::Scale(_)
-                | Message::Focused(_)
-        );
+            | Message::Pasted(None)
+            | Message::Placed(..)
+            | Message::Geometry(_)
+            | Message::Focused(_) => true,
+            #[cfg(test)]
+            Message::Scale(_) => true,
+            _ => false,
+        };
         let preedit_moved = matches!(message, Message::Placed(..)) && self.preedit.is_some();
         let rebuilds = !skip_if_unchanged || preedit_moved;
         self.dispatch_message(message, rebuilds);
@@ -349,6 +351,7 @@ impl App {
             Message::Changed | Message::DropOver | Message::Pasted(None) => {}
             Message::Placed(x, y, width, height) => self.placed_at((x, y), (width, height)),
             Message::Geometry(geometry) => self.geometry_changed(&geometry),
+            #[cfg(test)]
             Message::Scale(scale) => self.scale_changed(scale),
             Message::Surface(accent, tint) => self.surface_changed(accent, tint),
             Message::Scheme(dark) => self.scheme_changed(dark),
@@ -565,13 +568,8 @@ impl App {
         }
     }
 
-    /// Syncs display scale and session scheme from `cx` once per change.
+    /// Syncs session scheme from `cx` once per change.
     fn follow_style(&self, cx: &Context) {
-        let scale = cx.scale();
-        if self.scale_told.get() != Some(scale) {
-            self.scale_told.set(Some(scale));
-            self.ui.send(Message::Scale(scale));
-        }
         #[cfg(test)]
         self.drawn_scheme.set(Some(cx.style().scheme));
         if self.config.color_scheme == crate::config::ColorScheme::System {

@@ -140,7 +140,6 @@ impl Harness {
                     cursor: CursorHandle::new(Cursor::Text),
                     access: AccessHandle::new(),
                     change_sent: false,
-                    scale_told: Cell::new(None),
                     surface_told: Cell::new(None),
                     scheme_told: Cell::new(None),
                     drawn_scheme: Cell::new(None),
@@ -2730,4 +2729,35 @@ fn narrow_sessions_dialog_collapses_row_actions_into_overflow_menu() {
     assert!(h.driver.shows("Close"));
     h.driver.press("Rename");
     assert!(h.driver.shows("Rename Session"));
+}
+
+#[test]
+fn display_scale_updates_via_window_geometry_and_set_scale() {
+    use meridian_toolkit::WindowGeometry;
+
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    h.driver.resize(360.0, 640.0);
+    let _ = h.take_frames();
+
+    h.driver.set_scale(1.5);
+    assert!((h.with_app(|app| app.scale) - 1.5).abs() <= f32::EPSILON);
+    let frames = h.take_frames();
+    let (_, target) = frames.last().expect("scaled frame drawn");
+    assert_eq!(target.width, (360.0_f64 * 1.5).round() as u32);
+    let cell_15 = h.with_app(|app| app.fonts.cell());
+
+    h.driver.send(view::Message::Geometry(Box::new(
+        WindowGeometry::new(360.0, 640.0).scale(2.0),
+    )));
+    assert!((h.with_app(|app| app.scale) - 2.0).abs() <= f32::EPSILON);
+    let cell_20 = h.with_app(|app| app.fonts.cell());
+    assert!(cell_20.width >= cell_15.width && cell_20.height >= cell_15.height);
+
+    for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        h.driver.send(view::Message::Geometry(Box::new(
+            WindowGeometry::new(360.0, 640.0).scale(invalid),
+        )));
+    }
+    assert!((h.with_app(|app| app.scale) - 2.0).abs() <= f32::EPSILON);
 }

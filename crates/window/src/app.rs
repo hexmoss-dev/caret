@@ -341,8 +341,6 @@ pub(crate) struct App {
     access: AccessHandle,
     /// The views were asked to be made again, and have not been since.
     change_sent: bool,
-    /// The display scale last sent from view description.
-    scale_told: Cell<Option<f32>>,
     /// The session accent and surface tint last sent from `Window::choices`.
     surface_told: Cell<Option<(u32, u32)>>,
     /// The session dark/light scheme last sent from view description while following system.
@@ -575,7 +573,6 @@ impl App {
                 cursor: CursorHandle::new(Cursor::Text),
                 access: AccessHandle::new(),
                 change_sent: false,
-                scale_told: Cell::new(None),
                 surface_told: Cell::new(None),
                 scheme_told: Cell::new(None),
                 #[cfg(test)]
@@ -1490,7 +1487,8 @@ impl App {
     }
 
     /// Takes how the compositor shows the window: active, maximized, full screen,
-    /// suspended, and its logical size, kept for the next window while it floats.
+    /// suspended, its logical size (kept for the next window while it floats),
+    /// and its display scale factor.
     pub(super) fn geometry_changed(&mut self, geometry: &WindowGeometry) {
         let state = geometry.state;
         let floating = !state.maximized && !state.fullscreen;
@@ -1514,6 +1512,9 @@ impl App {
         if state.suspended != self.suspended {
             self.suspended = state.suspended;
             self.restart_blink();
+        }
+        if geometry.scale.is_finite() && geometry.scale > 0.0 {
+            self.scale_changed(geometry.scale);
         }
     }
 
