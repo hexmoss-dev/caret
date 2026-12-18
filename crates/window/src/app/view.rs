@@ -507,29 +507,20 @@ impl App {
     fn protected_toolbar_button() -> Button<Message> {
         icon_button("changes-prevent-symbolic", tr!("unprotect-tab"))
             .focusable(false)
-            .toggled(true)
-            .background(paint::ACCENT_SOFT)
-            .foreground(paint::ACCENT)
+            .active(true)
             .on_press(Message::Act(Action::ProtectTab))
     }
 
     fn find_toolbar_button(&self) -> Button<Message> {
         let search_open = self.chrome.search.is_some();
-        let button = icon_button("system-search-symbolic", tr!("find"))
+        icon_button("system-search-symbolic", tr!("find"))
             .focusable(false)
-            .toggled(search_open)
+            .active(search_open)
             .on_press(if search_open {
                 Message::CloseSearch
             } else {
                 Message::Act(Action::Find)
-            });
-        if search_open {
-            button
-                .background(paint::ACCENT_SOFT)
-                .foreground(paint::ACCENT)
-        } else {
-            button
-        }
+            })
     }
 
     fn overlays(&self, cx: &Context) -> Vec<View<Message>> {
