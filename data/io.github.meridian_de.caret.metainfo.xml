@@ -79,6 +79,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.6" date="2026-12-18">
+      <description>
+        <p>Active toolbar toggle buttons use soft accent styling and report toggled accessibility state, display scale reads directly from window geometry, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.6.1.</p>
+        <p xml:lang="uk">Активні кнопки-перемикачі панелі інструментів використовують м'яке акцентне підсвічування та стан перемикача доступності, масштаб екрана зчитується безпосередньо з геометрії вікна, а Caret збирається з meridian-toolkit, meridian-loop і meridian-i18n 0.6.1.</p>
+        <p xml:lang="ru">Активные кнопки-переключатели панели инструментов используют мягкую акцентную подсветку и состояние переключателя доступности, масштаб экрана считывается напрямую из геометрии окна, а Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.6.1.</p>
+      </description>
+    </release>
     <release version="0.4.5" date="2026-12-17">
       <description>
         <p>Session color picker swatches render as continuous squircles across corner tiers, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.6.0.</p>
