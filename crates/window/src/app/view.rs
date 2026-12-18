@@ -437,6 +437,7 @@ impl App {
             .on_press(Message::Act(Action::NewTab))
             .on_secondary_press(Message::NewTabMenu);
         let mut page = Page::new(content)
+            .key("terminal")
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
             .leading(self.sessions_toolbar_button())
             .leading(new_tab_button);
