@@ -62,7 +62,7 @@ screen (F11, or Full Screen in the main menu). The context menu then has what th
 bar had: a new window, the title bar again, full screen, closing the window and the main
 menu.
 
-A program can ask to be told when Caret's colours go from dark to light or back (mode 2031),
+A program can ask to be told when Caret's colors go from dark to light or back (mode 2031),
 so that it follows the theme while it runs. The text client passes on the same news from the
 terminal it runs in, where that terminal gives it.
 
@@ -94,7 +94,7 @@ Ctrl+Shift+E splits the pane with a new one to its right, Ctrl+Shift+O with one 
 and the terminal's menu has both. Alt and the arrows go to the pane that way, a click
 goes to the one clicked, and dragging the gap between two panes moves it. Dragging from
 where two gaps meet moves both at once. The lines along the pane the keys go to are drawn
-in the session's colour, or in strong contrast with `active-pane-color` off. Ctrl+Shift+W closes the pane, and the tab with its last one.
+in the session's color, or in strong contrast with `active-pane-color` off. Ctrl+Shift+W closes the pane, and the tab with its last one.
 
 Presets in the terminal's menu lays out a tab by a layout from the settings, with its
 programs and directories, as described under [split presets](settings.md#split-presets).
@@ -136,7 +136,7 @@ or name shows it: in a Caret window when run in one, or else in the terminal it 
 drawn with escape sequences, where control mode's D detaches back to the shell. A bar under
 the panes there names the session and its tabs and the key for control mode, whose own keys
 it then lists, on more lines when they do not fit. On a
-Linux console it uses the console's sixteen colours, so a colour between them shows as
+Linux console it uses the console's sixteen colors, so a color between them shows as
 the nearest one. With no name, it takes the only detached session, if there is just one.
 
 The rest of what the list does has a command too, for scripts and for a shell over ssh:
@@ -170,7 +170,7 @@ on the shown session's tab, lists its tabs, with New Tab, Rename, Detach and Clo
 session's tabs from the keys, and typing goes to the tab whose title starts with what is
 typed. Ctrl+Page Up and Page Down and Alt and a number act on the shown session's tabs,
 and Ctrl+Shift+Page Up and Page Down and Ctrl+Alt and a number on the sessions. Each
-session has a colour of its own on its tab unless `session-colors` is off. The wheel over
+session has a color of its own on its tab unless `session-colors` is off. The wheel over
 the strip goes through the shown session's tabs.
 
 ## Selecting, copying and pasting

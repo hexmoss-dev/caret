@@ -48,10 +48,10 @@ is deleted, and a new window has the defaults.
 
 An empty `font` follows the desktop's monospace font, read from the settings portal
 (`monospace-font-name` in `org.gnome.desktop.interface`). A family that is not installed
-gives way to the first of Adwaita Mono, Source Code Pro, DejaVu Sans Mono, Noto Sans
-Mono, Liberation Mono and Cascadia Mono that is, or else to any monospaced font. Caret
-finds fonts in the usual font folders itself, so fontconfig's aliases and rules do not
-apply to it.
+falls back through common installed monospace families (such as Source Code Pro, DejaVu
+Sans Mono, Noto Sans Mono, Liberation Mono, and Cascadia Mono), or else to any monospaced
+font. Caret finds fonts in the usual font folders itself, so fontconfig's aliases and
+rules do not apply to it.
 
 `font-features` turns features of the font on and off, written as in CSS: `zero, ss01`
 for a slashed zero and the first stylistic set, `calt=0` to turn one off. Which features
@@ -60,7 +60,7 @@ font draws joined, such as `->` and `!=`, are drawn that way; letters are never 
 and neither is the symbol under a block cursor.
 
 `color-scheme` follows the desktop's light or dark style with `"system"`. Each style
-takes its colours from its scheme: `"caret"` follows the desktop's window surface, text
+takes its colors from its scheme: `"caret"` follows the desktop's window surface, text
 and accent selection, and another name is a file in `~/.config/caret/schemes`, `"mine"`
 for `schemes/mine.toml`:
 
@@ -81,7 +81,7 @@ window leave its programs running, to attach to again with `caret --attach`. The
 sessions, described under [sessions](usage.md#sessions). `rounded-pane-ring` rounds the corners of the ring control
 mode draws around the focused pane. `pane-line-width` is how thick the lines between panes
 are in a window. `active-pane-color` off has the lines along the focused pane, and that ring,
-stand out by contrast instead of taking the session's colour.
+stand out by contrast instead of taking the session's color.
 
 `server-side-decorations` and `tab-previews`, settings of earlier versions, are still read
 and change nothing: the window always draws its own frame, and a session's list of tabs
@@ -93,7 +93,7 @@ A profile is a table of settings of its own, used by the windows opened with it,
 the main menu or with `caret --profile NAME`:
 
     [profiles.work]
-    font = "Adwaita Mono 13"
+    font = "Source Code Pro 13"
     custom-command = "ssh work"
 
 ## Split presets
