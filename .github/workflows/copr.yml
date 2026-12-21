@@ -4,6 +4,9 @@ name: Copr
 # published (ci.yml calls this). Run by hand, it builds the given tag again.
 on:
   workflow_call:
+    secrets:
+      COPR_WEBHOOK:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
