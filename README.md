@@ -33,4 +33,6 @@ On Fedora, from [Copr](https://copr.fedorainfracloud.org/coprs/sachesi/meridian/
 - [Settings](docs/settings.md)
 - [Contributing](CONTRIBUTING.md) and [reporting a vulnerability](SECURITY.md)
 
+The interface is available in English, Russian, and Ukrainian.
+
 Caret is free software under the GNU General Public License, version 3 or later; see [LICENSE](LICENSE).
