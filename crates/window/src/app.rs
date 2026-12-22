@@ -345,6 +345,10 @@ pub(crate) struct App {
     surface_told: Cell<Option<(u32, u32)>>,
     /// The session dark/light scheme last sent from view description while following system.
     scheme_told: Cell<Option<bool>>,
+    /// Current floating toolbar height in logical pixels, tracked from style density and corners.
+    toolbar_height: f32,
+    /// The toolbar height bits last sent from `follow_style`.
+    toolbar_height_told: Cell<Option<u32>>,
     #[cfg(test)]
     /// The style scheme last received in `body(cx)`, for verifying live toolkit restyling.
     pub(super) drawn_scheme: Cell<Option<meridian_toolkit::style::Scheme>>,
@@ -434,9 +438,12 @@ pub(super) fn about_info() -> About {
 /// at a scale of one, under the toolbar.
 fn fitting(fonts: &Fonts, (columns, lines): (u32, u32)) -> (u32, u32) {
     let cell = fonts.cell();
+    let toolbar =
+        meridian_toolkit::toolbar_height(meridian_toolkit::style::Choices::default().corner_scale)
+            .round() as u32;
     (
         columns * cell.width.unsigned_abs() + 2 * PADDING,
-        lines * cell.height.unsigned_abs() + 2 * PADDING + meridian_toolkit::TOOLBAR as u32,
+        lines * cell.height.unsigned_abs() + 2 * PADDING + toolbar,
     )
 }
 
@@ -574,6 +581,8 @@ impl App {
                 change_sent: false,
                 surface_told: Cell::new(None),
                 scheme_told: Cell::new(None),
+                toolbar_height: meridian_toolkit::toolbar_height(defaults.corner_scale),
+                toolbar_height_told: Cell::new(None),
                 #[cfg(test)]
                 drawn_scheme: Cell::new(None),
                 tab_revealed: Cell::new(None),
@@ -804,8 +813,8 @@ fn pane_jobs(
             Some(PaneJob {
                 terminal: pane.terminal.0,
                 columns,
-                lines: grid.lines + 1,
-                drawn: grid.lines + usize::from(pane.below),
+                lines: grid.above + grid.lines + 1,
+                drawn: grid.above + grid.lines + usize::from(pane.below),
                 area: pane.area,
                 moving: pane.moving,
                 rows,
@@ -1262,6 +1271,7 @@ impl App {
     /// Applies settings changed while the window is open; the others are read when used.
     fn reconfigure(&mut self, config: Config) {
         let before = self.style();
+        let was_header = self.chrome.header_bar;
         let old = std::mem::replace(&mut self.config, config);
         self.chrome.header_bar = self.config.title_bar;
         self.shortcuts = Shortcuts::new(
@@ -1269,6 +1279,11 @@ impl App {
             self.config.presets.iter().map(|preset| preset.shortcut),
         );
         self.restyle(&before);
+        if self.chrome.header_bar != was_header {
+            self.fit();
+            self.dirty = true;
+            self.draw();
+        }
         self.sync_preferences_from_config();
         if old.wrong_presets != self.config.wrong_presets {
             self.tell_wrong_presets();
@@ -1439,23 +1454,77 @@ impl App {
         }
     }
 
+    /// Whether the floating toolbar is currently shown.
+    pub(super) fn toolbar_visible(&self) -> bool {
+        self.chrome.header_bar && !self.chrome.fullscreen
+    }
+
+    /// Logical pixels reserved at the top of the window for the floating toolbar.
+    pub(super) fn top_inset(&self) -> u32 {
+        if self.toolbar_visible() {
+            self.toolbar_height.round().max(0.0) as u32
+        } else {
+            0
+        }
+    }
+
+    /// Scrollback rows needed above viewport row 0 to fill behind the floating toolbar.
+    pub(super) fn above_rows(&self) -> usize {
+        const MAX_ABOVE: usize = 16;
+        let inset = self.top_inset();
+        if inset == 0 {
+            return 0;
+        }
+        let pixels = self.device(inset + PADDING);
+        let cell = self.fonts.cell().height.max(1).unsigned_abs();
+        (pixels.div_ceil(cell) as usize + 1).min(MAX_ABOVE)
+    }
+
+    /// Whether any top-row pane currently has scrollback rows flowing behind the toolbar.
+    pub(super) fn has_output_under_toolbar(&self) -> bool {
+        if !self.toolbar_visible() {
+            return false;
+        }
+        let Some(area) = self.area() else {
+            return false;
+        };
+        self.placed().panes.iter().any(|&(terminal, rect)| {
+            rect.y == area.y
+                && self.grid_of(terminal).is_some_and(|grid| {
+                    !grid.mode.contains(caret_protocol::Mode::ALT_SCREEN)
+                        && grid.history > grid.offset
+                })
+        })
+    }
+
+    pub(super) fn sync_scrolled_past_top(&mut self) {
+        let past_top = self.has_output_under_toolbar();
+        if self.chrome.scrolled_past_top != past_top {
+            self.chrome.scrolled_past_top = past_top;
+            self.changed();
+        }
+    }
+
+    pub(super) fn toolbar_height_changed(&mut self, height: f32) {
+        if !height.is_finite() || height <= 0.0 || self.toolbar_height.to_bits() == height.to_bits()
+        {
+            return;
+        }
+        self.toolbar_height = height;
+        self.fit();
+        if self.chrome.search.is_some() {
+            self.changed();
+        }
+        self.dirty = true;
+        self.draw();
+    }
+
     /// Fits the panes to the window, telling the server of those whose size changes.
-    fn fit(&mut self) {
-        let Some((width, height)) = self.size else {
+    pub(super) fn fit(&mut self) {
+        let Some(area) = self.area() else {
             return;
         };
-        let cell = self.fonts.cell();
-        let padding = self.device(PADDING);
-        let fit = |pixels: u32, cell: i32| {
-            let cells = pixels.saturating_sub(2 * padding) / cell.max(1).unsigned_abs();
-            u16::try_from(cells.max(1)).unwrap_or(u16::MAX)
-        };
-        let size = Size {
-            columns: fit(self.device(width), cell.width),
-            lines: fit(self.device(height), cell.height),
-            cell_width: u16::try_from(cell.width).unwrap_or(u16::MAX),
-            cell_height: u16::try_from(cell.height).unwrap_or(u16::MAX),
-        };
+        let size = self.size_of(area);
         for index in 0..self.tabs.len() {
             self.resize_panes(index);
         }
@@ -1463,6 +1532,7 @@ impl App {
             self.grid_size = Some(size);
             self.open_first_tab();
         }
+        self.sync_scrolled_past_top();
     }
 
     /// Device pixels to the logical one.
@@ -1498,8 +1568,14 @@ impl App {
             ));
         }
         if (self.chrome.maximized, self.chrome.fullscreen) != (state.maximized, state.fullscreen) {
+            let was_fullscreen = self.chrome.fullscreen;
             self.chrome.maximized = state.maximized;
             self.chrome.fullscreen = state.fullscreen;
+            if self.chrome.fullscreen != was_fullscreen {
+                self.fit();
+                self.dirty = true;
+                self.draw();
+            }
             self.changed();
         }
         if state.active != self.chrome.active {
@@ -1590,7 +1666,7 @@ impl App {
                 } else {
                     (
                         i32::from(cursor.point.column),
-                        i32::from(cursor.point.line),
+                        grid.above as i32 + i32::from(cursor.point.line),
                         shape,
                     )
                 }
@@ -1783,6 +1859,8 @@ impl App {
     /// Each pane shown and what it is drawn with, in a surface `size` big.
     fn shown_panes(&self, placed: &Placed, size: (u32, u32)) -> Vec<ShownPane> {
         let focused = self.terminal();
+        let area_y = self.area().map(|area| area.y);
+        let cell_height = self.fonts.cell().height;
         let mut shown = Vec::new();
         for &(terminal, rect) in &placed.panes {
             let grid = match self.tabs.get(self.selected) {
@@ -1794,17 +1872,24 @@ impl App {
             };
             let is_focused = focused == Some(terminal);
             let shift = self.glide_shift(terminal);
+            let origin_y = rect.y - shift - (grid.above as i32) * cell_height;
+            let under_top = Some(rect.y) == area_y && grid.above > 0;
+            let (area_offset_y, area_extent_h) = if under_top {
+                (0, (rect.y + rect.height).max(0) as u32)
+            } else {
+                (rect.y.max(0), rect.height.max(0) as u32)
+            };
             shown.push(ShownPane {
                 terminal,
-                constants: self.constants(grid, (rect.x, rect.y - shift), is_focused, size),
+                constants: self.constants(grid, (rect.x, origin_y), is_focused, size),
                 area: ash::vk::Rect2D {
                     offset: ash::vk::Offset2D {
                         x: rect.x.max(0),
-                        y: rect.y.max(0),
+                        y: area_offset_y,
                     },
                     extent: ash::vk::Extent2D {
                         width: rect.width.max(0) as u32,
-                        height: rect.height.max(0) as u32,
+                        height: area_extent_h,
                     },
                 },
                 below: shift > 0,
@@ -1876,10 +1961,19 @@ impl App {
         } else {
             0x0000_0026
         };
+        let top_area = self.area();
+        let top_inset = self.top_inset();
         let mut lines: Vec<Quad> = placed
             .dividers
             .iter()
-            .map(|divider| line(divider.vertical, divider.gap, thickness, color))
+            .map(|divider| {
+                let mut gap = divider.gap;
+                if divider.vertical && top_inset > 0 && top_area.is_some_and(|a| gap.y == a.y) {
+                    gap.height += gap.y;
+                    gap.y = 0;
+                }
+                line(divider.vertical, gap, thickness, color)
+            })
             .collect();
         if !self.control
             && let Some(rect) = self.terminal().and_then(|terminal| placed.rect(terminal))

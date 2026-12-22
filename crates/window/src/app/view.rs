@@ -113,6 +113,8 @@ pub struct Chrome {
     pub fullscreen: bool,
     /// The toolbar is shown; hidden, the window keeps its other parts.
     pub header_bar: bool,
+    /// A top-row pane has scrollback flowing behind the floating toolbar.
+    pub scrolled_past_top: bool,
     /// Full window title for `xdg_toplevel::set_title` and screen readers.
     pub title: String,
     /// Single-tab toolbar title pill (omitted before any tab opens).
@@ -164,6 +166,8 @@ pub enum Message {
     Surface(u32, f32),
     /// Session dark/light scheme changed.
     Scheme(bool),
+    /// Live floating toolbar height changed with density or corner scale.
+    ToolbarHeight(f32),
     Act(Action),
     Chose(Box<Choice>),
     MenuClosed,
@@ -322,6 +326,7 @@ impl App {
             | Message::Pasted(None)
             | Message::Placed(..)
             | Message::Geometry(_)
+            | Message::ToolbarHeight(_)
             | Message::Focused(_) => true,
             #[cfg(test)]
             Message::Scale(_) => true,
@@ -355,6 +360,7 @@ impl App {
             Message::Scale(scale) => self.scale_changed(scale),
             Message::Surface(accent, tint) => self.surface_changed(accent, tint),
             Message::Scheme(dark) => self.scheme_changed(dark),
+            Message::ToolbarHeight(height) => self.toolbar_height_changed(height),
             Message::Act(action) => self.act_and_focus(action),
             Message::Chose(choice) => self.choose(*choice),
             Message::MenuClosed => self.close_menu(),
@@ -428,15 +434,20 @@ impl App {
 
     fn main_page(&self, cx: &Context) -> Page<Message> {
         let search = self.chrome.search.as_ref().map(find_bar);
-        let content = column(vec![
-            search_bar(search.is_some(), search.unwrap_or_else(empty)),
-            self.terminal_view(),
-        ]);
+        let find_overlay = search_bar(search.is_some(), search.unwrap_or_else(empty))
+            .align(Align::Fill, Align::Start)
+            .margin(Insets {
+                top: self.top_inset() as f32,
+                ..Insets::default()
+            })
+            .key("find-overlay");
+        let content = overlay![self.terminal_view().expand(), find_overlay].expand();
         let new_tab_button = icon_button("list-add-symbolic", tr!("new-tab"))
             .focusable(false)
             .on_press(Message::Act(Action::NewTab))
             .on_secondary_press(Message::NewTabMenu);
         let mut page = Page::new(content)
+            .under_toolbar()
             .key("terminal")
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
             .leading(self.sessions_toolbar_button())
@@ -464,7 +475,10 @@ impl App {
 
     fn multi_tab_middle(&self, cx: &Context) -> View<Message> {
         let width = cx.size().map_or(0, |(width, _)| width.round() as u32);
-        if cx.size().is_some_and(|(w, _)| w < NARROW_TABS_WIDTH) {
+        if cx
+            .size()
+            .is_some_and(|(w, _)| w < narrow_tabs_width(cx.style().corner_scale))
+        {
             self.tab_revealed.set(None);
             return self.narrow_tab_switcher();
         }
@@ -569,10 +583,18 @@ impl App {
         }
     }
 
-    /// Syncs session scheme from `cx` once per change.
+    /// Syncs session scheme and live toolbar height from `cx` once per change.
     fn follow_style(&self, cx: &Context) {
         #[cfg(test)]
         self.drawn_scheme.set(Some(cx.style().scheme));
+        let toolbar_height = meridian_toolkit::toolbar_height(cx.style().corner_scale);
+        let height_bits = toolbar_height.to_bits();
+        if self.toolbar_height_told.get() != Some(height_bits) {
+            self.toolbar_height_told.set(Some(height_bits));
+            if height_bits != self.toolbar_height.to_bits() {
+                self.ui.send(Message::ToolbarHeight(toolbar_height));
+            }
+        }
         if self.config.color_scheme == crate::config::ColorScheme::System {
             let session_dark = cx.style().scheme == Scheme::Dark;
             if self.scheme_told.get() != Some(session_dark) {
@@ -740,12 +762,13 @@ impl App {
                 .align(Align::Center, Align::Center)
                 .into(),
         ]);
+        let metrics = meridian_toolkit::density_metrics();
         let face = overlay([row(parts)
             .spacing(6.0)
             .align(Align::Center, Align::Center)
             .margin(Insets::xy(10.0, 0.0))])
-        .min_height(28.0)
-        .radius_within(9.0, 3.0)
+        .min_height(metrics.small_button)
+        .radius_within(metrics.capsule_radius, 3.0)
         .hover_background(Paint::Foreground(0.06))
         .pressed_background(Paint::Foreground(0.12))
         .color_transition(Spring::QUICK)
@@ -761,12 +784,22 @@ impl App {
         .on_wheel(|_, dy| Message::TabWheel(dy))
         .on_middle_press(Message::CloseTab(selected))
         .on_secondary_press(move |x, y| Message::TabMenu(selected, x, y));
-        pill(face, Insets::all(3.0))
+        pill(face, Insets::all(3.0)).key("narrow-tab-switcher")
     }
 }
 
-/// Logical window width below which two 120 px tab pills cannot fit beside toolbar controls.
-const NARROW_TABS_WIDTH: f32 = 460.0;
+/// Logical window width below which two minimum-width tab pills cannot fit beside
+/// Caret's toolbar controls at the active density and corner scale.
+pub(super) fn narrow_tabs_width(corner_scale: f32) -> f32 {
+    const TWO_TABS: f32 = 2.0 * 120.0 + 6.0;
+    const WINDOW_CONTROLS: f32 = 60.0 + 13.0;
+    const GAPS: f32 = 8.0 * 4.0;
+    let metrics = meridian_toolkit::density_metrics();
+    let edge_insets = meridian_toolkit::toolbar_height(corner_scale) - metrics.capsule_height;
+    let leading = 2.0 * metrics.small_button + 9.0;
+    let trailing = 2.0 * metrics.capsule_height + WINDOW_CONTROLS;
+    leading + trailing + edge_insets + GAPS + TWO_TABS
+}
 
 fn narrow_tab_menu(tabs: &[TabLabel], selected: usize, grouped: bool) -> View<Message> {
     let items: Vec<MenuItem<Message>> = tabs
@@ -1130,7 +1163,9 @@ pub(super) fn session_row_matches(row: &SessionRow, query: &str) -> bool {
 
 impl App {
     fn sessions_dialog(&self, sheet: &SessionsSheet, cx: &Context) -> View<Message> {
-        let narrow = cx.size().is_some_and(|(w, _)| w < NARROW_TABS_WIDTH);
+        let narrow = cx
+            .size()
+            .is_some_and(|(w, _)| w < narrow_tabs_width(cx.style().corner_scale));
         let side_margin = if narrow { 16.0 } else { 24.0 };
         let search_visible = !sheet.selecting && !sheet.rows.is_empty() && sheet.search_open;
         let filtering = search_visible && !sheet.filter.trim().is_empty();

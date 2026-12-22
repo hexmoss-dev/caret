@@ -30,8 +30,9 @@ pub const OLDEST: u16 = 1;
 /// Version 2 adds split panes; version 4 lays a tab out in one step; version 5 lets a client
 /// ask which session a terminal is in, and have every client let a session go; version 6
 /// sends the row under a view scrolled up, as the line after the screen's last; version 7
-/// adds close protection on tabs.
-pub const NEWEST: u16 = 7;
+/// adds close protection on tabs; version 8 lets a client ask for scrollback rows above the
+/// view, sent after the row under it.
+pub const NEWEST: u16 = 8;
 
 /// The largest message either side reads; a frame of a huge screen is a few megabytes.
 pub const LONGEST: usize = 64 << 20;
@@ -248,5 +249,23 @@ mod tests {
         let length = (LONGEST as u32 + 1).to_le_bytes();
         let error = receive::<Request>(&mut length.as_slice()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn above_request_round_trips_and_v7_clients_negotiate_v7() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || welcome(&mut server).unwrap());
+        assert_eq!(greet(&mut client, 7).unwrap(), 7);
+        assert_eq!(server.join().unwrap(), Some(7));
+
+        let request = Request::Above {
+            terminal: TerminalId(9),
+            rows: 5,
+        };
+        let mut buffer = Vec::new();
+        send(&mut buffer, &request).unwrap();
+        let mut input = buffer.as_slice();
+        assert_eq!(receive::<Request>(&mut input).unwrap(), Some(request));
+        assert_eq!(receive::<Request>(&mut input).unwrap(), None);
     }
 }

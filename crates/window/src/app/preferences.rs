@@ -213,8 +213,14 @@ impl App {
                 ..Config::default()
             }
         };
+        let was_header = self.chrome.header_bar;
         self.chrome.header_bar = self.config.title_bar;
         self.restyle(&before);
+        if self.chrome.header_bar != was_header {
+            self.fit();
+            self.dirty = true;
+            self.draw();
+        }
         self.sync_preferences_from_config();
         self.toast(tr!("settings-reset-done"));
     }
@@ -596,8 +602,14 @@ impl App {
 
     pub(super) fn set_title_bar(&mut self, on: bool) {
         self.config.title_bar = on;
+        let changed = self.chrome.header_bar != on;
         self.chrome.header_bar = on;
         self.persist_setting("title-bar", on);
+        if changed {
+            self.fit();
+            self.dirty = true;
+            self.draw();
+        }
         self.changed();
     }
 

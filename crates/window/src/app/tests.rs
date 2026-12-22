@@ -39,116 +39,129 @@ struct Harness {
     sent: mpsc::Receiver<Vec<u8>>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "constructs full headless App test harness"
+)]
+fn build_window(
+    config: Config,
+    writer: mpsc::Sender<Vec<u8>>,
+    version: u16,
+    ui: meridian_toolkit::Sender<view::Message>,
+) -> Window {
+    let desktop = Desktop::default();
+    let fonts = Fonts::new(
+        fonts::installed(),
+        &config.font_for(desktop.monospace.as_deref()),
+        1.0,
+    )
+    .expect("monospace font installed");
+    let defaults = Choices::default();
+    let palette = palette(&config, &desktop, defaults.accent, defaults.surface_tint);
+    let shortcuts = Shortcuts::new(
+        &config.keys,
+        config.presets.iter().map(|preset| preset.shortcut),
+    );
+    let server = Connection::from_channels(writer, version);
+    let app = Rc::new_cyclic(|me| {
+        RefCell::new(App {
+            backend: Backend::Headless(HeadlessBackend::default()),
+            me: me.clone(),
+            ui,
+            sources: Vec::new(),
+            server,
+            asked: HashMap::new(),
+            sessions: Vec::new(),
+            session_names: HashMap::new(),
+            session_colors: HashMap::new(),
+            session_counts: HashMap::new(),
+            protected_tabs: BTreeSet::new(),
+            last_tabs: HashMap::new(),
+            popup: None,
+            arriving: None,
+            tabs: Vec::new(),
+            selected: 0,
+            opened: None,
+            opened_pane: None,
+            moved_pane: None,
+            control: false,
+            closing_tabs: Vec::new(),
+            first: None,
+            first_preset: None,
+            saving: None,
+            profile: None,
+            searches: 0,
+            confirming: None,
+            return_to_sessions: false,
+            return_to_preferences: None,
+            commands: 0,
+            closing: None,
+            fonts,
+            zoom: 0,
+            shortcuts,
+            atlas: Atlas::default(),
+            grid: Grid::empty(palette.background),
+            palette,
+            chrome: Chrome {
+                title: crate::tr!("terminal"),
+                header_bar: config.title_bar,
+                dark: config.dark(desktop.dark),
+                ..Chrome::default()
+            },
+            config,
+            desktop,
+            size: None,
+            placed: (0.0, 0.0),
+            floating_size: None,
+            scale: 1.0,
+            grid_size: None,
+            notifier: None,
+            modifiers: Modifiers::default(),
+            blink: super::blink::Blink::default(),
+            pointer: super::pointer::Pointer::default(),
+            touch: super::touch::Touch::default(),
+            focused: true,
+            suspended: false,
+            accent: super::pack_rgb(defaults.accent),
+            session_accent: defaults.accent,
+            surface_tint: defaults.surface_tint,
+            tint_pending: None,
+            dirty: true,
+            glide_rest: None,
+            rows_due: None,
+            dark_due: None,
+            dark_timer: None,
+            rows_holds: 0,
+            waiting: false,
+            sent_glyphs: (0, 0),
+            render_renewed: None,
+            told: super::screen_reader::Told::default(),
+            ime: ImeHandle::new(),
+            ime_cell: None,
+            preedit: None,
+            cursor: CursorHandle::new(Cursor::Text),
+            access: AccessHandle::new(),
+            change_sent: false,
+            surface_told: Cell::new(None),
+            scheme_told: Cell::new(None),
+            toolbar_height: meridian_toolkit::toolbar_height(defaults.corner_scale),
+            toolbar_height_told: Cell::new(None),
+            drawn_scheme: Cell::new(None),
+            tab_revealed: Cell::new(None),
+            tab_drag: None,
+        })
+    });
+    Window { app }
+}
+
 impl Harness {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "constructs full headless App test harness"
-    )]
     fn new(config: Config) -> Self {
+        Self::with_version(config, NEWEST)
+    }
+
+    fn with_version(config: Config, version: u16) -> Self {
         let (writer, sent) = mpsc::channel();
-        let driver = AppDriver::new(move |ui| {
-            let desktop = Desktop::default();
-            let fonts = Fonts::new(
-                fonts::installed(),
-                &config.font_for(desktop.monospace.as_deref()),
-                1.0,
-            )
-            .expect("monospace font installed");
-            let defaults = Choices::default();
-            let palette = palette(&config, &desktop, defaults.accent, defaults.surface_tint);
-            let shortcuts = Shortcuts::new(
-                &config.keys,
-                config.presets.iter().map(|preset| preset.shortcut),
-            );
-            let server = Connection::from_channels(writer, NEWEST);
-            let app = Rc::new_cyclic(|me| {
-                RefCell::new(App {
-                    backend: Backend::Headless(HeadlessBackend::default()),
-                    me: me.clone(),
-                    ui,
-                    sources: Vec::new(),
-                    server,
-                    asked: HashMap::new(),
-                    sessions: Vec::new(),
-                    session_names: HashMap::new(),
-                    session_colors: HashMap::new(),
-                    session_counts: HashMap::new(),
-                    protected_tabs: BTreeSet::new(),
-                    last_tabs: HashMap::new(),
-                    popup: None,
-                    arriving: None,
-                    tabs: Vec::new(),
-                    selected: 0,
-                    opened: None,
-                    opened_pane: None,
-                    moved_pane: None,
-                    control: false,
-                    closing_tabs: Vec::new(),
-                    first: None,
-                    first_preset: None,
-                    saving: None,
-                    profile: None,
-                    searches: 0,
-                    confirming: None,
-                    return_to_sessions: false,
-                    return_to_preferences: None,
-                    commands: 0,
-                    closing: None,
-                    fonts,
-                    zoom: 0,
-                    shortcuts,
-                    atlas: Atlas::default(),
-                    grid: Grid::empty(palette.background),
-                    palette,
-                    chrome: Chrome {
-                        title: crate::tr!("terminal"),
-                        header_bar: config.title_bar,
-                        dark: config.dark(desktop.dark),
-                        ..Chrome::default()
-                    },
-                    config,
-                    desktop,
-                    size: None,
-                    placed: (0.0, 0.0),
-                    floating_size: None,
-                    scale: 1.0,
-                    grid_size: None,
-                    notifier: None,
-                    modifiers: Modifiers::default(),
-                    blink: super::blink::Blink::default(),
-                    pointer: super::pointer::Pointer::default(),
-                    touch: super::touch::Touch::default(),
-                    focused: true,
-                    suspended: false,
-                    accent: super::pack_rgb(defaults.accent),
-                    session_accent: defaults.accent,
-                    surface_tint: defaults.surface_tint,
-                    tint_pending: None,
-                    dirty: true,
-                    glide_rest: None,
-                    rows_due: None,
-                    dark_due: None,
-                    dark_timer: None,
-                    rows_holds: 0,
-                    waiting: false,
-                    sent_glyphs: (0, 0),
-                    render_renewed: None,
-                    told: super::screen_reader::Told::default(),
-                    ime: ImeHandle::new(),
-                    ime_cell: None,
-                    preedit: None,
-                    cursor: CursorHandle::new(Cursor::Text),
-                    access: AccessHandle::new(),
-                    change_sent: false,
-                    surface_told: Cell::new(None),
-                    scheme_told: Cell::new(None),
-                    drawn_scheme: Cell::new(None),
-                    tab_revealed: Cell::new(None),
-                    tab_drag: None,
-                })
-            });
-            Window { app }
-        });
+        let driver = AppDriver::new(move |ui| build_window(config, writer, version, ui));
         Self { driver, sent }
     }
 
@@ -2760,4 +2773,336 @@ fn display_scale_updates_via_window_geometry_and_set_scale() {
         )));
     }
     assert!((h.with_app(|app| app.scale) - 2.0).abs() <= f32::EPSILON);
+}
+
+#[test]
+fn under_toolbar_places_terminal_at_origin_and_find_never_resizes_pty() {
+    let mut h = Harness::new(Config::default());
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    h.driver.resize(800.0, 600.0);
+    let _ = h.drain_requests();
+
+    assert_eq!(
+        h.with_app(|app| app.placed),
+        (0.0, 0.0),
+        "under_toolbar must place terminal surface at (0, 0)"
+    );
+    let toolbar_h =
+        meridian_toolkit::toolbar_height(Choices::default().corner_scale).round() as i32;
+    let area = h.with_app(App::area).expect("pane area");
+    assert_eq!(
+        area.y,
+        toolbar_h + super::PADDING as i32,
+        "pane area.y must clear live toolbar height plus padding"
+    );
+
+    let before_lines = h.with_app(|app| app.grid_size).expect("grid size").lines;
+    let before_bgs: Vec<_> = h
+        .driver
+        .drawn_backgrounds()
+        .into_iter()
+        .map(|bg| bg.rect)
+        .collect();
+    h.driver.send(view::Message::Act(Action::Find));
+    assert!(
+        !h.drain_requests()
+            .iter()
+            .any(|req| matches!(req, Request::Resize { .. })),
+        "opening floating Find overlay must not send Request::Resize"
+    );
+    let find_rect = h
+        .driver
+        .drawn_backgrounds()
+        .into_iter()
+        .map(|bg| bg.rect)
+        .find(|rect| rect.width > 300.0 && !before_bgs.contains(rect))
+        .expect("Find bar glass surface drawn");
+    assert!(
+        find_rect.y >= toolbar_h as f32 - 0.5,
+        "Find overlay y={} must sit below floating toolbar ({toolbar_h})",
+        find_rect.y
+    );
+
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    let hidden_find_rect = h
+        .driver
+        .drawn_backgrounds()
+        .into_iter()
+        .map(|bg| bg.rect)
+        .find(|rect| {
+            rect.width > 300.0
+                && rect.height < 100.0
+                && (rect.height - find_rect.height).abs() < 2.0
+        })
+        .expect("Find bar drawn with hidden toolbar");
+    assert!(
+        hidden_find_rect.y < toolbar_h as f32,
+        "Find overlay y={} should shift to top when toolbar is hidden",
+        hidden_find_rect.y
+    );
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    let _ = h.drain_requests();
+
+    h.driver.send(view::Message::CloseSearch);
+    assert!(
+        !h.drain_requests()
+            .iter()
+            .any(|req| matches!(req, Request::Resize { .. })),
+        "closing floating Find overlay must not send Request::Resize"
+    );
+    assert_eq!(
+        h.with_app(|app| app.grid_size).expect("grid size").lines,
+        before_lines
+    );
+}
+
+#[test]
+fn header_bar_fullscreen_and_toolbar_height_changes_refit_and_update_rows_above() {
+    let mut h = Harness::new(Config::default());
+    h.driver.resize(800.0, 600.0);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    let visible_lines = h.with_app(|app| app.grid_size).expect("grid size").lines;
+    let visible_above = h.with_app(App::above_rows);
+    assert!(visible_above > 0);
+    assert_eq!(h.with_app(|app| app.grid.above), visible_above);
+
+    // Hiding the title bar drops top_inset to 0, grows grid lines, and clears rows_above.
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    let hidden_reqs = h.drain_requests();
+    assert_eq!(h.with_app(App::top_inset), 0);
+    let hidden_lines = h.with_app(|app| app.grid_size).expect("grid size").lines;
+    assert!(hidden_lines > visible_lines);
+    assert_eq!(h.with_app(|app| app.grid.above), 0);
+    assert!(hidden_reqs.contains(&Request::Above {
+        terminal: TerminalId(1),
+        rows: 0,
+    }));
+
+    // Restoring title bar and entering fullscreen also collapses top_inset and grows lines.
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    let _ = h.drain_requests();
+    assert_eq!(
+        h.with_app(|app| app.grid_size).expect("grid size").lines,
+        visible_lines
+    );
+    h.driver
+        .set_window_state(ToolkitWindowState::default().active(true).fullscreen(true));
+    let fs_reqs = h.drain_requests();
+    assert_eq!(h.with_app(App::top_inset), 0);
+    assert_eq!(
+        h.with_app(|app| app.grid_size).expect("grid size").lines,
+        hidden_lines
+    );
+    assert!(fs_reqs.contains(&Request::Above {
+        terminal: TerminalId(1),
+        rows: 0,
+    }));
+
+    // Exiting fullscreen and changing toolbar height reactively updates top_inset and area.y.
+    h.driver
+        .set_window_state(ToolkitWindowState::default().active(true).fullscreen(false));
+    h.driver.send(view::Message::ToolbarHeight(58.0));
+    assert_eq!(h.with_app(App::top_inset), 58);
+    assert_eq!(
+        h.with_app(App::area).expect("area").y,
+        58 + super::PADDING as i32
+    );
+}
+
+#[test]
+fn scrolled_past_top_tracks_top_row_scrollback_alt_screen_and_splits() {
+    let mut h = Harness::new(Config::default());
+    h.driver.resize(800.0, 600.0);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["prompt"], Some((0, 6)), 0, 0, Mode::empty()),
+    });
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["prompt"], Some((0, 6)), 5, 0, Mode::empty()),
+    });
+    assert!(h.with_app(|app| app.chrome.scrolled_past_top));
+
+    // At the top of history (offset == history), no rows remain above line 0.
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["oldest"], None, 5, 5, Mode::empty()),
+    });
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+
+    // Alternate screen never shows main scrollback under the toolbar.
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["vim"], Some((0, 0)), 5, 0, Mode::ALT_SCREEN),
+    });
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+
+    // Horizontal split: bottom pane scrollback does not trigger top-row scrolled_past_top
+    // and requests 0 rows_above, while top pane requests above_rows().
+    let hsplit = Node::Split {
+        vertical: false,
+        share: caret_protocol::layout::WHOLE / 2,
+        first: Box::new(Node::Pane {
+            terminal: TerminalId(1),
+        }),
+        second: Box::new(Node::Pane {
+            terminal: TerminalId(2),
+        }),
+    };
+    let _ = h.drain_requests();
+    h.deliver(Message::Layout {
+        session: SessionId(1),
+        tab: TerminalId(1),
+        root: hsplit,
+    });
+    let reqs = h.drain_requests();
+    assert!(reqs.contains(&Request::Above {
+        terminal: TerminalId(2),
+        rows: 0,
+    }));
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["top"], Some((0, 3)), 0, 0, Mode::empty()),
+    });
+    h.deliver(Message::Frame {
+        terminal: TerminalId(2),
+        frame: wire_frame(&["bottom"], Some((0, 6)), 10, 0, Mode::empty()),
+    });
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+
+    // Vertical split: top-touching vertical divider extends to y = 0 behind the glass toolbar.
+    let vsplit = Node::Split {
+        vertical: true,
+        share: caret_protocol::layout::WHOLE / 2,
+        first: Box::new(Node::Pane {
+            terminal: TerminalId(1),
+        }),
+        second: Box::new(Node::Pane {
+            terminal: TerminalId(2),
+        }),
+    };
+    let _ = h.take_frames();
+    h.deliver(Message::Layout {
+        session: SessionId(1),
+        tab: TerminalId(1),
+        root: vsplit,
+    });
+    let frames = h.take_frames();
+    let (job, _) = frames.last().expect("vertical split frame");
+    assert!(
+        job.quads
+            .iter()
+            .any(|quad| quad.y == 0.0 && quad.height > 100.0),
+        "top-touching vertical split divider must extend to y = 0 behind the toolbar"
+    );
+    let top_pane = job.panes.first().expect("top pane job");
+    assert_eq!(top_pane.area.offset.y, 0);
+    assert!(top_pane.constants.origin_y < h.with_app(App::area).unwrap().y);
+}
+
+#[test]
+fn keyed_menu_at_clears_toolbar_when_visible_and_collapses_when_hidden() {
+    let mut h = Harness::new(Config::default());
+    h.driver.resize(800.0, 600.0);
+    let top_inset = h.with_app(App::top_inset) as f32;
+    assert!(top_inset > 0.0);
+    assert!((h.with_app(App::keyed_menu_at).1 - (top_inset + 8.0)).abs() < 0.5);
+
+    h.driver.send(view::Message::Act(Action::TitleBar));
+    assert_eq!(h.with_app(App::top_inset), 0);
+    assert!((h.with_app(App::keyed_menu_at).1 - 8.0).abs() < 0.5);
+}
+
+#[test]
+fn narrow_tab_switcher_scales_with_density_tiers() {
+    use meridian_toolkit::Density;
+
+    struct DensityWindow {
+        density: Density,
+        inner: Window,
+    }
+
+    impl ToolkitApp for DensityWindow {
+        type Message = view::Message;
+
+        fn choices(&self, session: Choices) -> Choices {
+            Choices {
+                density: self.density,
+                ..self.inner.choices(session)
+            }
+        }
+
+        fn update(&mut self, message: view::Message) {
+            self.inner.update(message);
+        }
+
+        fn body(&self, cx: &meridian_toolkit::Context) -> meridian_toolkit::Body<view::Message> {
+            self.inner.body(cx)
+        }
+    }
+
+    for density in [Density::Compact, Density::Default, Density::Comfortable] {
+        let expected_h = density.metrics().capsule_height;
+        let (writer, _sent) = mpsc::channel();
+        let mut driver = AppDriver::with_size(360.0, 480.0, move |ui| DensityWindow {
+            density,
+            inner: build_window(Config::default(), writer, NEWEST, ui),
+        });
+        driver.with(|w| {
+            w.inner
+                .app
+                .borrow_mut()
+                .received(Received::Message(Message::Attached {
+                    session: SessionId(1),
+                    tabs: vec![
+                        WireTab {
+                            terminal: TerminalId(1),
+                            title: "one".to_owned(),
+                            name: None,
+                        },
+                        WireTab {
+                            terminal: TerminalId(2),
+                            title: "two".to_owned(),
+                            name: None,
+                        },
+                    ],
+                }));
+        });
+        driver.settle();
+        let pill = driver
+            .drawn_background_of_key("narrow-tab-switcher")
+            .expect("narrow tab switcher drawn")
+            .rect;
+        assert!(
+            (pill.height - expected_h).abs() < 0.5,
+            "density={density:?}: narrow tab switcher height {} must match capsule_height {expected_h}",
+            pill.height
+        );
+        // At 485 px, Comfortable density collapses to the switcher instead of clipping two tabs.
+        if density == Density::Comfortable {
+            driver.resize(485.0, 480.0);
+            assert!(
+                driver.shows("one (2)"),
+                "Comfortable density at 485 px should use narrow tab switcher"
+            );
+        }
+    }
+
+    // Older v7 servers receive no Request::Above and leave grid.above at 0.
+    let mut legacy = Harness::with_version(Config::default(), 7);
+    legacy.driver.resize(800.0, 600.0);
+    legacy.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+    assert_eq!(legacy.with_app(|app| app.grid.above), 0);
+    legacy.driver.send(view::Message::Act(Action::TitleBar));
+    assert!(
+        !legacy
+            .drain_requests()
+            .iter()
+            .any(|req| matches!(req, Request::Above { .. })),
+        "v7 server must not be sent Request::Above"
+    );
 }

@@ -10,9 +10,13 @@ use caret_term::grid::Text;
 use caret_term::palette::{CURSOR, Palette};
 use caret_term::style::{Color, Flags, Underline};
 use caret_term::term::{CursorShape as Shape, MouseEncoding, MouseMode};
-use caret_term::view::{Link, Place, View};
+use caret_term::view::{Link, Place, Shown, View};
 
 use crate::palette;
+
+/// Most scrollback rows above the view a client may request: covers a tall toolbar
+/// at any display scale without letting a client force oversized frame buffers.
+pub const MAX_ABOVE: usize = 16;
 
 /// What a view shows, for a client that was last sent [`Sent`]: for every line its row, or
 /// none where the client has that already.
@@ -122,8 +126,10 @@ pub fn capture(
     });
 
     // What a row's cells are made from beside the row itself.
+    let above = if sent.row_below { sent.rows_above } else { 0 };
+    let held = lines + usize::from(sent.row_below) + above;
     let same_look = sent.columns == columns as u16
-        && sent.rows.len() == lines + usize::from(sent.row_below)
+        && sent.rows.len() == held
         && link.is_none()
         && !sent.linked
         && sent.palette.as_ref() == Some(palette);
@@ -132,99 +138,130 @@ pub fn capture(
     } else {
         view.shown(term)
     };
-    let held = lines + usize::from(sent.row_below);
     let mut rows = Vec::with_capacity(held);
     let mut stamps = Vec::with_capacity(held);
     for (line, shown) in shown_rows.iter().enumerate() {
-        let row = &shown.row;
-        let stamp = row.stamp();
+        let stamp = shown.row.stamp();
         stamps.push(stamp);
         if same_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
             rows.push(None);
             continue;
         }
-        let mut cells = Vec::new();
-        for (column, cell) in row.cells.iter().enumerate() {
-            let style = cell.style;
-            let flags = style.flags;
-            let text = match row.text(column) {
-                _ if flags.intersects(Flags::SPACER | Flags::HIDDEN) => None,
-                Text::Char(' ' | '\0') => None,
-                Text::Char(c) => Some(GlyphText::Char(c)),
-                Text::Cluster(text) => Some(GlyphText::Cluster(text.into())),
-            };
-            let mut lines_drawn = match flags.underline() {
-                Underline::None => CellFlags::empty(),
-                Underline::Single => CellFlags::UNDERLINE,
-                Underline::Double => CellFlags::DOUBLE_UNDERLINE,
-                Underline::Curly => CellFlags::UNDERCURL,
-                Underline::Dotted => CellFlags::DOTTED_UNDERLINE,
-                Underline::Dashed => CellFlags::DASHED_UNDERLINE,
-            };
-            let place = Place {
-                line: shown.place.line,
-                cell: shown.place.cell + column,
-            };
-            if lines_drawn == CellFlags::empty()
-                && link.is_some_and(|link| link.span.covers(place, style.link))
-            {
-                lines_drawn = CellFlags::UNDERLINE;
-            }
-            if flags.contains(Flags::STRIKEOUT) {
-                lines_drawn.insert(CellFlags::STRIKEOUT);
-            }
-
-            let mut fg = palette::rgb(palette.resolve(style.fg, false));
-            let mut bg = palette::rgb(palette.resolve(style.bg, true));
-            if flags.contains(Flags::DIM) {
-                fg = palette::dim(fg, background);
-            }
-            if flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            let underline = if style.underline == Color::DEFAULT {
-                fg
-            } else {
-                palette::rgb(palette.resolve(style.underline, false))
-            };
-            if text.is_none() && bg == background && lines_drawn == CellFlags::empty() {
-                continue;
-            }
-            let mut weight = 0;
-            if flags.contains(Flags::BOLD) {
-                weight |= BOLD;
-            }
-            if flags.contains(Flags::ITALIC) {
-                weight |= ITALIC;
-            }
-            cells.push(Cell {
-                column: column as u16,
-                glyph: text.map(|text| Glyph {
-                    text,
-                    style: weight,
-                    wide: flags.contains(Flags::WIDE),
-                }),
-                fg,
-                bg,
-                underline,
-                flags: lines_drawn,
-            });
-        }
-        rows.push(Some(Row {
-            line: line as u16,
-            cells,
-        }));
+        rows.push(Some(encode_row(line, shown, palette, background, link)));
     }
     // At the bottom there is no row below: the client keeps what it has of that place, which
     // the zero stamp has compared again when a row comes back there.
-    rows.resize(held, None);
-    stamps.resize(held, 0);
+    let visible_and_below = lines + usize::from(sent.row_below);
+    rows.resize(visible_and_below, None);
+    stamps.resize(visible_and_below, 0);
+    if above > 0 {
+        let above_rows = view.shown_above(term, above);
+        for index in 0..above {
+            let line = lines + 1 + index;
+            if let Some(shown) = above_rows.get(index) {
+                let stamp = shown.row.stamp();
+                stamps.push(stamp);
+                if same_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
+                    rows.push(None);
+                    continue;
+                }
+                rows.push(Some(encode_row(line, shown, palette, background, None)));
+            } else {
+                stamps.push(0);
+                rows.push(Some(Row {
+                    line: line as u16,
+                    cells: Vec::new(),
+                }));
+            }
+        }
+    }
     Screen {
         frame,
         rows,
         stamps,
         palette: palette.clone(),
         linked: link.is_some(),
+    }
+}
+
+fn encode_row(
+    line: usize,
+    shown: &Shown<'_>,
+    palette: &Palette,
+    background: caret_protocol::Rgb,
+    link: Option<&Link>,
+) -> Row {
+    let row = &shown.row;
+    let mut cells = Vec::new();
+    for (column, cell) in row.cells.iter().enumerate() {
+        let style = cell.style;
+        let flags = style.flags;
+        let text = match row.text(column) {
+            _ if flags.intersects(Flags::SPACER | Flags::HIDDEN) => None,
+            Text::Char(' ' | '\0') => None,
+            Text::Char(c) => Some(GlyphText::Char(c)),
+            Text::Cluster(text) => Some(GlyphText::Cluster(text.into())),
+        };
+        let mut lines_drawn = match flags.underline() {
+            Underline::None => CellFlags::empty(),
+            Underline::Single => CellFlags::UNDERLINE,
+            Underline::Double => CellFlags::DOUBLE_UNDERLINE,
+            Underline::Curly => CellFlags::UNDERCURL,
+            Underline::Dotted => CellFlags::DOTTED_UNDERLINE,
+            Underline::Dashed => CellFlags::DASHED_UNDERLINE,
+        };
+        let place = Place {
+            line: shown.place.line,
+            cell: shown.place.cell + column,
+        };
+        if lines_drawn == CellFlags::empty()
+            && link.is_some_and(|link| link.span.covers(place, style.link))
+        {
+            lines_drawn = CellFlags::UNDERLINE;
+        }
+        if flags.contains(Flags::STRIKEOUT) {
+            lines_drawn.insert(CellFlags::STRIKEOUT);
+        }
+
+        let mut fg = palette::rgb(palette.resolve(style.fg, false));
+        let mut bg = palette::rgb(palette.resolve(style.bg, true));
+        if flags.contains(Flags::DIM) {
+            fg = palette::dim(fg, background);
+        }
+        if flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        let underline = if style.underline == Color::DEFAULT {
+            fg
+        } else {
+            palette::rgb(palette.resolve(style.underline, false))
+        };
+        if text.is_none() && bg == background && lines_drawn == CellFlags::empty() {
+            continue;
+        }
+        let mut weight = 0;
+        if flags.contains(Flags::BOLD) {
+            weight |= BOLD;
+        }
+        if flags.contains(Flags::ITALIC) {
+            weight |= ITALIC;
+        }
+        cells.push(Cell {
+            column: column as u16,
+            glyph: text.map(|text| Glyph {
+                text,
+                style: weight,
+                wide: flags.contains(Flags::WIDE),
+            }),
+            fg,
+            bg,
+            underline,
+            flags: lines_drawn,
+        });
+    }
+    Row {
+        line: line as u16,
+        cells,
     }
 }
 
@@ -254,6 +291,8 @@ fn row_bytes(row: &Row) -> usize {
 pub struct Sent {
     /// The client also keeps the row under its view, while the view is scrolled up.
     row_below: bool,
+    /// Scrollback rows above the view the client wants, clamped to [`MAX_ABOVE`].
+    rows_above: usize,
     columns: u16,
     rows: Vec<Row>,
     /// The stamp of the row each line showed; zero for one that is still to be sent.
@@ -272,6 +311,17 @@ impl Sent {
             row_below,
             ..Self::default()
         }
+    }
+
+    /// Sets how many scrollback rows above the view to include, clamped to [`MAX_ABOVE`].
+    /// Returns whether the count changed.
+    pub fn set_rows_above(&mut self, rows: usize) -> bool {
+        let clamped = rows.min(MAX_ABOVE);
+        if self.rows_above == clamped {
+            return false;
+        }
+        self.rows_above = clamped;
+        true
     }
 }
 
@@ -683,5 +733,62 @@ mod tests {
             frame.cursor.map(|cursor| (cursor.point.line, cursor.shape)),
             Some((3, CursorShape::HollowBlock))
         );
+    }
+
+    #[test]
+    fn rows_above_send_scrollback_diff_cleanly_and_clear_on_top_or_alt_screen() {
+        let mut term = term("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7");
+        let mut view = View::default();
+        let palette = palette();
+        let mut sent = Sent::new(true);
+        assert!(sent.set_rows_above(3));
+        assert!(!sent.set_rows_above(3));
+        assert!(sent.set_rows_above(MAX_ABOVE + 5));
+        assert_eq!(sent.rows_above, MAX_ABOVE);
+        assert!(sent.set_rows_above(3));
+
+        let next = |term: &Term, view: &View, sent: &mut Sent| {
+            capture(term, view, &palette, true, None, sent)
+                .changes(sent, None)
+                .map(|(frame, _)| frame)
+        };
+        let first = next(&term, &view, &mut sent).expect("initial frame");
+        let by_line = |frame: &Frame, line: u16| -> Option<String> {
+            frame.rows.iter().find(|r| r.line == line).map(text)
+        };
+        // Viewport has 4 lines ("4", "5", "6", "7"); history has ["1", "2", "3"].
+        assert_eq!(by_line(&first, 5).as_deref(), Some("3"));
+        assert_eq!(by_line(&first, 6).as_deref(), Some("2"));
+        assert_eq!(by_line(&first, 7).as_deref(), Some("1"));
+        assert!(next(&term, &view, &mut sent).is_none(), "unchanged diff");
+
+        // Scrolling to the top leaves 0 rows above; server sends empty rows to clear them.
+        view.set_offset(&term, term.history().rows());
+        let at_top = next(&term, &view, &mut sent).expect("top-of-history frame");
+        assert_eq!(by_line(&at_top, 5).as_deref(), Some(""));
+        assert_eq!(by_line(&at_top, 6).as_deref(), Some(""));
+        assert_eq!(by_line(&at_top, 7).as_deref(), Some(""));
+        assert!(next(&term, &view, &mut sent).is_none());
+
+        // Returning to bottom restores rows_above; entering alt screen clears them again.
+        view.scroll_to_bottom();
+        let back = next(&term, &view, &mut sent).expect("back at bottom");
+        assert_eq!(by_line(&back, 5).as_deref(), Some("3"));
+        term.advance(b"\x1b[?1049h");
+        let alt = next(&term, &view, &mut sent).expect("alt screen frame");
+        assert_eq!(by_line(&alt, 5).as_deref(), Some(""));
+        assert_eq!(by_line(&alt, 6).as_deref(), Some(""));
+        assert_eq!(by_line(&alt, 7).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn v7_clients_with_zero_rows_above_receive_no_lines_past_row_below() {
+        let term = term("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7");
+        let view = View::default();
+        let mut sent = Sent::new(true);
+        let (frame, _) = capture(&term, &view, &palette(), true, None, &sent)
+            .changes(&mut sent, None)
+            .expect("first frame");
+        assert!(frame.rows.iter().all(|row| usize::from(row.line) <= 4));
     }
 }

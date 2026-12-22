@@ -512,7 +512,10 @@ impl App {
     pub(super) fn keyed_menu_at(&self) -> (f32, f32) {
         let width = self.size.map_or(0, |(width, _)| width);
         let x = (width as f32 / 2.0 - 160.0).max(8.0);
-        (self.placed.0 + x, self.placed.1 + 8.0)
+        (
+            self.placed.0 + x,
+            self.placed.1 + self.top_inset() as f32 + 8.0,
+        )
     }
 
     /// Closes the Sessions dialog and returns focus to the terminal when nothing else is open.
