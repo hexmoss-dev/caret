@@ -68,6 +68,8 @@ pub fn packed(color: Rgb) -> u32 {
 pub struct Grid {
     pub columns: usize,
     pub lines: usize,
+    /// Scrollback rows prepended above viewport line 0 for under-toolbar glass rendering.
+    pub above: usize,
     pub cells: Vec<GpuCell>,
     pub cursor: Option<Cursor>,
     pub cursor_blinks: bool,
@@ -103,7 +105,7 @@ impl Grid {
 
     /// The characters of `line` as a screen reader reads them, left to right.
     pub fn characters(&self, line: usize) -> Vec<crate::access::Character> {
-        let Some(row) = self.rows.get(line) else {
+        let Some(row) = self.rows.get(self.above + line) else {
             return Vec::new();
         };
         row.iter()
@@ -144,16 +146,60 @@ impl Grid {
         Some(((selection.start.line, selection.start.column), end))
     }
 
+    /// Changes how many scrollback rows are prepended above viewport row 0, preserving
+    /// existing viewport rows and overlapping scrollback rows.
+    pub fn set_above(&mut self, above: usize) {
+        if self.above == above {
+            return;
+        }
+        if self.columns == 0 || self.lines == 0 {
+            self.above = above;
+            return;
+        }
+        let old_above = self.above;
+        let total = above + self.lines + 1;
+        let mut new_rows = vec![Vec::new(); total];
+        let mut new_cells = vec![GpuCell::default(); self.columns * total];
+        let kept_above = old_above.min(above);
+        for offset in 0..kept_above {
+            let old_idx = old_above - 1 - offset;
+            let new_idx = above - 1 - offset;
+            new_rows[new_idx] = std::mem::take(&mut self.rows[old_idx]);
+            let old_start = old_idx * self.columns;
+            let new_start = new_idx * self.columns;
+            new_cells[new_start..new_start + self.columns]
+                .copy_from_slice(&self.cells[old_start..old_start + self.columns]);
+        }
+        for line in 0..=self.lines {
+            let old_idx = old_above + line;
+            let new_idx = above + line;
+            if let Some(slot) = self.rows.get_mut(old_idx) {
+                new_rows[new_idx] = std::mem::take(slot);
+            }
+            let old_start = old_idx * self.columns;
+            let new_start = new_idx * self.columns;
+            if old_start + self.columns <= self.cells.len() {
+                new_cells[new_start..new_start + self.columns]
+                    .copy_from_slice(&self.cells[old_start..old_start + self.columns]);
+            }
+        }
+        self.above = above;
+        self.rows = new_rows;
+        self.cells = new_cells;
+        self.stale = vec![true; total];
+    }
+
     /// Takes in what changed, as the server sent it, with `glyphs` giving each glyph's
     /// atlas entry.
     pub fn apply(&mut self, frame: Frame, mut glyphs: impl Glyphs) {
         let (columns, lines) = (usize::from(frame.columns), usize::from(frame.lines));
-        if (columns, lines) != (self.columns, self.lines) {
+        let total = self.above + lines + 1;
+        if (columns, lines) != (self.columns, self.lines) || self.rows.len() != total {
             self.columns = columns;
             self.lines = lines;
-            self.cells = vec![GpuCell::default(); columns * (lines + 1)];
-            self.rows = vec![Vec::new(); lines + 1];
-            self.stale = vec![true; lines + 1];
+            self.cells = vec![GpuCell::default(); columns * total];
+            self.rows = vec![Vec::new(); total];
+            self.stale = vec![true; total];
         }
         let old_selection = std::mem::replace(&mut self.selection, frame.selection);
         let old_cursor = std::mem::replace(&mut self.cursor, frame.cursor);
@@ -162,12 +208,18 @@ impl Grid {
         self.background = frame.background;
         for row in frame.rows {
             let line = usize::from(row.line);
-            if line > lines {
-                continue;
-            }
-            self.rows[line] = row.cells;
+            let target = if line <= lines {
+                self.above + line
+            } else {
+                let offset = line - (lines + 1);
+                if offset >= self.above {
+                    continue;
+                }
+                self.above - 1 - offset
+            };
+            self.rows[target] = row.cells;
             if !recolored {
-                self.fill(line, &mut glyphs);
+                self.fill(target, &mut glyphs);
             }
         }
         if recolored {
@@ -176,8 +228,9 @@ impl Grid {
         if self.selection != old_selection {
             for line in lines_of(old_selection).chain(lines_of(self.selection)) {
                 if line <= lines {
-                    self.select_line(line);
-                    self.mark(line);
+                    let target = self.above + line;
+                    self.select_line(target);
+                    self.mark(target);
                 }
             }
         }
@@ -190,7 +243,7 @@ impl Grid {
             for cursor in blocks {
                 let line = usize::from(cursor.point.line);
                 if line <= lines {
-                    self.fill(line, &mut glyphs);
+                    self.fill(self.above + line, &mut glyphs);
                 }
             }
         }
@@ -245,7 +298,7 @@ impl Grid {
         let apart = self
             .cursor
             .filter(|cursor| cursor.shape == CursorShape::Block)
-            .filter(|cursor| usize::from(cursor.point.line) == line)
+            .filter(|cursor| self.above + usize::from(cursor.point.line) == line)
             .map(|cursor| cursor.point.column);
         let symbol = |cell: &Cell| match &cell.glyph {
             Some(Glyph {
@@ -324,10 +377,16 @@ impl Grid {
     fn select_line(&mut self, line: usize) {
         let columns = self.columns;
         let row = &mut self.cells[line * columns..(line + 1) * columns];
+        let Some(view_line) = line.checked_sub(self.above) else {
+            for cell in row.iter_mut() {
+                cell.flags &= !SELECTED;
+            }
+            return;
+        };
         for (column, cell) in row.iter_mut().enumerate() {
             let selected = self
                 .selection
-                .is_some_and(|selection| covers(&selection, line, column));
+                .is_some_and(|selection| covers(&selection, view_line, column));
             if selected {
                 cell.flags |= SELECTED;
             } else {
@@ -515,5 +574,44 @@ mod tests {
         assert_eq!(glyphs(&grid)[..4], [1, 1, 1, 0]);
         grid.apply(frame(Vec::new(), None), Arrows);
         assert_eq!(glyphs(&grid)[..4], [1, 9, 0, 0]);
+    }
+
+    #[test]
+    fn rows_above_prepend_without_shifting_viewport_characters_or_selection() {
+        let mut grid = Grid::default();
+        grid.set_above(2);
+        let selection = Selection {
+            start: Point { line: 0, column: 0 },
+            end: Point { line: 0, column: 1 },
+            block: false,
+        };
+        // lines = 3 => row_below = 3, above k=0 => line 4 (nearest row 0), k=1 => line 5.
+        grid.apply(
+            frame(
+                vec![row(0, "vp0"), row(4, "ab0"), row(5, "ab1")],
+                Some(selection),
+            ),
+            Fixed(1),
+        );
+        // Grid order: [row 0: ab1, row 1: ab0, row 2: vp0, ...].
+        assert_eq!(grid.cells[0].glyph, 1);
+        assert_eq!(grid.cells[4].glyph, 1);
+        assert_eq!(grid.cells[8].glyph, 1);
+        // Selection applies only to viewport line 0 (grid row 2), never to rows_above.
+        assert_eq!(grid.cells[0].flags & SELECTED, 0);
+        assert_eq!(grid.cells[4].flags & SELECTED, 0);
+        assert_ne!(grid.cells[8].flags & SELECTED, 0);
+        assert_ne!(grid.cells[9].flags & SELECTED, 0);
+        assert_eq!(grid.cells[10].flags & SELECTED, 0);
+        // Screen reader characters remain viewport-indexed.
+        let text: String = grid.characters(0).into_iter().map(|ch| ch.text).collect();
+        assert_eq!(text, "vp0");
+
+        // Changing above preserves viewport and overlapping scrollback rows.
+        grid.set_above(1);
+        assert_eq!(grid.cells[0].glyph, 1);
+        assert_eq!(grid.cells[4].glyph, 1);
+        let text: String = grid.characters(0).into_iter().map(|ch| ch.text).collect();
+        assert_eq!(text, "vp0");
     }
 }

@@ -124,6 +124,33 @@ impl View {
         self.first_sources(term, term.lines() + below)
     }
 
+    fn sources_above(&self, term: &Term, count: usize) -> Vec<Source> {
+        if term.alt_screen() || count == 0 {
+            return Vec::new();
+        }
+        let history = term.history();
+        let available = history.rows().saturating_sub(self.offset(term));
+        let take = count.min(available);
+        if take == 0 {
+            return Vec::new();
+        }
+        let Some((mut index, mut row)) = history.at_row(available - take) else {
+            return Vec::new();
+        };
+        let mut sources = Vec::with_capacity(take);
+        let columns = term.columns();
+        while sources.len() < take && index < history.len() {
+            let rows = history.line(index).rows(columns);
+            while row < rows && sources.len() < take {
+                sources.push(Source::History(index, row));
+                row += 1;
+            }
+            index += 1;
+            row = 0;
+        }
+        sources
+    }
+
     fn first_sources(&self, term: &Term, lines: usize) -> Vec<Source> {
         let mut sources = Vec::with_capacity(lines);
         if let Some((mut index, mut row)) = self.anchor(term) {
@@ -186,6 +213,15 @@ impl View {
     #[must_use]
     pub fn shown_and_below<'a>(&self, term: &'a Term) -> Vec<Shown<'a>> {
         Self::rows_of(term, &self.sources_and_below(term))
+    }
+
+    /// Up to `count` history rows immediately above the top of the view, ordered from the
+    /// row nearest line 0 upward. Empty on the alternate screen or at the top of history.
+    #[must_use]
+    pub fn shown_above<'a>(&self, term: &'a Term, count: usize) -> Vec<Shown<'a>> {
+        let mut rows = Self::rows_of(term, &self.sources_above(term, count));
+        rows.reverse();
+        rows
     }
 
     fn rows_of<'a>(term: &'a Term, sources: &[Source]) -> Vec<Shown<'a>> {

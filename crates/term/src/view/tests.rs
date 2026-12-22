@@ -288,3 +288,35 @@ fn the_row_below_a_scrolled_view_is_the_one_a_row_further_down_shows_last() {
         assert_eq!(with_below[1..], texts(view.shown(&term)));
     }
 }
+
+#[test]
+fn shown_above_returns_history_rows_nearest_line_zero_first_and_stops_at_top_or_alt_screen() {
+    let mut term = Term::new(5, 3, Options::default());
+    term.advance(b"1\r\n2\r\nlong line\r\n4\r\n5\r\n6\r\n7");
+    let mut view = View::default();
+    let texts = |rows: Vec<Shown<'_>>| -> Vec<String> {
+        rows.iter().map(|shown| row_text(&shown.row)).collect()
+    };
+
+    assert!(view.shown_above(&term, 0).is_empty());
+    // History rows oldest-to-newest: ["1", "2", "long ", "line", "4"]; viewport: ["5", "6", "7"].
+    assert_eq!(texts(view.shown_above(&term, 3)), ["4", "line", "long"]);
+    assert_eq!(
+        texts(view.shown_above(&term, 10)),
+        ["4", "line", "long", "2", "1"]
+    );
+
+    // Scrolled up 2 rows: viewport starts at "line", leaving ["long", "2", "1"] above.
+    view.set_offset(&term, 2);
+    assert_eq!(texts(view.shown_above(&term, 2)), ["long", "2"]);
+    assert_eq!(texts(view.shown_above(&term, 5)), ["long", "2", "1"]);
+
+    // At the top of history, nothing lies above.
+    view.set_offset(&term, term.history().rows());
+    assert!(view.shown_above(&term, 3).is_empty());
+
+    // Alternate screen never exposes main scrollback above line 0.
+    view.scroll_to_bottom();
+    term.advance(b"\x1b[?1049h");
+    assert!(view.shown_above(&term, 3).is_empty());
+}

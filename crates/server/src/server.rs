@@ -48,6 +48,9 @@ const ROW_BELOW: u16 = 6;
 /// The first protocol version with close protection on tabs.
 const PROTECT_TABS: u16 = 7;
 
+/// The first protocol version whose clients can ask for scrollback rows above the view.
+const ROWS_ABOVE: u16 = 8;
+
 /// Containers a terminal keeps track of, innermost last. Any program's output can claim to
 /// enter one, and only a shell that says when commands run tells them apart.
 const MOST_CONTAINERS: usize = 16;
@@ -628,6 +631,13 @@ impl Server {
                 }
             }
             Request::Focus { terminal, focused } => self.focus_terminal(client, terminal, focused),
+            Request::Above { terminal, rows } => {
+                if self.version(client) >= ROWS_ABOVE
+                    && let Some(running) = self.running(terminal)
+                {
+                    running.above(client, rows);
+                }
+            }
             Request::Annotate { terminal, text } => {
                 if let Some(running) = self.running(terminal) {
                     running.annotate(text);
@@ -3528,5 +3538,81 @@ mod tests {
         harness.next(
             |message| matches!(message, Message::TabClosed { terminal: closed, .. } if *closed == terminal),
         );
+    }
+
+    #[test]
+    fn rows_above_request_serves_v8_clients_and_ignores_v7_clients() {
+        let mut harness = harness();
+        let session = harness.new_session();
+        harness.request(Request::Attach { session });
+        let terminal = harness.open(
+            session,
+            &[
+                "sh",
+                "-c",
+                "for i in $(seq 1 40); do printf 'line-%02d\\n' \"$i\"; done; sleep 5",
+            ],
+        );
+        harness.request(Request::Above { terminal, rows: 3 });
+
+        // Wait until output has scrolled into history and v8 frame includes lines + 1..=lines + 3.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got_above = false;
+        while Instant::now() < deadline {
+            harness.request(Request::Frame { terminal });
+            let msg = harness.next(
+                |message| matches!(message, Message::Frame { terminal: id, .. } if *id == terminal),
+            );
+            if let Message::Frame { frame, .. } = msg
+                && frame.history >= 3
+                && frame.rows.iter().any(|row| row.line == frame.lines + 1)
+            {
+                got_above = true;
+                break;
+            }
+        }
+        assert!(got_above, "v8 client should receive scrollback rows above");
+
+        // A v7 client attached to the same session never receives rows past `lines`.
+        let (v7_writer, v7_sent) = outbox();
+        let v7 = ClientId(2);
+        harness.server.handle(Input::Connected {
+            client: v7,
+            version: 7,
+            writer: v7_writer,
+        });
+        harness
+            .server
+            .handle(Input::Request(v7, Request::Attach { session }));
+        harness
+            .server
+            .handle(Input::Request(v7, Request::Above { terminal, rows: 3 }));
+        harness
+            .server
+            .handle(Input::Request(v7, Request::Frame { terminal }));
+        let v7_deadline = Instant::now() + Duration::from_secs(5);
+        let mut v7_frame = None;
+        while Instant::now() < v7_deadline && v7_frame.is_none() {
+            while let Ok(bytes) = v7_sent.try_recv() {
+                if let Ok(Some(Message::Frame {
+                    terminal: id,
+                    frame,
+                })) = caret_protocol::receive::<Message>(&mut bytes.as_slice())
+                    && id == terminal
+                {
+                    v7_frame = Some(frame);
+                }
+            }
+            if let Ok(input) = harness.inputs.recv_timeout(Duration::from_millis(20)) {
+                harness.server.handle(input);
+            }
+        }
+        let v7_frame = v7_frame.expect("v7 client received frame");
+        assert!(
+            v7_frame.rows.iter().all(|row| row.line <= v7_frame.lines),
+            "v7 client must not receive v8 rows_above"
+        );
+
+        harness.request(Request::CloseSession { session });
     }
 }

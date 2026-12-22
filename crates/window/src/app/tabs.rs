@@ -25,6 +25,9 @@ const PANES: u16 = 2;
 /// The first protocol version with close protection on tabs.
 const PROTECT_TABS: u16 = 7;
 
+/// The first protocol version whose clients can ask for scrollback rows above the view.
+const ROWS_ABOVE: u16 = 8;
+
 /// How long a command runs before its tab is marked, so that quick ones do not flicker.
 const MARKED_AFTER: Duration = Duration::from_secs(1);
 
@@ -48,6 +51,8 @@ pub struct Pane {
     frame_asked: bool,
     /// Its size as the server was last told.
     size: Option<Size>,
+    /// Scrollback rows above the view as the server was last told.
+    above: Option<usize>,
     /// The number of the command running in it, as the window counts them.
     command: Option<u32>,
     /// That command has run a while.
@@ -62,6 +67,7 @@ impl Pane {
             glide: None,
             frame_asked: false,
             size: None,
+            above: None,
             command: None,
             busy: false,
         }
@@ -142,11 +148,12 @@ impl App {
     pub(super) fn area(&self) -> Option<Rect> {
         let (width, height) = self.size?;
         let padding = self.device(super::PADDING) as i32;
+        let top = self.device(self.top_inset()) as i32 + padding;
         Some(Rect {
             x: padding,
-            y: padding,
+            y: top,
             width: (self.device(width) as i32 - 2 * padding).max(1),
-            height: (self.device(height) as i32 - 2 * padding).max(1),
+            height: (self.device(height) as i32 - top - padding).max(1),
         })
     }
 
@@ -194,26 +201,50 @@ impl App {
         }
     }
 
-    /// Tells the server the size of each pane of the tab at `index` that changed.
+    /// Tells the server the size and under-toolbar scrollback row count of each pane of the
+    /// tab at `index` that changed.
     pub(super) fn resize_panes(&mut self, index: usize) {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
         let placed = self.lay_out_tab(tab);
-        let sizes: Vec<(TerminalId, Size)> = placed
+        let area_y = self.area().map(|area| area.y);
+        let top_above = if self.server.version >= ROWS_ABOVE {
+            self.above_rows()
+        } else {
+            0
+        };
+        let updates: Vec<(TerminalId, Size, usize)> = placed
             .panes
             .iter()
-            .map(|&(terminal, rect)| (terminal, self.size_of(rect)))
+            .map(|&(terminal, rect)| {
+                let above = if Some(rect.y) == area_y { top_above } else { 0 };
+                (terminal, self.size_of(rect), above)
+            })
             .collect();
+        let selected_focused = (index == self.selected).then(|| self.tabs[index].focused);
+        let supports_above = self.server.version >= ROWS_ABOVE;
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        for (terminal, size) in sizes {
-            if let Some(pane) = tab.panes.get_mut(&terminal)
-                && pane.size != Some(size)
-            {
-                pane.size = Some(size);
-                self.server.send(&Request::Resize { terminal, size });
+        for (terminal, size, above) in updates {
+            if let Some(pane) = tab.panes.get_mut(&terminal) {
+                if pane.size != Some(size) {
+                    pane.size = Some(size);
+                    self.server.send(&Request::Resize { terminal, size });
+                }
+                if selected_focused == Some(terminal) {
+                    self.grid.set_above(above);
+                } else {
+                    pane.grid.set_above(above);
+                }
+                if supports_above && pane.above != Some(above) {
+                    pane.above = Some(above);
+                    self.server.send(&Request::Above {
+                        terminal,
+                        rows: above as u16,
+                    });
+                }
             }
         }
     }
@@ -467,6 +498,7 @@ impl App {
         }
         self.retitle();
         if shown {
+            self.sync_scrolled_past_top();
             self.reveal();
         }
     }
@@ -833,6 +865,7 @@ impl App {
         self.renew_full_atlas();
         self.show_link();
         self.rows_came(terminal, offset);
+        self.sync_scrolled_past_top();
         self.dirty = true;
         self.draw();
     }
@@ -889,6 +922,7 @@ impl App {
         self.tabs[index].attention = false;
         self.remember_tab();
         self.retitle();
+        self.sync_scrolled_past_top();
         self.reveal();
     }
 

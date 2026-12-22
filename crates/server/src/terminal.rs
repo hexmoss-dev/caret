@@ -118,6 +118,7 @@ enum Order {
     Scroll(ClientId, Scroll),
     Select(ClientId, Select),
     Focus(ClientId, bool),
+    Above(ClientId, u16),
     Annotate(String),
     Ask {
         client: ClientId,
@@ -610,6 +611,10 @@ impl Terminal {
         self.order(Order::Focus(client, focused));
     }
 
+    pub fn above(&self, client: ClientId, rows: u16) {
+        self.order(Order::Above(client, rows));
+    }
+
     /// Writes `text` under what the program wrote, for a held program that ended.
     pub fn annotate(&self, text: String) {
         self.order(Order::Annotate(text));
@@ -918,22 +923,7 @@ impl Worker {
                 writer,
                 look,
                 row_below,
-            } => {
-                let mut viewer = Viewer {
-                    writer,
-                    view: View::default(),
-                    base: caret_term::palette::Base::default(),
-                    scroll_on_output: false,
-                    wants_frame: false,
-                    dirty: true,
-                    sent: Sent::new(row_below),
-                    hover: None,
-                    focused: true,
-                    search: None,
-                };
-                viewer.set_look(&look);
-                self.viewers.insert(client, viewer);
-            }
+            } => self.show_viewer(client, writer, &look, row_below),
             Order::Hide(client) => {
                 if let Some(viewer) = self.viewers.remove(&client)
                     && let Some((id, _)) = viewer.search
@@ -971,18 +961,12 @@ impl Worker {
                     viewer.dirty = true;
                 }
             }
-            Order::Focus(client, focused) => {
-                if let Some(viewer) = self.viewers.get_mut(&client) {
-                    viewer.focused = focused;
+            Order::Focus(client, focused) => self.focus_viewer(client, focused),
+            Order::Above(client, rows) => {
+                if let Some(viewer) = self.viewers.get_mut(&client)
+                    && viewer.sent.set_rows_above(usize::from(rows))
+                {
                     viewer.dirty = true;
-                }
-                if focused != self.focused {
-                    self.focused = focused;
-                    if self.term.modes().focus {
-                        self.unwritten
-                            .reply(if focused { b"\x1b[I" } else { b"\x1b[O" });
-                        self.write();
-                    }
                 }
             }
             Order::Annotate(text) => self.note(&text),
@@ -991,6 +975,38 @@ impl Worker {
                 id,
                 question,
             } => self.ask(client, id, question),
+        }
+    }
+
+    fn show_viewer(&mut self, client: ClientId, writer: Outbox, look: &Look, row_below: bool) {
+        let mut viewer = Viewer {
+            writer,
+            view: View::default(),
+            base: caret_term::palette::Base::default(),
+            scroll_on_output: false,
+            wants_frame: false,
+            dirty: true,
+            sent: Sent::new(row_below),
+            hover: None,
+            focused: true,
+            search: None,
+        };
+        viewer.set_look(look);
+        self.viewers.insert(client, viewer);
+    }
+
+    fn focus_viewer(&mut self, client: ClientId, focused: bool) {
+        if let Some(viewer) = self.viewers.get_mut(&client) {
+            viewer.focused = focused;
+            viewer.dirty = true;
+        }
+        if focused != self.focused {
+            self.focused = focused;
+            if self.term.modes().focus {
+                self.unwritten
+                    .reply(if focused { b"\x1b[I" } else { b"\x1b[O" });
+                self.write();
+            }
         }
     }
 

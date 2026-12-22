@@ -510,6 +510,12 @@ pub enum Request {
         terminal: TerminalId,
         protected: bool,
     },
+    /// Since version 8. Asks for up to `rows` scrollback lines above the view in future
+    /// frames of `terminal`, numbered from `lines + 1` (nearest row 0) upward.
+    Above {
+        terminal: TerminalId,
+        rows: u16,
+    },
 }
 variants!(Request {
     0 => Look { palette, options },
@@ -539,6 +545,7 @@ variants!(Request {
     24 => RememberSession { session, tab, profile },
     25 => DetachEveryone { session },
     26 => ProtectTab { terminal, protected },
+    27 => Above { terminal, rows },
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
