@@ -79,6 +79,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.5.0" date="2026-12-22">
+      <description>
+        <p>Caret adopts the sculpted satin application icon and builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.7.0.</p>
+        <p xml:lang="uk">Caret використовує піктограму програми у скульптурному сатиновому стилі та збирається з meridian-toolkit, meridian-loop і meridian-i18n 0.7.0.</p>
+        <p xml:lang="ru">Caret использует значок приложения в рельефном сатиновом стиле и собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.7.0.</p>
+      </description>
+    </release>
     <release version="0.4.6" date="2026-12-18">
       <description>
         <p>Active toolbar toggle buttons use soft accent styling and report toggled accessibility state, display scale reads directly from window geometry, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.6.1.</p>

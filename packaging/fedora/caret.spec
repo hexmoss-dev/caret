@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.4.6
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,10 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Tue Dec 22 2026 sachesi <xsachesi@pm.me> - 0.5.0-1
+- Adopt sculpted satin application icon
+- Build with meridian-toolkit, meridian-loop, and meridian-i18n 0.7.0
+
 * Fri Dec 18 2026 sachesi <xsachesi@pm.me> - 0.4.6-1
 - Use active toggle styling on toolbar buttons and read display scale from window geometry
 - Build with meridian-toolkit, meridian-loop, and meridian-i18n 0.6.1
