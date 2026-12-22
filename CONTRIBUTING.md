@@ -1,6 +1,6 @@
 # Contributing
 
-Bugs and ideas go to the [issue tracker](https://github.com/meridian-de/caret/issues);
+Bugs and ideas go to the [issue tracker](https://github.com/hexmoss-dev/caret/issues);
 security problems do not, see [SECURITY.md](SECURITY.md).
 
 Before a change goes in:
@@ -98,13 +98,13 @@ swash does not draw, are painted by `color_glyph.rs` from skrifa's description o
 
 ## Running
 
-    just run [-e COMMAND…]   # debug build, as io.github.meridian_de.caret.Devel
+    just run [-e COMMAND…]   # debug build, as org.hexmoss.Caret.Devel
     just check               # fmt, clippy -D warnings, desktop and metainfo validation
     just test                # the tests, which run the server and `caret session` too
     just deny                # advisories, licenses, and sources of the dependencies
     just bench               # how fast the release build is, in a headless session
 
-Debug builds are a separate application, `io.github.meridian_de.caret.Devel`, with a terminal
+Debug builds are a separate application, `org.hexmoss.Caret.Devel`, with a terminal
 server of their own, so they run beside an installed Caret. They read the same
 `config.toml`, unless `XDG_CONFIG_HOME` points elsewhere. A second `just run` opens a
 window of its own on the first one's server. Warnings go to
@@ -132,7 +132,7 @@ loaded at runtime from `locale/<lang>/caret.ftl` under the XDG data folders. Pas
 values as named variables (`tr!("preset-saved", name = &name)`) so translations can reorder
 them, and pass numeric counts directly (`count = panes`) so Fluent selects the language's
 plural forms. Desktop entry and AppStream metadata translations live inline in
-`data/io.github.meridian_de.caret.desktop` and `data/io.github.meridian_de.caret.metainfo.xml`. A new language
+`data/org.hexmoss.Caret.desktop` and `data/org.hexmoss.Caret.metainfo.xml`. A new language
 adds `locale/<lang>/caret.ftl` along with inline entries in those metadata files; `just test`
 verifies that every `tr!` call matches `locale/en-US/caret.ftl` and that every translation
 matches its keys and variables.

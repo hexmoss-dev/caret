@@ -9,7 +9,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-app_id := "io.github.meridian_de.caret"
+app_id := "org.hexmoss.Caret"
 prefix := env("PREFIX", "/usr/local")
 destdir := env("DESTDIR", "")
 bindir := destdir + prefix + "/bin"

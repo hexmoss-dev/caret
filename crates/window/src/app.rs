@@ -67,7 +67,7 @@ const RENEWED_RENDER_HOLDS: Duration = Duration::from_mins(1);
 const PADDING: u32 = 6;
 
 /// Where Caret is made, which About offers to open.
-const WEBSITE: &str = "https://github.com/meridian-de/caret";
+const WEBSITE: &str = "https://github.com/hexmoss-dev/caret";
 
 mod activation;
 mod attention;
