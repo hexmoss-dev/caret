@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.meridian_de.caret</id>
+  <id>org.hexmoss.Caret</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Caret</name>
@@ -31,11 +31,11 @@
       <li xml:lang="ru">Моноширинный шрифт и цветовая схема рабочего стола или свои собственные</li>
     </ul>
   </description>
-  <launchable type="desktop-id">io.github.meridian_de.caret.desktop</launchable>
-  <url type="homepage">https://github.com/meridian-de/caret</url>
-  <url type="bugtracker">https://github.com/meridian-de/caret/issues</url>
-  <url type="vcs-browser">https://github.com/meridian-de/caret</url>
-  <developer id="io.github.meridian_de">
+  <launchable type="desktop-id">org.hexmoss.Caret.desktop</launchable>
+  <url type="homepage">https://github.com/hexmoss-dev/caret</url>
+  <url type="bugtracker">https://github.com/hexmoss-dev/caret/issues</url>
+  <url type="vcs-browser">https://github.com/hexmoss-dev/caret</url>
+  <developer id="org.hexmoss">
     <name>sachesi</name>
     <name xml:lang="uk">sachesi</name>
     <name xml:lang="ru">sachesi</name>
@@ -47,6 +47,7 @@
   <replaces>
     <id>io.github.sachesi.tangent</id>
     <id>io.github.sachesi.caret</id>
+    <id>io.github.meridian_de.caret</id>
   </replaces>
   <supports>
     <control>keyboard</control>
@@ -54,25 +55,25 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.5.0/data/screenshots/splits.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/caret/v0.5.0/data/screenshots/splits.png</image>
       <caption>Arrange tabs and split panes inside one window</caption>
       <caption xml:lang="uk">Упорядковуйте вкладки та поділені панелі в одному вікні</caption>
       <caption xml:lang="ru">Располагайте вкладки и разделённые панели в одном окне</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.5.0/data/screenshots/search.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/caret/v0.5.0/data/screenshots/search.png</image>
       <caption>Search terminal history with highlighted matches</caption>
       <caption xml:lang="uk">Шукайте в історії термінала з підсвічуванням збігів</caption>
       <caption xml:lang="ru">Ищите по истории терминала с подсветкой совпадений</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.5.0/data/screenshots/sessions.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/caret/v0.5.0/data/screenshots/sessions.png</image>
       <caption>Manage active and detached sessions from the window</caption>
       <caption xml:lang="uk">Керуйте активними та від’єднаними сеансами безпосередньо з вікна</caption>
       <caption xml:lang="ru">Управляйте активными и отсоединёнными сеансами прямо из окна</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/meridian-de/caret/v0.5.0/data/screenshots/preferences.png</image>
+      <image>https://raw.githubusercontent.com/hexmoss-dev/caret/v0.5.0/data/screenshots/preferences.png</image>
       <caption>Adjust appearance, profiles, and keyboard shortcuts in Preferences</caption>
       <caption xml:lang="uk">Налаштовуйте вигляд, профілі та клавіатурні скорочення в діалозі параметрів</caption>
       <caption xml:lang="ru">Настраивайте внешний вид, профили и комбинации клавиш в диалоге параметров</caption>

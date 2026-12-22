@@ -9,7 +9,7 @@ Fedora 44, 45, and Rawhide, from the Copr project
     sudo dnf install caret
 
 The Fedora RPM and vendored source archive are attached to each
-[release](https://github.com/meridian-de/caret/releases).
+[release](https://github.com/hexmoss-dev/caret/releases).
 
 ## What you need
 
@@ -30,7 +30,7 @@ font and style from the settings portal, for notifications, and for screen reade
     just check          # rustfmt, clippy, desktop and metainfo validation
     just test
     just deny           # advisories, licenses, and sources of the dependencies
-    just run            # debug build, uninstalled, as the separate io.github.meridian_de.caret.Devel
+    just run            # debug build, uninstalled, as the separate org.hexmoss.Caret.Devel
     just run -e htop    # the same, running a command instead of the shell
 
 English strings are compiled into the binary; translations are loaded at runtime from
