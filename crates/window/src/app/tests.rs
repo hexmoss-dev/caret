@@ -101,7 +101,7 @@ impl Harness {
                     grid: Grid::empty(palette.background),
                     palette,
                     chrome: Chrome {
-                        title: "Caret".to_owned(),
+                        title: crate::tr!("terminal"),
                         header_bar: config.title_bar,
                         dark: config.dark(desktop.dark),
                         ..Chrome::default()
@@ -306,8 +306,8 @@ fn view_message_stays_compact_for_deep_trees() {
 #[test]
 fn single_tab_toolbar_uses_dynamic_window_title_and_named_session_subtitle() {
     let mut h = Harness::new(Config::default());
-    // Before any tab arrives, the window title is Caret and no redundant page title is set.
-    assert_eq!(h.driver.window_title(), Some("Caret"));
+    // Before any tab arrives, the window title is Terminal and no redundant page title is set.
+    assert_eq!(h.driver.window_title(), Some("Terminal"));
     assert!(h.with_app(|app| app.chrome.page_title.is_none()));
 
     h.attach_single_tab(SessionId(1), TerminalId(10), "fish ~/src");

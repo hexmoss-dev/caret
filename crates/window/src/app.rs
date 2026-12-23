@@ -396,7 +396,7 @@ pub fn run(start: Start) -> ExitCode {
         .unwrap_or_else(|| fitting(&fonts, DEFAULT_CELLS));
     let mut start = Some((start, config, desktop, fonts, desktop_changed, window_state));
     Program::new(crate::APP_ID)
-        .name("Caret")
+        .name(tr!("terminal"))
         .size(width, height)
         .min_size(360, 200)
         .maximized(window_state.maximized)
@@ -534,7 +534,7 @@ impl App {
                 grid: Grid::empty(palette.background),
                 palette,
                 chrome: view::Chrome {
-                    title: "Caret".to_owned(),
+                    title: tr!("terminal"),
                     header_bar: config.title_bar,
                     dark: config.dark(desktop.dark),
                     ..view::Chrome::default()

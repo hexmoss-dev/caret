@@ -779,7 +779,7 @@ impl App {
     /// the toolbar has, or of its first.
     fn listed_title(&self, entry: &SessionEntry) -> String {
         if let Some(index) = self.session_tab(entry.session) {
-            return self.tabs[index].label().to_owned();
+            return self.tabs[index].label();
         }
         entry.tabs.first().map_or_else(String::new, |tab| {
             tab.name

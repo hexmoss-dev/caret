@@ -94,7 +94,7 @@ impl App {
                 }
                 let shown = self
                     .session_tab(session)
-                    .map_or("", |index| self.tabs[index].label());
+                    .map_or_else(String::new, |index| self.tabs[index].label());
                 let short_tag = self
                     .session_names
                     .get(&session)
@@ -307,7 +307,7 @@ impl App {
             .filter(|tab| tab.session == session)
             .map(|tab| {
                 let item = Item {
-                    label: tab.label().to_owned(),
+                    label: tab.label(),
                     enabled: true,
                     dot: tab.attention.then_some(ACCENT),
                     checked: Some(tab.key) == shown,
