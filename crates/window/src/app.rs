@@ -422,9 +422,8 @@ pub fn run(start: Start) -> ExitCode {
 pub(super) fn about_info() -> About {
     About::default()
         .icon(crate::APP_ID)
-        .name("Caret")
+        .name(tr!("terminal"))
         .version(env!("CARGO_PKG_VERSION"))
-        .developer("sachesi")
         .website(WEBSITE)
         .issues(format!("{WEBSITE}/issues"))
         .license("GPL-3.0-or-later")
