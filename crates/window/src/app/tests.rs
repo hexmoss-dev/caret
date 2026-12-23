@@ -1315,12 +1315,12 @@ fn window_menu_has_quit_and_hidden_bar_menu_has_about_and_quit() {
     assert!(h.driver.shows("Preferences"));
     assert!(h.driver.shows("Quit"));
 
-    // Hidden-toolbar main menu exposes Keyboard Shortcuts, About Caret, and Quit.
+    // Hidden-toolbar main menu exposes Keyboard Shortcuts, About Terminal, and Quit.
     h.with_app_mut(|app| app.open_main_menu((12.0, 12.0)));
     assert!(h.driver.shows("Keyboard Shortcuts"));
-    assert!(h.driver.shows("About Caret"));
+    assert!(h.driver.shows("About Terminal"));
     assert!(h.driver.shows("Quit"));
-    h.driver.press_as(Role::MenuItem, "About Caret");
+    h.driver.press_as(Role::MenuItem, "About Terminal");
     assert!(h.with_app(|app| app.chrome.about));
     h.driver.send(view::Message::CloseAbout);
     assert!(h.with_app(|app| !app.chrome.about));
