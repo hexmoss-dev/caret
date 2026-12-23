@@ -87,7 +87,7 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub(super) fn label(&self) -> &str {
+    pub(super) fn label(&self) -> String {
         let title = self
             .panes
             .get(&self.focused)
@@ -96,7 +96,7 @@ impl Tab {
             .as_deref()
             .filter(|name| !name.is_empty())
             .or(Some(title).filter(|title| !title.is_empty()))
-            .unwrap_or("Caret")
+            .map_or_else(|| tr!("terminal"), str::to_owned)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -1075,7 +1075,7 @@ impl App {
 
     pub(super) fn tab_title(&self, terminal: TerminalId) -> String {
         self.tab_of(terminal)
-            .map_or_else(String::new, |index| self.tabs[index].label().to_owned())
+            .map_or_else(String::new, |index| self.tabs[index].label())
     }
 
     pub(super) fn tab_custom_name(&self, terminal: TerminalId) -> Option<String> {
@@ -1097,7 +1097,7 @@ impl App {
                     .filter(|title| !title.is_empty())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| "Caret".to_owned())
+            .unwrap_or_else(|| tr!("terminal"))
     }
 
     /// Whether `terminal`'s pane is in sight: in the tab shown, in the window that has
@@ -1180,26 +1180,28 @@ impl App {
 
     fn window_title_parts(&self, shown: Option<&Tab>) -> (String, Option<String>, Option<String>) {
         match shown {
-            None => ("Caret".to_owned(), None, None),
-            Some(tab) if self.grouped() => (
-                format!("{} · {}", self.session_label(tab.session), tab.label()),
-                Some(tab.label().to_owned()),
-                Some(self.session_label(tab.session)),
-            ),
-            Some(tab) => match self.session_names.get(&tab.session) {
-                Some(name) => (
-                    format!("{name} — {}", tab.label()),
-                    Some(tab.label().to_owned()),
-                    Some(name.clone()),
-                ),
-                None => (tab.label().to_owned(), Some(tab.label().to_owned()), None),
-            },
+            None => (tr!("terminal"), None, None),
+            Some(tab) if self.grouped() => {
+                let label = tab.label();
+                (
+                    format!("{} · {label}", self.session_label(tab.session)),
+                    Some(label),
+                    Some(self.session_label(tab.session)),
+                )
+            }
+            Some(tab) => {
+                let label = tab.label();
+                match self.session_names.get(&tab.session) {
+                    Some(name) => (format!("{name} — {label}"), Some(label), Some(name.clone())),
+                    None => (label.clone(), Some(label), None),
+                }
+            }
         }
     }
 }
 
 fn tab_label(tab: &Tab) -> TabLabel {
-    let title = tab.label().to_owned();
+    let title = tab.label();
     let panes = u32::try_from(tab.panes.len()).unwrap_or(u32::MAX);
     let tooltip = if panes > 1 {
         let pane_text = tr!("pane-count", count = panes);
