@@ -153,6 +153,7 @@ impl Term {
                 }
                 if (line, column) == (0, 0) && !self.alt_active {
                     self.history.end_line();
+                    self.history.mark_cleared();
                 }
             }
             1 => {
@@ -179,6 +180,7 @@ impl Term {
                         }
                     }
                     self.history.end_line();
+                    self.history.mark_cleared();
                 }
                 for each in 0..lines {
                     self.grid().row_mut(each).reset(blank);

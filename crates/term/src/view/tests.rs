@@ -320,3 +320,34 @@ fn shown_above_returns_history_rows_nearest_line_zero_first_and_stops_at_top_or_
     term.advance(b"\x1b[?1049h");
     assert!(view.shown_above(&term, 3).is_empty());
 }
+
+#[test]
+fn clear_screen_hides_prior_history_above_live_bottom_until_scrolled_or_new_output() {
+    let mut term = Term::new(10, 3, Options::default());
+    term.advance(b"old1\r\nold2\r\nold3\r\nold4\r\nold5");
+    let mut view = View::default();
+    let texts = |rows: Vec<Shown<'_>>| -> Vec<String> {
+        rows.iter().map(|shown| row_text(&shown.row)).collect()
+    };
+    assert_eq!(texts(view.shown_above(&term, 3)), ["old2", "old1"]);
+
+    // Ctrl+L / clear (CSI 2J + CSI H) preserves scrollback while leaving the under-toolbar
+    // strip clean at the live bottom.
+    term.advance(b"\x1b[2J\x1b[Hprompt");
+    assert!(
+        view.shown_above(&term, 3).is_empty(),
+        "cleared screen at live bottom must not show old lines above viewport"
+    );
+
+    // Scrolling up reveals the cleared history smoothly without blank gaps.
+    view.set_offset(&term, 1);
+    assert_eq!(texts(view.shown_above(&term, 3)), ["old4", "old3", "old2"]);
+
+    // Returning to live bottom keeps the cleared viewport clean.
+    view.scroll_to_bottom();
+    assert!(view.shown_above(&term, 3).is_empty());
+
+    // New output scrolling past the top reveals only the new lines behind the toolbar.
+    term.advance(b"\r\nnew1\r\nnew2\r\nnew3\r\nnew4");
+    assert_eq!(texts(view.shown_above(&term, 3)), ["new1", "prompt"]);
+}

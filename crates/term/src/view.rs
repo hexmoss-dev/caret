@@ -129,8 +129,14 @@ impl View {
             return Vec::new();
         }
         let history = term.history();
-        let available = history.rows().saturating_sub(self.offset(term));
-        let take = count.min(available);
+        let offset = self.offset(term);
+        let available = history.rows().saturating_sub(offset);
+        let visible_above = if offset == 0 {
+            history.rows_since_clear()
+        } else {
+            available
+        };
+        let take = count.min(available).min(visible_above);
         if take == 0 {
             return Vec::new();
         }

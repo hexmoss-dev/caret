@@ -2910,6 +2910,54 @@ fn header_bar_fullscreen_and_toolbar_height_changes_refit_and_update_rows_above(
 }
 
 #[test]
+fn scrolled_past_top_mounts_toolbar_header_band_only_with_scrollback() {
+    let mut h = Harness::new(Config::default());
+    h.driver.resize(800.0, 600.0);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["prompt"], Some((0, 6)), 0, 0, Mode::empty()),
+    });
+    assert!(
+        h.driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none()
+    );
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["prompt"], Some((0, 6)), 5, 0, Mode::empty()),
+    });
+    assert!(
+        h.driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_some(),
+        "scrolled terminal must mount the frosted toolbar header band"
+    );
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["oldest"], None, 5, 5, Mode::empty()),
+    });
+    assert!(
+        h.driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none()
+    );
+
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: wire_frame(&["vim"], Some((0, 0)), 5, 0, Mode::ALT_SCREEN),
+    });
+    assert!(
+        h.driver
+            .drawn_background_of_key("scrolled-header-band")
+            .is_none()
+    );
+}
+
+#[test]
 fn scrolled_past_top_tracks_top_row_scrollback_alt_screen_and_splits() {
     let mut h = Harness::new(Config::default());
     h.driver.resize(800.0, 600.0);
@@ -3002,6 +3050,100 @@ fn scrolled_past_top_tracks_top_row_scrollback_alt_screen_and_splits() {
     let top_pane = job.panes.first().expect("top pane job");
     assert_eq!(top_pane.area.offset.y, 0);
     assert!(top_pane.constants.origin_y < h.with_app(App::area).unwrap().y);
+}
+
+#[test]
+fn scrolled_past_top_syncs_on_tab_close_zoom_and_cleared_above_rows() {
+    let mut h = Harness::new(Config::default());
+    h.driver.resize(800.0, 600.0);
+    h.attach_single_tab(SessionId(1), TerminalId(1), "zsh");
+
+    // Server sends non-empty v8 above row -> scrolled_past_top true; cleared empty above rows -> false.
+    let mut populated = wire_frame(&["prompt"], Some((0, 6)), 5, 0, Mode::empty());
+    let above_line = populated.lines + 1;
+    populated.rows.push(WireRow {
+        line: above_line,
+        cells: vec![WireCell {
+            column: 0,
+            glyph: Some(Glyph {
+                text: GlyphText::Char('x'),
+                style: 0,
+                wide: false,
+            }),
+            fg: Rgb::from_u32(0xffffff),
+            bg: Rgb::from_u32(0x1d1d20),
+            underline: Rgb::from_u32(0xffffff),
+            flags: CellFlags::empty(),
+        }],
+    });
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: populated,
+    });
+    assert!(h.with_app(|app| app.chrome.scrolled_past_top));
+
+    let mut cleared = wire_frame(&["prompt"], Some((0, 6)), 5, 0, Mode::empty());
+    cleared.rows.push(WireRow {
+        line: above_line,
+        cells: Vec::new(),
+    });
+    h.deliver(Message::Frame {
+        terminal: TerminalId(1),
+        frame: cleared,
+    });
+    assert!(
+        !h.with_app(|app| app.chrome.scrolled_past_top),
+        "empty rows_above after Ctrl+L clear must turn off scrolled_past_top"
+    );
+
+    // Zooming a scrolled bottom horizontal-split pane moves it into the top row -> true; unzooming -> false.
+    let hsplit = Node::Split {
+        vertical: false,
+        share: caret_protocol::layout::WHOLE / 2,
+        first: Box::new(Node::Pane {
+            terminal: TerminalId(1),
+        }),
+        second: Box::new(Node::Pane {
+            terminal: TerminalId(2),
+        }),
+    };
+    h.deliver(Message::Layout {
+        session: SessionId(1),
+        tab: TerminalId(1),
+        root: hsplit,
+    });
+    h.deliver(Message::Frame {
+        terminal: TerminalId(2),
+        frame: wire_frame(&["bottom"], Some((0, 6)), 10, 0, Mode::empty()),
+    });
+    h.with_app_mut(|app| app.focus_pane(TerminalId(2)));
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+    h.with_app_mut(App::toggle_zoom);
+    assert!(h.with_app(|app| app.chrome.scrolled_past_top));
+    h.with_app_mut(|app| app.focus_pane(TerminalId(1)));
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
+
+    // Closing a scrolled active tab syncs scrolled_past_top to the revealed unscrolled tab.
+    h.deliver(Message::TabOpened {
+        session: SessionId(1),
+        index: 1,
+        tab: WireTab {
+            terminal: TerminalId(3),
+            title: "bash".to_owned(),
+            name: None,
+        },
+    });
+    h.with_app_mut(|app| app.show(1));
+    h.deliver(Message::Frame {
+        terminal: TerminalId(3),
+        frame: wire_frame(&["scrolled"], Some((0, 8)), 8, 0, Mode::empty()),
+    });
+    assert!(h.with_app(|app| app.chrome.scrolled_past_top));
+    h.deliver(Message::TabClosed {
+        session: SessionId(1),
+        terminal: TerminalId(3),
+    });
+    assert!(!h.with_app(|app| app.chrome.scrolled_past_top));
 }
 
 #[test]
