@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.1" date="2026-12-24">
+      <description>
+        <p>The floating toolbar backdrop appears only when top-edge panes have scrollback rows above the viewport, Ctrl+L keeps cleared rows hidden behind the toolbar at offset zero while retaining scrollback when scrolled up, and Caret builds against meridian-toolkit 0.8.2.</p>
+        <p xml:lang="uk">Фон плаваючої панелі інструментів з'являється лише тоді, коли верхні панелі мають рядки історії прокрутки над областю перегляду, Ctrl+L приховує очищені рядки за панеллю інструментів на нульовому зміщенні зі збереженням історії під час прокручування вгору, а Caret зібрано з meridian-toolkit 0.8.2.</p>
+        <p xml:lang="ru">Фон плавающей панели инструментов появляется только тогда, когда у верхних панелей есть строки истории прокрутки выше области просмотра, Ctrl+L скрывает очищенные строки за панелью инструментов на нулевом смещении с сохранением истории при прокрутке вверх, а Caret собран с meridian-toolkit 0.8.2.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-24">
       <description>
         <p>Terminal scrollback now flows beneath the floating glass toolbar with full-bleed split dividers and a floating Find overlay, the app switches to org.hexmoss.Caret with the localized Terminal name in menus and the About dialog, and Caret builds against meridian-toolkit 0.8.1.</p>
