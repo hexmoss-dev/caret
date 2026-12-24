@@ -448,6 +448,7 @@ impl App {
             .on_secondary_press(Message::NewTabMenu);
         let mut page = Page::new(content)
             .under_toolbar()
+            .scrolled_past_top(self.chrome.scrolled_past_top)
             .key("terminal")
             .toolbar_hidden(!self.chrome.header_bar || self.chrome.fullscreen)
             .leading(self.sessions_toolbar_button())

@@ -418,6 +418,10 @@ pub struct History {
     lines: VecDeque<Line>,
     /// The serial number of the oldest line; each line after has the next.
     first: u64,
+    /// Lines before this serial were pushed by a full-screen clear (CSI 2J) and stay
+    /// hidden from the under-toolbar strip at the live bottom until new output scrolls
+    /// past the top or the user scrolls up.
+    cleared_serial: u64,
     /// The row each line starts at, wrapped `columns` wide, counted from a row that stays
     /// put as the oldest lines go.
     starts: VecDeque<usize>,
@@ -545,12 +549,30 @@ impl History {
         self.trim();
     }
 
+    /// Marks all lines currently in history as preceding a full-screen clear.
+    pub fn mark_cleared(&mut self) {
+        self.cleared_serial = self.first + self.lines.len() as u64;
+    }
+
+    /// History rows pushed after the last full-screen clear.
+    #[must_use]
+    pub fn rows_since_clear(&self) -> usize {
+        if self.cleared_serial <= self.first {
+            return self.rows();
+        }
+        let index = (self.cleared_serial - self.first) as usize;
+        self.starts.get(index).map_or(0, |&start| self.end - start)
+    }
+
     /// Takes back the newest line, for a resize to put on the screen again.
     pub fn pop(&mut self) -> Option<Line> {
         let line = self.lines.pop_back()?;
         if let Some(start) = self.starts.pop_back() {
             self.end = start;
         }
+        self.cleared_serial = self
+            .cleared_serial
+            .min(self.first + self.lines.len() as u64);
         self.open = false;
         Some(line)
     }
@@ -591,6 +613,7 @@ impl History {
 
     pub fn clear(&mut self) {
         self.first += self.lines.len() as u64;
+        self.cleared_serial = self.first;
         self.lines.clear();
         self.starts.clear();
         self.end = 0;

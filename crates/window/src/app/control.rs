@@ -155,7 +155,7 @@ impl App {
     }
 
     /// Lets the focused pane take the whole tab, or gives the others their room back.
-    fn toggle_zoom(&mut self) {
+    pub(super) fn toggle_zoom(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.selected) else {
             return;
         };
@@ -164,6 +164,7 @@ impl App {
         }
         tab.zoomed = !tab.zoomed;
         self.resize_panes(self.selected);
+        self.sync_scrolled_past_top();
         self.dirty = true;
         self.draw();
     }
@@ -174,6 +175,7 @@ impl App {
             && std::mem::take(&mut tab.zoomed)
         {
             self.resize_panes(self.selected);
+            self.sync_scrolled_past_top();
         }
     }
 

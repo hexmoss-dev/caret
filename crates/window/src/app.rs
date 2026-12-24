@@ -1491,8 +1491,7 @@ impl App {
         self.placed().panes.iter().any(|&(terminal, rect)| {
             rect.y == area.y
                 && self.grid_of(terminal).is_some_and(|grid| {
-                    !grid.mode.contains(caret_protocol::Mode::ALT_SCREEN)
-                        && grid.history > grid.offset
+                    !grid.mode.contains(caret_protocol::Mode::ALT_SCREEN) && grid.has_output_above()
                 })
         })
     }

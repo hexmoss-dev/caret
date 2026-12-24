@@ -432,6 +432,7 @@ impl App {
         }
         self.retitle();
         if shows_another {
+            self.sync_scrolled_past_top();
             self.reveal();
         }
     }

@@ -70,6 +70,7 @@ pub struct Grid {
     pub lines: usize,
     /// Scrollback rows prepended above viewport line 0 for under-toolbar glass rendering.
     pub above: usize,
+    received_above: bool,
     pub cells: Vec<GpuCell>,
     pub cursor: Option<Cursor>,
     pub cursor_blinks: bool,
@@ -101,6 +102,14 @@ impl Grid {
 
     pub fn has_selection(&self) -> bool {
         self.selection.is_some()
+    }
+
+    pub fn has_output_above(&self) -> bool {
+        if self.above > 0 && self.received_above {
+            self.rows.iter().take(self.above).any(|row| !row.is_empty())
+        } else {
+            self.history > self.offset
+        }
     }
 
     /// The characters of `line` as a screen reader reads them, left to right.
@@ -184,6 +193,9 @@ impl Grid {
             }
         }
         self.above = above;
+        if above == 0 {
+            self.received_above = false;
+        }
         self.rows = new_rows;
         self.cells = new_cells;
         self.stale = vec![true; total];
@@ -211,6 +223,7 @@ impl Grid {
             let target = if line <= lines {
                 self.above + line
             } else {
+                self.received_above = true;
                 let offset = line - (lines + 1);
                 if offset >= self.above {
                     continue;
