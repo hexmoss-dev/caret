@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.5.0
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,11 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.6.0-1
+- Flow terminal scrollback under the floating glass toolbar with a floating Find overlay
+- Switch application ID to org.hexmoss.Caret and show the localized Terminal name in desktop entries and the About dialog
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.1
+
 * Tue Dec 22 2026 sachesi <xsachesi@pm.me> - 0.5.0-1
 - Adopt sculpted satin application icon
 - Build with meridian-toolkit, meridian-loop, and meridian-i18n 0.7.0
