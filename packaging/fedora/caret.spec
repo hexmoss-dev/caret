@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.6.1
+Version:        0.6.2
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,9 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.6.2-1
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.3
+
 * Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.6.1-1
 - Show the floating toolbar backdrop only when top-edge panes have scrollback above the viewport and keep Ctrl+L cleared rows hidden at offset zero
 - Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.2
