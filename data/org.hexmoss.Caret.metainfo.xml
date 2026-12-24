@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.2" date="2026-12-24">
+      <description>
+        <p>Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.3.</p>
+        <p xml:lang="uk">Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.8.3.</p>
+        <p xml:lang="ru">Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.8.3.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-24">
       <description>
         <p>The floating toolbar backdrop appears only when top-edge panes have scrollback rows above the viewport, Ctrl+L keeps cleared rows hidden behind the toolbar at offset zero while retaining scrollback when scrolled up, and Caret builds against meridian-toolkit 0.8.2.</p>
