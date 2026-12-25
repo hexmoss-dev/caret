@@ -19,6 +19,7 @@ pub struct Search {
     /// Lines left to look in, the first counting twice: once from where the search
     /// started, once more at the end for the rest of it.
     left: u64,
+    haystack: Vec<(char, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,7 @@ impl Search {
             next: from.line.clamp(*serials.start(), *serials.end()),
             bound: Some(from.cell),
             left: serials.end() - serials.start() + 2,
+            haystack: Vec::new(),
         })
     }
 
@@ -85,13 +87,16 @@ impl Search {
     }
 
     /// The first and last cell of the match in `line` nearest the start of the search.
-    fn find_in(&self, line: &Line) -> Option<(usize, usize)> {
-        let mut haystack = Vec::with_capacity(line.width());
+    fn find_in(&mut self, line: &Line) -> Option<(usize, usize)> {
+        self.haystack.clear();
+        self.haystack.reserve(line.width());
         for (cell, (text, _)) in line.cells().iter().enumerate() {
-            haystack.extend(text.chars().map(|c| (fold(c, self.folded), cell)));
+            self.haystack
+                .extend(text.chars().map(|c| (fold(c, self.folded), cell)));
         }
         let length = self.needle.len();
-        let mut matches = haystack
+        let mut matches = self
+            .haystack
             .windows(length)
             .filter(|window| {
                 window
@@ -116,3 +121,6 @@ fn fold(c: char, folded: bool) -> char {
         c
     }
 }
+
+#[cfg(test)]
+mod tests;
