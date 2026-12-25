@@ -60,21 +60,32 @@ fn bar_hint(keys: &str, action: &str) -> [status::Span; 2] {
     ]
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum TextError {
+    #[error("reading the terminal: {0}")]
+    ReadTerminal(#[source] rustix::io::Errno),
+    #[error("setting the terminal up: {0}")]
+    ConfigureTerminal(#[source] rustix::io::Errno),
+    #[error(transparent)]
+    Connect(#[from] caret_protocol::client::ConnectError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("the server closed the connection")]
+    Closed,
+}
+
 /// Shows `session` in this terminal until it is detached or ends.
 ///
 /// # Errors
 ///
 /// When standard input is not a terminal, or the server cannot be reached.
-pub fn run(session: SessionId) -> Result<(), String> {
+pub fn run(session: SessionId) -> Result<(), TextError> {
     let stdin = io::stdin();
-    let saved =
-        termios::tcgetattr(&stdin).map_err(|error| format!("reading the terminal: {error}"))?;
-    let (mut stream, _) = caret_protocol::client::connect(crate::APP_ID, caret_protocol::NEWEST)
-        .map_err(|error| error.to_string())?;
+    let saved = termios::tcgetattr(&stdin).map_err(TextError::ReadTerminal)?;
+    let (mut stream, _) = caret_protocol::client::connect(crate::APP_ID, caret_protocol::NEWEST)?;
     let mut raw = saved.clone();
     raw.make_raw();
-    termios::tcsetattr(&stdin, OptionalActions::Now, &raw)
-        .map_err(|error| format!("setting the terminal up: {error}"))?;
+    termios::tcsetattr(&stdin, OptionalActions::Now, &raw).map_err(TextError::ConfigureTerminal)?;
     let mut host = host::probe();
     host.console = std::env::var("TERM").is_ok_and(|term| term.starts_with("linux"));
     let restore = Restore {
@@ -317,11 +328,11 @@ enum Drag {
     Program(TerminalId),
 }
 
-fn show(stream: &mut UnixStream, session: SessionId, host: Host) -> Result<(), String> {
-    let writer = stream.try_clone().map_err(|error| error.to_string())?;
+fn show(stream: &mut UnixStream, session: SessionId, host: Host) -> Result<(), TextError> {
+    let writer = stream.try_clone()?;
     let (events, received) = mpsc::channel();
     take_signals(events.clone());
-    let mut reader = stream.try_clone().map_err(|error| error.to_string())?;
+    let mut reader = stream.try_clone()?;
     let from_server = events.clone();
     std::thread::spawn(move || {
         while let Ok(Some(message)) = caret_protocol::receive::<Message>(&mut reader) {
@@ -1330,7 +1341,7 @@ impl Client {
     }
 
     /// Takes in one event; false once the client should end.
-    fn event(&mut self, event: Event) -> Result<bool, String> {
+    fn event(&mut self, event: Event) -> Result<bool, TextError> {
         match event {
             Event::Message(message) => Ok(self.message(message)),
             Event::Typed(_) | Event::TypedInPart => {
@@ -1345,7 +1356,7 @@ impl Client {
                 }
                 Ok(going_on)
             }
-            Event::Closed => Err("the server closed the connection".to_owned()),
+            Event::Closed => Err(TextError::Closed),
             Event::Stopped => Ok(false),
             Event::Resized => {
                 let size = window_size();
@@ -1398,3 +1409,6 @@ fn base64(bytes: &[u8]) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,7 +2,7 @@ use toml_edit::DocumentMut;
 
 use super::*;
 
-fn read(text: &str) -> Result<Preset, String> {
+fn read(text: &str) -> Result<Preset, PresetError> {
     let document = text.parse::<DocumentMut>().unwrap();
     Preset::read("dev", document.as_table())
 }
@@ -10,9 +10,12 @@ fn read(text: &str) -> Result<Preset, String> {
 #[test]
 fn a_layout_past_what_a_tab_or_the_stack_takes_is_refused() {
     let nested = format!("{}a{}", "(".repeat(200_000), ")".repeat(200_000));
-    assert!(parse_layout(&nested).is_err());
+    assert_eq!(parse_layout(&nested), Err(PresetError::TooDeep));
     let names: Vec<String> = (0..=MOST_PANES).map(|at| format!("p{at}")).collect();
-    assert!(parse_layout(&names.join(" | ")).is_err());
+    assert_eq!(
+        parse_layout(&names.join(" | ")),
+        Err(PresetError::TooManyPanes)
+    );
     let names = &names[..MOST_PANES];
     assert!(parse_layout(&names.join(" | ")).is_ok());
 }
@@ -69,19 +72,24 @@ fn panes_without_a_size_share_what_the_others_leave() {
 
 #[test]
 fn a_layout_that_cannot_be_made_says_why() {
-    for (layout, why) in [
-        ("a", "only one pane"),
-        ("a | b / c", "parentheses"),
-        ("(a | b", "without its `)`"),
-        ("a | b)", "without its `(`"),
-        ("a | ", "missing a pane"),
-        ("a 100% | b", "not from 1% to 99%"),
-        ("a 70% | b 40%", "110%"),
-        ("a 60% | b 30%", "90%"),
-        ("(a | b) 50%", "all the room"),
+    for (layout, expected, why) in [
+        ("a", PresetError::SinglePane, "only one pane"),
+        ("a | b / c", PresetError::MixedDirections, "parentheses"),
+        ("(a | b", PresetError::UnmatchedOpen, "without its `)`"),
+        ("a | b)", PresetError::UnmatchedClose, "without its `(`"),
+        ("a | ", PresetError::MissingPane, "missing a pane"),
+        (
+            "a 100% | b",
+            PresetError::InvalidPercent("100%".to_owned()),
+            "not from 1% to 99%",
+        ),
+        ("a 70% | b 40%", PresetError::InvalidRowTotal(110), "110%"),
+        ("a 60% | b 30%", PresetError::InvalidRowTotal(90), "90%"),
+        ("(a | b) 50%", PresetError::SizedSinglePart, "all the room"),
     ] {
         let error = read(&format!("layout = \"{layout}\"")).unwrap_err();
-        assert!(error.contains(why), "{layout}: {error}");
+        assert_eq!(error, expected, "{layout}");
+        assert!(error.to_string().contains(why), "{layout}: {error}");
     }
 }
 
@@ -107,27 +115,44 @@ fn panes_take_their_settings_and_one_is_kept() {
 
 #[test]
 fn settings_that_contradict_each_other_say_why() {
-    for (text, why) in [
+    for (text, expected, why) in [
         (
             "[panes.a]\nkeep = true\n[panes.b]\nkeep = true\n",
+            PresetError::MultipleKeep,
             "more than one",
         ),
         (
             "[panes.a]\nkeep = true\ncommand = \"top\"\n",
+            PresetError::KeepWithCommand("a".to_owned()),
             "already running",
         ),
-        ("[panes.c]\nkeep = true\n", "no pane `c`"),
-        ("[panes.a]\nkep = true\n", "no setting `kep`"),
-        ("[panes.a]\ncommand = \"'open\"\n", "open quote"),
+        (
+            "[panes.c]\nkeep = true\n",
+            PresetError::UnknownPane("c".to_owned()),
+            "no pane `c`",
+        ),
+        (
+            "[panes.a]\nkep = true\n",
+            PresetError::UnknownPaneSetting {
+                pane: "a".to_owned(),
+                key: "kep".to_owned(),
+            },
+            "no setting `kep`",
+        ),
+        (
+            "[panes.a]\ncommand = \"'open\"\n",
+            PresetError::CommandOpenQuote("a".to_owned()),
+            "open quote",
+        ),
     ] {
         let error = read(&format!("layout = \"a | b\"\n{text}")).unwrap_err();
-        assert!(error.contains(why), "{text}: {error}");
+        assert_eq!(error, expected, "{text}");
+        assert!(error.to_string().contains(why), "{text}: {error}");
     }
-    assert!(read("").unwrap_err().contains("no `layout`"));
-    assert!(
-        read("layout = \"a | b\"\nsize = 3\n")
-            .unwrap_err()
-            .contains("`size`")
+    assert_eq!(read(""), Err(PresetError::MissingLayout));
+    assert_eq!(
+        read("layout = \"a | b\"\nsize = 3\n"),
+        Err(PresetError::UnknownSetting("size".to_owned()))
     );
 }
 
@@ -140,7 +165,8 @@ fn a_name_used_twice_gives_both_panes_its_settings() {
     assert!(panes[1].keep);
     assert!(!preset.opens_tab);
     let error = read("layout = \"a | a\"\n[panes.a]\nkeep = true\n").unwrap_err();
-    assert!(error.contains("more than one"), "{error}");
+    assert_eq!(error, PresetError::MultipleKeep);
+    assert!(error.to_string().contains("more than one"), "{error}");
 }
 
 #[test]
@@ -220,7 +246,15 @@ fn multi_pane_rows_preserve_order_and_shares() {
     assert!((picture[3][2] - 0.4).abs() < 0.001);
 
     let single_paren = read("layout = \"(a)\"").expect_err("single pane must fail");
-    assert!(single_paren.contains("only one pane"), "{single_paren}");
+    assert_eq!(single_paren, PresetError::SinglePane);
+    assert!(
+        single_paren.to_string().contains("only one pane"),
+        "{single_paren}"
+    );
     let sized_single = read("layout = \"a 50%\"").expect_err("sized single pane must fail");
-    assert!(sized_single.contains("all the room"), "{sized_single}");
+    assert_eq!(sized_single, PresetError::SizedSinglePart);
+    assert!(
+        sized_single.to_string().contains("all the room"),
+        "{sized_single}"
+    );
 }
