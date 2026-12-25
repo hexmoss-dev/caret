@@ -676,3 +676,46 @@ fn text_keeps_its_own_address_while_numbers_are_taken_back() {
         }
     }
 }
+
+#[test]
+fn title_stack_evicts_oldest_past_cap_and_pops_lifo() {
+    let mut term = term(10, 2);
+    for index in 0..MAX_TITLES + 2 {
+        term.advance(format!("\x1b]0;title-{index}\x07\x1b[22t").as_bytes());
+    }
+    term.advance(b"\x1b]0;current\x07");
+    assert_eq!(term.title(), "current");
+
+    for expected in (2..MAX_TITLES + 2).rev() {
+        term.advance(b"\x1b[23t");
+        assert_eq!(term.title(), format!("title-{expected}"));
+    }
+    term.advance(b"\x1b[23t");
+    assert_eq!(term.title(), "title-2");
+}
+
+#[test]
+fn keyboard_stack_evicts_oldest_past_cap_and_pops_lifo() {
+    let mut term = term(10, 2);
+    for step in 1..=MAX_KEYBOARD_STACK + 2 {
+        let flags = (step % 31) as u16 + 1;
+        term.advance(format!("\x1b[>{flags}u").as_bytes());
+    }
+    let top_flags = ((MAX_KEYBOARD_STACK + 2) % 31) as u8 + 1;
+    assert_eq!(term.keyboard_flags(), top_flags);
+
+    term.advance(b"\x1b[?1049h");
+    assert_eq!(term.keyboard_flags(), 0);
+    term.advance(b"\x1b[>3u");
+    assert_eq!(term.keyboard_flags(), 3);
+    term.advance(b"\x1b[?1049l");
+    assert_eq!(term.keyboard_flags(), top_flags);
+
+    for step in (2..MAX_KEYBOARD_STACK + 2).rev() {
+        let expected = (step % 31) as u8 + 1;
+        term.advance(b"\x1b[<u");
+        assert_eq!(term.keyboard_flags(), expected);
+    }
+    term.advance(b"\x1b[<u");
+    assert_eq!(term.keyboard_flags(), 0);
+}
