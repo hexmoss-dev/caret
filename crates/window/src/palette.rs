@@ -74,6 +74,18 @@ fn selection_over(background: Rgb, tint: Color) -> Rgb {
     mix(background, from_color(tint), tint[3].clamp(0.0, 1.0))
 }
 
+#[derive(Debug, thiserror::Error)]
+enum PaletteError {
+    #[error(transparent)]
+    Read(#[from] std::io::Error),
+    #[error(transparent)]
+    Toml(#[from] toml_edit::TomlError),
+    #[error("`{key}` is not a colour such as \"#1d1d20\"")]
+    InvalidColor { key: &'static str },
+    #[error("`palette` is not a list of 16 colours")]
+    InvalidPalette,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub foreground: Rgb,
@@ -116,8 +128,10 @@ impl Palette {
         let Some(path) = config::scheme_path(name) else {
             return own;
         };
-        let read = std::fs::read_to_string(&path).map_err(|error| error.to_string());
-        match read.and_then(|text| Self::parse(&text, style.selection())) {
+        let loaded = std::fs::read_to_string(&path)
+            .map_err(PaletteError::from)
+            .and_then(|text| Self::parse(&text, style.selection()));
+        match loaded {
             Ok(palette) => palette,
             Err(error) => {
                 tracing::warn!("{}: {error}", path.display());
@@ -127,15 +141,13 @@ impl Palette {
     }
 
     /// The scheme a file holds, tinting its selection with `selection_tint` when omitted.
-    fn parse(text: &str, selection_tint: Color) -> Result<Self, String> {
-        let document = text
-            .parse::<DocumentMut>()
-            .map_err(|error| error.to_string())?;
-        let color = |key: &str| {
+    fn parse(text: &str, selection_tint: Color) -> Result<Self, PaletteError> {
+        let document = text.parse::<DocumentMut>()?;
+        let color = |key: &'static str| {
             document
                 .get(key)
                 .and_then(|item| hex(item.as_str()?))
-                .ok_or_else(|| format!("`{key}` is not a colour such as \"#1d1d20\""))
+                .ok_or(PaletteError::InvalidColor { key })
         };
         let background = color("background")?;
         let ansi: Option<Vec<Rgb>> = document
@@ -144,7 +156,7 @@ impl Palette {
             .and_then(|colors| colors.iter().map(|color| hex(color.as_str()?)).collect());
         let ansi = ansi
             .and_then(|ansi| <[Rgb; 16]>::try_from(ansi).ok())
-            .ok_or("`palette` is not a list of 16 colours")?;
+            .ok_or(PaletteError::InvalidPalette)?;
         let selection = if document.contains_key("selection") {
             color("selection")?
         } else {
@@ -186,94 +198,4 @@ fn mix(from: Rgb, to: Rgb, amount: f32) -> Rgb {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SCHEME: &str = "foreground = \"#eeeeee\"\nbackground = \"#101010\"\n\
-        palette = [\"#000000\", \"#100000\", \"#200000\", \"#300000\", \"#400000\", \
-        \"#500000\", \"#600000\", \"#700000\", \"#800000\", \"#900000\", \"#a00000\", \
-        \"#b00000\", \"#c00000\", \"#d00000\", \"#e00000\", \"#ff0000\"]\n";
-
-    #[test]
-    fn a_scheme_file_gives_every_colour_and_tints_a_selection_it_lacks() {
-        let tinted_dark = Style::new(Choices {
-            scheme: Scheme::Dark,
-            accent: 0x7856d8,
-            surface_tint: 0.08,
-            ..Choices::default()
-        });
-        let palette = Palette::parse(SCHEME, tinted_dark.selection()).expect("the scheme is whole");
-        assert_eq!(palette.foreground, rgb(0xeeeeee));
-        assert_eq!(palette.background, rgb(0x101010));
-        assert_eq!(palette.ansi[15], rgb(0xff0000));
-        assert_eq!(
-            palette.selection,
-            selection_over(rgb(0x101010), tinted_dark.selection())
-        );
-        let chosen = Palette::parse(
-            &format!("{SCHEME}selection = \"#333333\"\n"),
-            default_style(false).selection(),
-        );
-        assert_eq!(chosen.map(|palette| palette.selection), Ok(rgb(0x333333)));
-    }
-
-    #[test]
-    fn builtin_scheme_derives_ground_ink_and_selection_from_toolkit_style() {
-        let plain = Style::new(Choices {
-            scheme: Scheme::Dark,
-            accent: 0x7856d8,
-            surface_tint: 0.0,
-            ..Choices::default()
-        });
-        let tinted = Style::new(Choices {
-            scheme: Scheme::Dark,
-            accent: 0x7856d8,
-            surface_tint: 0.08,
-            ..Choices::default()
-        });
-        let plain_palette = Palette::named_in(OWN, &plain);
-        let tinted_palette = Palette::named_in(OWN, &tinted);
-        assert_eq!(
-            plain_palette.background,
-            from_color(plain.dialog.background)
-        );
-        assert_eq!(
-            plain_palette.foreground,
-            from_color(plain.dialog.foreground)
-        );
-        assert_eq!(
-            tinted_palette.background,
-            from_color(tinted.dialog.background)
-        );
-        assert_ne!(plain_palette.background, tinted_palette.background);
-        assert_eq!(
-            tinted_palette.selection,
-            selection_over(tinted_palette.background, tinted.selection())
-        );
-
-        let light_tinted = Style::new(Choices {
-            scheme: Scheme::Light,
-            accent: 0x2f6fed,
-            surface_tint: 0.08,
-            ..Choices::default()
-        });
-        let light_palette = Palette::named_in(OWN, &light_tinted);
-        assert_eq!(
-            light_palette.background,
-            from_color(light_tinted.dialog.background)
-        );
-        assert_eq!(
-            light_palette.foreground,
-            from_color(light_tinted.dialog.foreground)
-        );
-    }
-
-    #[test]
-    fn a_scheme_missing_a_colour_or_with_a_wrong_one_is_refused() {
-        let selection = default_style(true).selection();
-        assert!(Palette::parse(&SCHEME.replace("#eeeeee", "white"), selection).is_err());
-        assert!(Palette::parse(&SCHEME.replace("\"#ff0000\"", ""), selection).is_err());
-        assert!(Palette::parse(&SCHEME.replace("foreground", "fg"), selection).is_err());
-        assert!(Palette::parse(&format!("{SCHEME}selection = 3\n"), selection).is_err());
-    }
-}
+mod tests;

@@ -13,6 +13,58 @@ use crate::shortcuts::Shortcut;
 /// settings must not be able to run the window out of stack.
 const DEEPEST_PARENTHESES: usize = 64;
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PresetError {
+    #[error("`layout` is not text")]
+    LayoutNotText,
+    #[error("`shortcut` is not a key such as \"Ctrl+Alt+1\"")]
+    InvalidShortcut,
+    #[error("`panes` is not a table")]
+    PanesNotTable,
+    #[error("it has no setting `{0}`")]
+    UnknownSetting(String),
+    #[error("it has no `layout`")]
+    MissingLayout,
+    #[error("its `layout` has only one pane")]
+    SinglePane,
+    #[error("its `layout` has no pane `{0}`")]
+    UnknownPane(String),
+    #[error("more than one pane has `keep`")]
+    MultipleKeep,
+    #[error("pane `{0}` has both `keep` and `command`, and a kept pane is already running")]
+    KeepWithCommand(String),
+    #[error("pane `{0}` is not a table")]
+    PaneNotTable(String),
+    #[error("pane `{0}`: `command` is not text")]
+    CommandNotText(String),
+    #[error("pane `{0}`: `command` has an open quote")]
+    CommandOpenQuote(String),
+    #[error("pane `{0}`: `directory` is not text")]
+    DirectoryNotText(String),
+    #[error("pane `{0}`: `keep` is not true or false")]
+    KeepNotBool(String),
+    #[error("pane `{pane}` has no setting `{key}`")]
+    UnknownPaneSetting { pane: String, key: String },
+    #[error("`{0}` is not from 1% to 99%")]
+    InvalidPercent(String),
+    #[error("`layout` has a `)` without its `(`")]
+    UnmatchedClose,
+    #[error("`layout` has more than {} panes", MOST_PANES)]
+    TooManyPanes,
+    #[error("`layout` needs parentheses between `|` and `/`")]
+    MixedDirections,
+    #[error("`layout` gives a size to what has all the room")]
+    SizedSinglePart,
+    #[error("`layout` nests its parentheses too deep")]
+    TooDeep,
+    #[error("`layout` has a `(` without its `)`")]
+    UnmatchedOpen,
+    #[error("`layout` is missing a pane")]
+    MissingPane,
+    #[error("`layout` asks for {0}% of the room in one row")]
+    InvalidRowTotal(u32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
     pub name: String,
@@ -46,30 +98,30 @@ pub struct PresetPane {
 
 impl Preset {
     /// The preset `name` as `table`, its file, gives it, or what is wrong with it.
-    pub fn read(name: &str, table: &dyn TableLike) -> Result<Self, String> {
+    pub fn read(name: &str, table: &dyn TableLike) -> Result<Self, PresetError> {
         let mut layout = None;
         let mut shortcut = None;
         let mut settings = HashMap::new();
         for (key, item) in table.iter() {
             match key {
-                "layout" => layout = Some(item.as_str().ok_or("`layout` is not text")?),
+                "layout" => layout = Some(item.as_str().ok_or(PresetError::LayoutNotText)?),
                 "shortcut" => {
                     shortcut = Some(
                         item.as_str()
                             .and_then(Shortcut::parse)
-                            .ok_or("`shortcut` is not a key such as \"Ctrl+Alt+1\"")?,
+                            .ok_or(PresetError::InvalidShortcut)?,
                     );
                 }
                 "panes" => {
-                    let panes = item.as_table_like().ok_or("`panes` is not a table")?;
+                    let panes = item.as_table_like().ok_or(PresetError::PanesNotTable)?;
                     for (pane, item) in panes.iter() {
                         settings.insert(pane.to_owned(), pane_settings(pane, item)?);
                     }
                 }
-                _ => return Err(format!("it has no setting `{key}`")),
+                _ => return Err(PresetError::UnknownSetting(key.to_owned())),
             }
         }
-        let mut shape = parse_layout(layout.ok_or("it has no `layout`")?)?;
+        let mut shape = parse_layout(layout.ok_or(PresetError::MissingLayout)?)?;
         let opens_tab = shape.settle(&settings)?;
         Ok(Self {
             name: name.to_owned(),
@@ -144,16 +196,16 @@ impl Shape {
     /// that starts nothing of its own.
     /// Gives the panes their settings and marks the one to keep, and says whether the
     /// layout has to open in a new tab. A name used twice gives both panes its settings.
-    fn settle(&mut self, settings: &HashMap<String, PresetPane>) -> Result<bool, String> {
+    fn settle(&mut self, settings: &HashMap<String, PresetPane>) -> Result<bool, PresetError> {
         let mut panes = self.panes_mut();
         if panes.len() < 2 {
-            return Err("its `layout` has only one pane".to_owned());
+            return Err(PresetError::SinglePane);
         }
         if let Some(unknown) = settings
             .keys()
             .find(|name| !panes.iter().any(|pane| pane.name == **name))
         {
-            return Err(format!("its `layout` has no pane `{unknown}`"));
+            return Err(PresetError::UnknownPane(unknown.clone()));
         }
         for pane in &mut panes {
             if let Some(set) = settings.get(&pane.name) {
@@ -164,16 +216,13 @@ impl Shape {
             }
         }
         if panes.iter().filter(|pane| pane.keep).count() > 1 {
-            return Err("more than one pane has `keep`".to_owned());
+            return Err(PresetError::MultipleKeep);
         }
         if let Some(pane) = panes
             .iter()
             .find(|pane| pane.keep && !pane.command.is_empty())
         {
-            return Err(format!(
-                "pane `{}` has both `keep` and `command`, and a kept pane is already running",
-                pane.name
-            ));
+            return Err(PresetError::KeepWithCommand(pane.name.clone()));
         }
         if panes.iter().any(|pane| pane.keep) {
             return Ok(false);
@@ -216,32 +265,37 @@ impl Shape {
     }
 }
 
-fn pane_settings(name: &str, item: &Item) -> Result<PresetPane, String> {
+fn pane_settings(name: &str, item: &Item) -> Result<PresetPane, PresetError> {
     let table = item
         .as_table_like()
-        .ok_or_else(|| format!("pane `{name}` is not a table"))?;
+        .ok_or_else(|| PresetError::PaneNotTable(name.to_owned()))?;
     let mut pane = PresetPane::default();
     for (key, value) in table.iter() {
         match key {
             "command" => {
                 let line = value
                     .as_str()
-                    .ok_or_else(|| format!("pane `{name}`: `command` is not text"))?;
+                    .ok_or_else(|| PresetError::CommandNotText(name.to_owned()))?;
                 pane.command = shlex::split(line)
-                    .ok_or_else(|| format!("pane `{name}`: `command` has an open quote"))?;
+                    .ok_or_else(|| PresetError::CommandOpenQuote(name.to_owned()))?;
             }
             "directory" => {
                 let directory = value
                     .as_str()
-                    .ok_or_else(|| format!("pane `{name}`: `directory` is not text"))?;
+                    .ok_or_else(|| PresetError::DirectoryNotText(name.to_owned()))?;
                 pane.directory = Some(directory.to_owned());
             }
             "keep" => {
                 pane.keep = value
                     .as_bool()
-                    .ok_or_else(|| format!("pane `{name}`: `keep` is not true or false"))?;
+                    .ok_or_else(|| PresetError::KeepNotBool(name.to_owned()))?;
             }
-            _ => return Err(format!("pane `{name}` has no setting `{key}`")),
+            _ => {
+                return Err(PresetError::UnknownPaneSetting {
+                    pane: name.to_owned(),
+                    key: key.to_owned(),
+                });
+            }
         }
     }
     Ok(pane)
@@ -257,7 +311,7 @@ enum Token<'a> {
     Close,
 }
 
-fn tokens(layout: &str) -> Result<Vec<Token<'_>>, String> {
+fn tokens(layout: &str) -> Result<Vec<Token<'_>>, PresetError> {
     let mut tokens = Vec::new();
     let mut rest = layout.trim_start();
     while let Some(first) = rest.chars().next() {
@@ -282,7 +336,7 @@ fn tokens(layout: &str) -> Result<Vec<Token<'_>>, String> {
                             .parse()
                             .ok()
                             .filter(|percent| (1..100).contains(percent))
-                            .ok_or_else(|| format!("`{word}` is not from 1% to 99%"))?,
+                            .ok_or_else(|| PresetError::InvalidPercent(word.to_owned()))?,
                     ),
                     None => Token::Name(word),
                 });
@@ -295,7 +349,7 @@ fn tokens(layout: &str) -> Result<Vec<Token<'_>>, String> {
 }
 
 /// `layout` as a tree of panes without their settings, each named once.
-fn parse_layout(layout: &str) -> Result<Shape, String> {
+fn parse_layout(layout: &str) -> Result<Shape, PresetError> {
     let tokens = tokens(layout)?;
     let mut parser = Parser {
         tokens: &tokens,
@@ -305,10 +359,10 @@ fn parse_layout(layout: &str) -> Result<Shape, String> {
     };
     let shape = parser.group()?;
     if parser.at < parser.tokens.len() {
-        return Err("`layout` has a `)` without its `(`".to_owned());
+        return Err(PresetError::UnmatchedClose);
     }
     if parser.panes > MOST_PANES {
-        return Err(format!("`layout` has more than {MOST_PANES} panes"));
+        return Err(PresetError::TooManyPanes);
     }
     Ok(shape)
 }
@@ -329,12 +383,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Panes and groups all side by side or all under each other.
-    fn group(&mut self) -> Result<Shape, String> {
+    fn group(&mut self) -> Result<Shape, PresetError> {
         let first = self.part()?;
         let Some(token @ (Token::Side | Token::Under)) = self.tokens.get(self.at) else {
             let (shape, percent) = first;
             if percent.is_some() {
-                return Err("`layout` gives a size to what has all the room".to_owned());
+                return Err(PresetError::SizedSinglePart);
             }
             return Ok(shape);
         };
@@ -344,7 +398,7 @@ impl<'a> Parser<'a> {
             self.at += 1;
             let side = *token == Token::Side;
             if side != vertical {
-                return Err("`layout` needs parentheses between `|` and `/`".to_owned());
+                return Err(PresetError::MixedDirections);
             }
             parts.push(self.part()?);
         }
@@ -352,7 +406,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A pane or a group in parentheses, and the size it asks for.
-    fn part(&mut self) -> Result<(Shape, Option<u8>), String> {
+    fn part(&mut self) -> Result<(Shape, Option<u8>), PresetError> {
         let shape = match self.next() {
             Some(Token::Name(name)) => {
                 self.panes += 1;
@@ -363,17 +417,17 @@ impl<'a> Parser<'a> {
             }
             Some(Token::Open) => {
                 if self.depth == DEEPEST_PARENTHESES {
-                    return Err("`layout` nests its parentheses too deep".to_owned());
+                    return Err(PresetError::TooDeep);
                 }
                 self.depth += 1;
                 let shape = self.group()?;
                 self.depth -= 1;
                 if self.next() != Some(&Token::Close) {
-                    return Err("`layout` has a `(` without its `)`".to_owned());
+                    return Err(PresetError::UnmatchedOpen);
                 }
                 shape
             }
-            _ => return Err("`layout` is missing a pane".to_owned()),
+            _ => return Err(PresetError::MissingPane),
         };
         let percent = if let Some(&Token::Percent(percent)) = self.tokens.get(self.at) {
             self.at += 1;
@@ -386,7 +440,7 @@ impl<'a> Parser<'a> {
 }
 
 /// `parts` in a row, those without a size sharing what the others leave.
-fn joined(parts: Vec<(Shape, Option<u8>)>, vertical: bool) -> Result<Shape, String> {
+fn joined(parts: Vec<(Shape, Option<u8>)>, vertical: bool) -> Result<Shape, PresetError> {
     let asked: u32 = parts
         .iter()
         .filter_map(|(_, percent)| percent.map(u32::from))
@@ -396,7 +450,7 @@ fn joined(parts: Vec<(Shape, Option<u8>)>, vertical: bool) -> Result<Shape, Stri
         .filter(|(_, percent)| percent.is_none())
         .count() as u32;
     if asked > 100 || (unsized_parts > 0 && asked >= 100) || (unsized_parts == 0 && asked != 100) {
-        return Err(format!("`layout` asks for {asked}% of the room in one row"));
+        return Err(PresetError::InvalidRowTotal(asked));
     }
     let rest = if unsized_parts == 0 {
         0.0
@@ -408,7 +462,7 @@ fn joined(parts: Vec<(Shape, Option<u8>)>, vertical: bool) -> Result<Shape, Stri
         .map(|(shape, percent)| (shape, percent.map_or(rest, f64::from)))
         .collect();
     let Some(first) = sized.pop_front() else {
-        return Err("`layout` is missing a pane".to_owned());
+        return Err(PresetError::MissingPane);
     };
     Ok(fold_row(first, sized, vertical))
 }
