@@ -275,12 +275,12 @@ impl Term {
             18 => self.reply(&format!("\x1b[8;{lines};{columns}t")),
             22 => {
                 if self.titles.len() == MAX_TITLES {
-                    self.titles.remove(0);
+                    self.titles.pop_front();
                 }
-                self.titles.push(self.title.clone());
+                self.titles.push_back(self.title.clone());
             }
             23 => {
-                if let Some(title) = self.titles.pop() {
+                if let Some(title) = self.titles.pop_back() {
                     self.set_title(title);
                 }
             }
@@ -454,16 +454,16 @@ impl Term {
         let screen = usize::from(self.alt_active);
         let stack = &mut self.keyboard_stack[screen];
         if stack.len() == MAX_KEYBOARD_STACK {
-            stack.remove(0);
+            stack.pop_front();
         }
-        stack.push(self.keyboard[screen]);
+        stack.push_back(self.keyboard[screen]);
         self.keyboard[screen] = flags as u8 & 0x1f;
     }
 
     fn pop_keyboard(&mut self, count: usize) {
         let screen = usize::from(self.alt_active);
         for _ in 0..count {
-            if let Some(flags) = self.keyboard_stack[screen].pop() {
+            if let Some(flags) = self.keyboard_stack[screen].pop_back() {
                 self.keyboard[screen] = flags;
             } else {
                 self.keyboard[screen] = 0;

@@ -7,7 +7,7 @@ mod osc;
 mod tests;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::{Range, RangeInclusive};
 use std::path::PathBuf;
 
@@ -355,9 +355,9 @@ pub struct Term {
     cursor_style: Option<CursorStyle>,
     /// The keyboard enhancement flags in force, and those pushed, for each screen.
     keyboard: [u8; 2],
-    keyboard_stack: [Vec<u8>; 2],
+    keyboard_stack: [VecDeque<u8>; 2],
     title: String,
-    titles: Vec<String>,
+    titles: VecDeque<String>,
     palette: Palette,
     links: Links,
     options: Options,
@@ -390,9 +390,9 @@ impl Term {
             modes: Modes::default(),
             cursor_style: None,
             keyboard: [0; 2],
-            keyboard_stack: [Vec::new(), Vec::new()],
+            keyboard_stack: [VecDeque::new(), VecDeque::new()],
             title: String::new(),
-            titles: Vec::new(),
+            titles: VecDeque::new(),
             palette: Palette::default(),
             links: Links::default(),
             options,
@@ -1051,7 +1051,7 @@ impl Term {
         self.modes = Modes::default();
         self.cursor_style = None;
         self.keyboard = [0; 2];
-        self.keyboard_stack = [Vec::new(), Vec::new()];
+        self.keyboard_stack = [VecDeque::new(), VecDeque::new()];
         self.palette.reset_all();
         self.history.end_line();
         self.last = None;
