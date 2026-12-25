@@ -177,9 +177,11 @@ impl App {
                 return;
             }
         }
-        self.retitle();
         if shown {
             self.sync_scrolled_past_top();
+        }
+        self.retitle();
+        if shown {
             self.reveal();
         }
     }
@@ -276,8 +278,8 @@ impl App {
         }
         self.tabs[index].attention = false;
         self.remember_tab();
-        self.retitle();
         self.sync_scrolled_past_top();
+        self.retitle();
         self.reveal();
     }
 
@@ -291,8 +293,8 @@ impl App {
         }
         self.leave_focused();
         self.tabs[self.selected].focused = terminal;
-        self.unzoom();
         self.swap_focused();
+        self.unzoom();
         self.retitle();
         self.reveal();
     }

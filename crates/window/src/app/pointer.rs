@@ -127,8 +127,11 @@ impl App {
 
     /// The dividers a press where the pointer is would take hold of.
     pub(super) fn dividers_under_pointer(&self) -> Vec<Divider> {
-        self.placed()
-            .dividers_at(self.device_point(), self.junction_reach())
+        let point = self.device_point();
+        if self.area().is_none_or(|area| point.1 < f64::from(area.y)) {
+            return Vec::new();
+        }
+        self.placed().dividers_at(point, self.junction_reach())
     }
 
     /// Where the pointer is, in logical pixels from the window's corner.
