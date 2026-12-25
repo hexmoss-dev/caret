@@ -441,7 +441,7 @@ fn look(host: &Host) -> Request {
     }
     Request::Look {
         palette,
-        options: crate::app::options(&config),
+        options: crate::app::appearance::options(&config),
     }
 }
 

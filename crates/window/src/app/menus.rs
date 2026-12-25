@@ -590,7 +590,7 @@ impl App {
             .find_map(|placement| {
                 sheet.rows.iter().find_map(|row| {
                     (row.placement == placement
-                        && super::view::session_row_matches(row, &sheet.filter))
+                        && super::view::sessions_sheet::session_row_matches(row, &sheet.filter))
                     .then_some(row.session)
                 })
             })

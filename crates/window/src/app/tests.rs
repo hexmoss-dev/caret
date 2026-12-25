@@ -23,8 +23,9 @@ use meridian_toolkit::{
     Modifiers as Held, Role, WindowState as ToolkitWindowState,
 };
 
+use super::appearance::palette;
 use super::view::{self, Chrome, TabKey, Window};
-use super::{App, Asked, Backend, HeadlessBackend, on_disk, palette};
+use super::{App, Asked, Backend, HeadlessBackend, on_disk};
 use crate::atlas::Atlas;
 use crate::config::{Config, ScrollBars};
 use crate::connection::{Connection, Received};
@@ -1938,26 +1939,54 @@ fn sessions_dialog_key_routes_typing_and_escape_without_stealing_space_or_modifi
     };
 
     assert!(matches!(
-        view::sessions_dialog_key(&key(Keysym::b, "b", none), false, false, true),
+        view::sessions_sheet::sessions_dialog_key(&key(Keysym::b, "b", none), false, false, true),
         Some(view::Message::SessionSearchType(ref s)) if s == "b"
     ));
     // Space, modifier combos, and navigation keys do not open search.
     assert!(
-        view::sessions_dialog_key(&key(Keysym::space, " ", none), false, false, true).is_none()
+        view::sessions_sheet::sessions_dialog_key(
+            &key(Keysym::space, " ", none),
+            false,
+            false,
+            true
+        )
+        .is_none()
     );
-    assert!(view::sessions_dialog_key(&key(Keysym::f, "f", ctrl), false, false, true).is_none());
-    assert!(view::sessions_dialog_key(&key(Keysym::Down, "", none), false, false, true).is_none());
+    assert!(
+        view::sessions_sheet::sessions_dialog_key(&key(Keysym::f, "f", ctrl), false, false, true)
+            .is_none()
+    );
+    assert!(
+        view::sessions_sheet::sessions_dialog_key(&key(Keysym::Down, "", none), false, false, true)
+            .is_none()
+    );
     // Escape cancels selection first, then closes search, then lets the dialog close.
     assert!(matches!(
-        view::sessions_dialog_key(&key(Keysym::Escape, "", none), true, false, false),
+        view::sessions_sheet::sessions_dialog_key(
+            &key(Keysym::Escape, "", none),
+            true,
+            false,
+            false
+        ),
         Some(view::Message::SessionSelectCancel)
     ));
     assert!(matches!(
-        view::sessions_dialog_key(&key(Keysym::Escape, "", none), false, true, true),
+        view::sessions_sheet::sessions_dialog_key(
+            &key(Keysym::Escape, "", none),
+            false,
+            true,
+            true
+        ),
         Some(view::Message::SessionSearchClose)
     ));
     assert!(
-        view::sessions_dialog_key(&key(Keysym::Escape, "", none), false, false, true).is_none()
+        view::sessions_sheet::sessions_dialog_key(
+            &key(Keysym::Escape, "", none),
+            false,
+            false,
+            true
+        )
+        .is_none()
     );
 }
 

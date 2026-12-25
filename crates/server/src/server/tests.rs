@@ -1,11 +1,14 @@
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use caret_protocol::layout::Side;
-use caret_protocol::{Frame, GlyphText};
+use caret_protocol::layout::{MOST_PANES, Plan, Side};
+use caret_protocol::{Bytes, Command, Frame, GlyphText, Question, Scroll};
+use caret_term::Report;
 
+use super::panes::MOST_CONTAINERS;
 use super::*;
 
 /// A server with one client, and what that client is sent.
