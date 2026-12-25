@@ -1,4 +1,8 @@
+use super::files::{
+    available_schemes_in, remove_in_at, reset_settings_at, starter, write_in_at, write_preset,
+};
 use super::*;
+use crate::shortcuts;
 
 fn parse(text: &str) -> Config {
     Config::parse(Path::new("config.toml"), text, None)
