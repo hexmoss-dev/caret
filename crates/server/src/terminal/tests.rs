@@ -161,3 +161,51 @@ fn a_program_is_looked_for_in_the_path_it_will_run_with() {
     let nowhere = HashMap::from([("PATH".to_owned(), "/nonexistent".to_owned())]);
     assert!(command.check("sh", &nowhere).is_err());
 }
+
+#[test]
+fn command_line_reads_within_limit_and_rejects_oversized_input() {
+    let parsed = read_command_line(io::Cursor::new(b"vim\0-u\0NONE\0"), MAX_CMDLINE_BYTES);
+    assert_eq!(parsed, ["vim", "-u", "NONE"]);
+
+    let exact = vec![b'x'; MAX_CMDLINE_BYTES as usize];
+    let parsed_exact = read_command_line(io::Cursor::new(&exact), MAX_CMDLINE_BYTES);
+    assert_eq!(parsed_exact.len(), 1);
+    assert_eq!(parsed_exact[0].len(), MAX_CMDLINE_BYTES as usize);
+
+    let over = vec![b'x'; (MAX_CMDLINE_BYTES as usize) + 1];
+    assert_eq!(
+        read_command_line(io::Cursor::new(&over), MAX_CMDLINE_BYTES),
+        [] as [String; 0]
+    );
+    assert_eq!(
+        read_command_line(io::repeat(b'a'), MAX_CMDLINE_BYTES),
+        [] as [String; 0]
+    );
+    assert_ne!(command_line(std::process::id()), [] as [String; 0]);
+}
+
+#[test]
+fn shells_cache_reuses_parsed_entries_until_file_changes() {
+    let path = std::env::temp_dir().join(format!("caret-shells-test-{}.txt", std::process::id()));
+    std::fs::write(&path, "# valid login shells\n/bin/sh\n/usr/bin/bash\n\n").unwrap();
+    let initial_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+    let mut cache = ShellsCache::default();
+    assert!(cache.refresh(&path));
+    assert!(cache.contains(&path, "sh"));
+    assert!(cache.contains(&path, "bash"));
+    assert!(!cache.contains(&path, ""));
+    assert!(!cache.contains(&path, "fish"));
+    assert!(!cache.refresh(&path), "unchanged mtime must hit cache");
+
+    std::fs::write(&path, "/bin/sh\n/usr/bin/fish\n").unwrap();
+    let updated = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    updated
+        .set_modified(initial_mtime + Duration::from_secs(2))
+        .unwrap();
+
+    assert!(cache.refresh(&path), "changed mtime must reload shells");
+    assert!(cache.contains(&path, "fish"));
+    assert!(!cache.contains(&path, "bash"));
+    let _ = std::fs::remove_file(&path);
+}

@@ -9,14 +9,16 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
+use std::time::SystemTime;
 
 use caret_protocol::{Command, Palette, Point, Question, Scroll, Select, Size, TerminalId};
 use caret_term::Report;
@@ -32,6 +34,10 @@ use crate::server::{ClientId, Input};
 /// it. Past what any display shows at a readable size.
 const MOST_COLUMNS: u16 = 2048;
 const MOST_LINES: u16 = 1024;
+
+/// Largest `/proc/<pid>/cmdline` read: caps memory for processes with huge argument
+/// lists while covering normal command lines.
+const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
 
 /// What the server's loop hears of a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,14 +110,56 @@ fn program_name_of(group: u32) -> String {
     name.trim_end().to_owned()
 }
 
+#[derive(Default)]
+struct ShellsCache {
+    modified: Option<SystemTime>,
+    names: HashSet<String>,
+}
+
+impl ShellsCache {
+    fn refresh(&mut self, path: &Path) -> bool {
+        let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
+            self.modified = None;
+            self.names.clear();
+            return false;
+        };
+        if self.modified == Some(modified) {
+            return false;
+        }
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            self.modified = None;
+            self.names.clear();
+            return false;
+        };
+        self.names = parse_shells(&contents);
+        self.modified = Some(modified);
+        true
+    }
+
+    fn contains(&mut self, path: &Path, name: &str) -> bool {
+        self.refresh(path);
+        self.names.contains(name)
+    }
+}
+
+fn parse_shells(contents: &str) -> HashSet<String> {
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.rsplit('/').next())
+        .filter(|shell| !shell.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Whether `name` is a shell's, as `/etc/shells` lists them.
 fn is_shell(name: &str) -> bool {
-    std::fs::read_to_string("/etc/shells").is_ok_and(|shells| {
-        shells
-            .lines()
-            .filter_map(|line| line.trim().rsplit('/').next())
-            .any(|shell| shell == name)
-    })
+    static SHELLS: Mutex<Option<ShellsCache>> = Mutex::new(None);
+    let mut guard = SHELLS.lock().unwrap_or_else(PoisonError::into_inner);
+    guard
+        .get_or_insert_default()
+        .contains(Path::new("/etc/shells"), name)
 }
 
 /// A live process of the session `leader` leads in a process group of its own: a job its
@@ -136,14 +184,28 @@ fn job_of(leader: u32) -> Option<u32> {
 /// The command line `process` was started with. Reading it waits on the process's
 /// memory, which one stuck on a file system that stopped answering can hold.
 pub fn command_line(process: u32) -> Vec<String> {
-    std::fs::read(format!("/proc/{process}/cmdline"))
-        .map(|line| {
-            line.split(|&byte| byte == 0)
-                .filter(|word| !word.is_empty())
-                .map(|word| String::from_utf8_lossy(word).into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    let Ok(file) = File::open(format!("/proc/{process}/cmdline")) else {
+        return Vec::new();
+    };
+    read_command_line(file, MAX_CMDLINE_BYTES)
+}
+
+fn read_command_line(reader: impl Read, max_bytes: u64) -> Vec<String> {
+    let mut line = Vec::new();
+    if reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut line)
+        .is_err()
+    {
+        return Vec::new();
+    }
+    if line.len() as u64 > max_bytes {
+        return Vec::new();
+    }
+    line.split(|&byte| byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(|word| String::from_utf8_lossy(word).into_owned())
+        .collect()
 }
 
 /// What the server's loop asks about a program that runs.
