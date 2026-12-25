@@ -35,8 +35,8 @@ use crate::grid::Grid;
 use crate::shortcuts::{Action, Shortcuts};
 
 /// A headless Caret window paired with the channel of encoded `Request`s it sends.
-struct Harness {
-    driver: AppDriver<Window>,
+pub(super) struct Harness {
+    pub(super) driver: AppDriver<Window>,
     sent: mpsc::Receiver<Vec<u8>>,
 }
 
@@ -156,7 +156,7 @@ fn build_window(
 }
 
 impl Harness {
-    fn new(config: Config) -> Self {
+    pub(super) fn new(config: Config) -> Self {
         Self::with_version(config, NEWEST)
     }
 
@@ -166,11 +166,11 @@ impl Harness {
         Self { driver, sent }
     }
 
-    fn with_app<R>(&self, f: impl FnOnce(&App) -> R) -> R {
+    pub(super) fn with_app<R>(&self, f: impl FnOnce(&App) -> R) -> R {
         self.driver.with(|window| f(&window.app.borrow()))
     }
 
-    fn with_app_mut<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
+    pub(super) fn with_app_mut<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
         let out = self.driver.with(|window| f(&mut window.app.borrow_mut()));
         self.driver.settle();
         out
@@ -185,11 +185,16 @@ impl Harness {
         })
     }
 
-    fn deliver(&mut self, message: Message) {
+    pub(super) fn deliver(&mut self, message: Message) {
         self.with_app_mut(|app| app.received(Received::Message(message)));
     }
 
-    fn attach_single_tab(&mut self, session: SessionId, terminal: TerminalId, title: &str) {
+    pub(super) fn attach_single_tab(
+        &mut self,
+        session: SessionId,
+        terminal: TerminalId,
+        title: &str,
+    ) {
         self.deliver(Message::Attached {
             session,
             tabs: vec![WireTab {
@@ -228,7 +233,7 @@ impl Harness {
         })
     }
 
-    fn take_frames(&mut self) -> Vec<(crate::renderer::Job, crate::render::Target)> {
+    pub(super) fn take_frames(&mut self) -> Vec<(crate::renderer::Job, crate::render::Target)> {
         self.driver.with(|window| {
             let mut app = window.app.borrow_mut();
             match &mut app.backend {
@@ -239,7 +244,7 @@ impl Harness {
     }
 }
 
-fn wire_frame(
+pub(super) fn wire_frame(
     lines: &[&str],
     cursor: Option<(u16, u16)>,
     history: u32,

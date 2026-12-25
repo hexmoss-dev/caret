@@ -546,13 +546,13 @@ impl App {
             0x0000_0026
         };
         let top_area = self.area();
-        let top_inset = self.top_inset();
+        let extend_to_top = self.top_inset() > 0 && self.has_output_under_toolbar();
         let mut lines: Vec<Quad> = placed
             .dividers
             .iter()
             .map(|divider| {
                 let mut gap = divider.gap;
-                if divider.vertical && top_inset > 0 && top_area.is_some_and(|a| gap.y == a.y) {
+                if divider.vertical && extend_to_top && top_area.is_some_and(|a| gap.y == a.y) {
                     gap.height += gap.y;
                     gap.y = 0;
                 }
@@ -576,3 +576,6 @@ impl App {
         lines
     }
 }
+
+#[cfg(test)]
+mod tests;
