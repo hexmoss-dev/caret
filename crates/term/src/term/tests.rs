@@ -1,6 +1,6 @@
 use super::*;
-use crate::grid::Text;
-use crate::style::{Color, Underline};
+use crate::grid::{MAX_CLUSTER_BYTES, Text};
+use crate::style::{Color, Flags, Underline};
 
 fn term(columns: usize, lines: usize) -> Term {
     Term::new(
