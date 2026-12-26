@@ -1,12 +1,14 @@
 //! Fonts found, shaped and rasterised in Rust: the faces of the terminal's family, the
 //! size of a cell, and each glyph's pixels.
 
+mod catalog;
+mod raster;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use caret_protocol::{BOLD, Glyph, GlyphText, ITALIC};
 use foldhash::fast::RandomState;
@@ -14,38 +16,19 @@ use harfrust::{
     Buffer as ShapeBuffer, Direction, Feature, Font as ShapeFont, Script, ShapeOptions, ShapePlan,
     ShaperFont, Tag,
 };
-use swash::FontRef;
-use swash::scale::image::{Content, Image};
+use swash::scale::image::Image;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Format, Transform, Vector};
 
+pub use self::catalog::installed;
+#[cfg(test)]
+use self::catalog::{CharSet, face_has, regular};
+use self::catalog::{Face, Fallbacks, choose_family, face};
+pub use self::raster::Raster;
+#[cfg(test)]
+use self::raster::over;
+use self::raster::{compose, shrink};
 use crate::config::FontChoice;
-
-/// Families tried in order when none is set or the one set is not installed.
-const FAMILIES: &[&str] = &[
-    "Adwaita Mono",
-    "Source Code Pro",
-    "DejaVu Sans Mono",
-    "Noto Sans Mono",
-    "Liberation Mono",
-    "Cascadia Mono",
-    "JetBrains Mono",
-    "Fira Mono",
-    "Ubuntu Mono",
-];
-
-/// Families tried first for a character the terminal's font lacks, before every other
-/// face installed.
-const FALLBACKS: &[&str] = &[
-    "Noto Color Emoji",
-    "Symbols Nerd Font Mono",
-    "Noto Sans Symbols 2",
-    "Noto Sans Symbols",
-    "Noto Sans Mono CJK SC",
-    "Noto Sans CJK SC",
-    "DejaVu Sans",
-    "Noto Sans",
-];
 
 /// How far a face without italics is slanted to stand in for one, as a tangent.
 const SLANT: f32 = 0.2;
@@ -75,19 +58,6 @@ pub struct CellMetrics {
     pub strikeout_thickness: i32,
 }
 
-/// A glyph's pixels and where they go, from the top left of its cell or line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Raster {
-    pub width: u32,
-    pub height: u32,
-    pub left: i32,
-    pub top: i32,
-    /// Premultiplied RGBA.
-    pub pixels: Vec<u8>,
-    /// Coloured, an emoji; otherwise white, a coverage mask the text colour is applied to.
-    pub color: bool,
-}
-
 /// A glyph of shaped text, its place in pixels from where the text starts.
 struct Shaped {
     id: u16,
@@ -99,58 +69,6 @@ struct Shaped {
     pen: f32,
     advance: f32,
 }
-
-#[derive(Clone)]
-struct Face {
-    data: Arc<dyn AsRef<[u8]> + Send + Sync>,
-    index: u32,
-    /// Names the face to the scaler's cache of hinting, which otherwise takes each
-    /// [`FontRef`] made for a glyph for a face it has not seen and sets hinting up again.
-    key: u64,
-    /// Drawn heavier, standing in for a bold face the family lacks.
-    embolden: bool,
-    /// The weight a variable face is drawn at, from its own axis.
-    weight: Option<f32>,
-    /// Slanted, standing in for an italic face the family lacks.
-    slant: bool,
-}
-
-impl Face {
-    fn bytes(&self) -> &[u8] {
-        (*self.data).as_ref()
-    }
-
-    fn font(&self) -> Option<FontRef<'_>> {
-        FontRef::from_index(self.bytes(), self.index as usize)
-    }
-
-    fn has(&self, c: char) -> bool {
-        self.font().is_some_and(|font| font.charmap().map(c) != 0)
-    }
-
-    /// Whether it draws glyphs in colours of its own.
-    fn colored(&self) -> bool {
-        colored(self.bytes(), self.index)
-    }
-
-    /// Draws the face at `weight`: from its weight axis if it has one that reaches it,
-    /// else heavier than it is. Drawing heavier would garble the overlapping outlines
-    /// variable faces have.
-    fn weigh(&mut self, weight: fontdb::Weight) {
-        let weight = f32::from(weight.0);
-        let reaches = self.font().is_some_and(|font| {
-            font.variations()
-                .any(|axis| axis.tag() == WEIGHT_AXIS && axis.max_value() >= weight)
-        });
-        if reaches {
-            self.weight = Some(weight);
-        } else {
-            self.embolden = true;
-        }
-    }
-}
-
-const WEIGHT_AXIS: swash::Tag = swash::tag_from_bytes(b"wght");
 
 pub struct Fonts {
     /// Regular, bold, italic, bold italic: indexed by style.
@@ -167,98 +85,6 @@ pub struct Fonts {
     divided: [HashMap<Box<str>, Rc<[u8]>, RandomState>; 4],
     /// What shaping takes from each face, at each weight it is drawn at.
     shapings: RefCell<HashMap<(u64, Option<u32>), Shaping>>,
-}
-
-/// Where a character a face lacks is drawn from, among all the fonts installed.
-struct Fallbacks {
-    database: fontdb::Database,
-    /// The face found for each character, and whether it had to be of one colour.
-    faces: HashMap<(char, bool), Option<Face>>,
-    /// The faces of the families tried first for a missing character, in their order,
-    /// once looked up; then the faces found among all others before, tried before all
-    /// are searched again; and the faces mapped for missing characters.
-    preferred: Option<Vec<fontdb::ID>>,
-    found: Vec<fontdb::ID>,
-    mapped: HashMap<fontdb::ID, Face>,
-    /// The characters some regular face has, made when the first character turns out to have
-    /// none. Looking for such a character opens every font file, which output of arbitrary
-    /// bytes would otherwise do for each one, with the window's keys waiting.
-    drawable: Option<CharSet>,
-}
-
-/// A set of characters, a bit for each.
-struct CharSet(Vec<u64>);
-
-impl CharSet {
-    fn new() -> Self {
-        Self(vec![0; (char::MAX as usize + 1).div_ceil(64)])
-    }
-
-    fn insert(&mut self, code: u32) {
-        if let Some(word) = self.0.get_mut(code as usize / 64) {
-            *word |= 1 << (code % 64);
-        }
-    }
-
-    fn contains(&self, c: char) -> bool {
-        self.0[c as usize / 64] & (1 << (c as u32 % 64)) != 0
-    }
-}
-
-impl Fallbacks {
-    /// A face with `c`; one drawing it in the text's own colour if `plain`.
-    fn face(&mut self, c: char, plain: bool) -> Option<Face> {
-        if let Some(found) = self.faces.get(&(c, plain)) {
-            return found.clone();
-        }
-        let preferred = self
-            .preferred
-            .take()
-            .unwrap_or_else(|| preferred_faces(&self.database));
-        let found = std::mem::take(&mut self.found);
-        let known = preferred.iter().chain(&found).find_map(|&id| {
-            self.mapped(id)
-                .filter(|face| face.has(c) && !(plain && face.colored()))
-        });
-        self.preferred = Some(preferred);
-        self.found = found;
-        let found = known.or_else(|| {
-            if self.drawable.as_ref().is_some_and(|set| !set.contains(c)) {
-                return None;
-            }
-            let id = self
-                .database
-                .faces()
-                .find(|info| regular(info) && face_has(&self.database, info.id, c, plain))
-                .map(|info| info.id);
-            let Some(id) = id else {
-                self.drawable
-                    .get_or_insert_with(|| drawable(&self.database));
-                return None;
-            };
-            self.found.push(id);
-            self.mapped(id)
-        });
-        self.faces.insert((c, plain), found.clone());
-        found
-    }
-
-    /// The face `id`, mapped the first time it is asked for.
-    fn mapped(&mut self, id: fontdb::ID) -> Option<Face> {
-        if let Some(face) = self.mapped.get(&id) {
-            return Some(face.clone());
-        }
-        let face = shared(&mut self.database, id)?;
-        self.mapped.insert(id, face.clone());
-        Some(face)
-    }
-}
-
-/// The fonts installed, found by reading every font file's names.
-pub fn installed() -> fontdb::Database {
-    let mut database = fontdb::Database::new();
-    database.load_system_fonts();
-    database
 }
 
 impl Fonts {
@@ -293,14 +119,7 @@ impl Fonts {
             size,
             cell,
             context: ScaleContext::new(),
-            fallbacks: RefCell::new(Fallbacks {
-                database,
-                faces: HashMap::new(),
-                preferred: None,
-                found: Vec::new(),
-                mapped: HashMap::new(),
-                drawable: None,
-            }),
+            fallbacks: RefCell::new(Fallbacks::new(database)),
             features: choice.features.clone(),
             ligatures: choice.ligatures,
             divided: Default::default(),
@@ -494,46 +313,6 @@ impl Fonts {
     }
 }
 
-fn regular(info: &fontdb::FaceInfo) -> bool {
-    info.style == fontdb::Style::Normal && info.weight == fontdb::Weight::NORMAL
-}
-
-/// Every character the regular faces of `database` have between them.
-fn drawable(database: &fontdb::Database) -> CharSet {
-    let mut set = CharSet::new();
-    for info in database.faces().filter(|info| regular(info)) {
-        database.with_face_data(info.id, |data, index| {
-            if let Some(font) = FontRef::from_index(data, index as usize) {
-                font.charmap().enumerate(|code, glyph| {
-                    if glyph != 0 {
-                        set.insert(code);
-                    }
-                });
-            }
-        });
-    }
-    set
-}
-
-/// The regular faces of the families tried first for a missing character, in order.
-fn preferred_faces(database: &fontdb::Database) -> Vec<fontdb::ID> {
-    FALLBACKS
-        .iter()
-        .flat_map(|family| {
-            database
-                .faces()
-                .filter(move |info| {
-                    regular(info)
-                        && info
-                            .families
-                            .iter()
-                            .any(|(name, _)| name.eq_ignore_ascii_case(family))
-                })
-                .map(|info| info.id)
-        })
-        .collect()
-}
-
 /// What a plan for shaping is made for: the terminal's features or none, for text of a
 /// direction and script.
 type PlanKey = (bool, Direction, Option<Script>);
@@ -650,87 +429,6 @@ fn divide(joined: &[bool]) -> Vec<u8> {
     parts
 }
 
-/// The family to use: the one asked for if it is installed, else the first of
-/// [`FAMILIES`] that is, else the first monospaced one.
-fn choose_family(database: &fontdb::Database, wanted: Option<&str>) -> Option<String> {
-    let installed = |name: &str| {
-        database.faces().any(|face| {
-            face.families
-                .iter()
-                .any(|(family, _)| family.eq_ignore_ascii_case(name))
-        })
-    };
-    wanted
-        .into_iter()
-        .chain(FAMILIES.iter().copied())
-        .find(|name| installed(name))
-        .map(str::to_owned)
-        .or_else(|| {
-            let face = database.faces().find(|face| face.monospaced)?;
-            Some(face.families.first()?.0.clone())
-        })
-}
-
-/// The face of `family` closest to `weight` and `style`, marked to be drawn heavier or
-/// slanted where the family has no face that is.
-fn face(
-    database: &mut fontdb::Database,
-    family: &str,
-    weight: fontdb::Weight,
-    style: fontdb::Style,
-) -> Option<Face> {
-    let id = database.query(&fontdb::Query {
-        families: &[fontdb::Family::Name(family)],
-        weight,
-        style,
-        stretch: fontdb::Stretch::Normal,
-    })?;
-    let info = database.face(id)?;
-    if !info
-        .families
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case(family))
-    {
-        return None;
-    }
-    let embolden = weight >= fontdb::Weight::SEMIBOLD && info.weight < fontdb::Weight::SEMIBOLD;
-    let slant = style != fontdb::Style::Normal && info.style == fontdb::Style::Normal;
-    let mut face = shared(database, id)?;
-    if embolden {
-        face.weigh(weight);
-    }
-    face.slant = slant;
-    Some(face)
-}
-
-/// The face `id`, its file mapped and shared with the other faces in it.
-#[expect(unsafe_code, reason = "fonts are mapped from their files")]
-fn shared(database: &mut fontdb::Database, id: fontdb::ID) -> Option<Face> {
-    static KEYS: AtomicU64 = AtomicU64::new(1);
-    // SAFETY: a font file rewritten while it is mapped can crash the program reading
-    // it, a risk every program that maps fonts takes; nothing here writes to it.
-    let (data, index) = unsafe { database.make_shared_face_data(id) }?;
-    Some(Face {
-        data,
-        index,
-        key: KEYS.fetch_add(1, Ordering::Relaxed),
-        embolden: false,
-        weight: None,
-        slant: false,
-    })
-}
-
-/// Whether face `id` has a glyph for `c`, and draws it in the text's colour if `plain`,
-/// read without keeping its file mapped.
-fn face_has(database: &fontdb::Database, id: fontdb::ID, c: char, plain: bool) -> bool {
-    database
-        .with_face_data(id, |data, index| {
-            FontRef::from_index(data, index as usize).is_some_and(|font| font.charmap().map(c) != 0)
-                && !(plain && colored(data, index))
-        })
-        .unwrap_or(false)
-}
-
 fn measure(face: &Face, size: f32) -> Option<CellMetrics> {
     let font = face.font()?;
     let metrics = font.metrics(&[]).scale(size);
@@ -755,121 +453,6 @@ fn measure(face: &Face, size: f32) -> Option<CellMetrics> {
         strikeout,
         strikeout_thickness: thickness,
     })
-}
-
-/// The glyph images of one cell drawn into one, colour over coverage.
-fn compose(placed: &[(i32, i32, Image)]) -> Option<Raster> {
-    let left = placed.iter().map(|(x, _, _)| *x).min()?;
-    let top = placed.iter().map(|(_, y, _)| *y).min()?;
-    let right = placed
-        .iter()
-        .map(|(x, _, image)| x + image.placement.width as i32)
-        .max()?;
-    let bottom = placed
-        .iter()
-        .map(|(_, y, image)| y + image.placement.height as i32)
-        .max()?;
-    let (width, height) = ((right - left) as u32, (bottom - top) as u32);
-    let mut pixels = vec![0u8; (width * height * 4) as usize];
-    let mut color = false;
-    for (x, y, image) in placed {
-        let (image_width, image_height) = (image.placement.width, image.placement.height);
-        for row in 0..image_height {
-            for column in 0..image_width {
-                let source = (row * image_width + column) as usize;
-                let rgba = match image.content {
-                    Content::Mask => {
-                        let a = image.data[source];
-                        [a, a, a, a]
-                    }
-                    Content::Color => {
-                        color = true;
-                        let [r, g, b, a] = image.data[source * 4..source * 4 + 4] else {
-                            continue;
-                        };
-                        let premultiply = |c: u8| (u16::from(c) * u16::from(a) / 255) as u8;
-                        [premultiply(r), premultiply(g), premultiply(b), a]
-                    }
-                    Content::SubpixelMask => {
-                        let a = image.data[source * 4 + 3];
-                        [a, a, a, a]
-                    }
-                };
-                let target_x = (x - left) as u32 + column;
-                let target_y = (y - top) as u32 + row;
-                let target = ((target_y * width + target_x) * 4) as usize;
-                over(&mut pixels[target..target + 4], rgba);
-            }
-        }
-    }
-    Some(Raster {
-        width,
-        height,
-        left,
-        top,
-        pixels,
-        color,
-    })
-}
-
-/// Whether the font at `index` of `data` draws glyphs in colours of its own.
-fn colored(data: &[u8], index: u32) -> bool {
-    skrifa::FontRef::from_index(data, index).is_ok_and(|font| {
-        [b"COLR", b"CBDT", b"sbix"]
-            .iter()
-            .any(|tag| font.table_data(Tag::new(tag)).is_some())
-    })
-}
-
-/// Premultiplied `source` drawn over `target`.
-fn over(target: &mut [u8], source: [u8; 4]) {
-    let keep = 255 - u16::from(source[3]);
-    for (target, source) in target.iter_mut().zip(source) {
-        *target = (u16::from(source) + u16::from(*target) * keep / 255).min(255) as u8;
-    }
-}
-
-/// `raster` scaled down by `factor`, each pixel the average of those it covers.
-fn shrink(raster: &Raster, factor: f32) -> Raster {
-    let width = ((raster.width as f32 * factor).round() as u32).max(1);
-    let height = ((raster.height as f32 * factor).round() as u32).max(1);
-    let mut pixels = vec![0u8; (width * height * 4) as usize];
-    for y in 0..height {
-        let (y0, y1) = span(y, height, raster.height);
-        for x in 0..width {
-            let (x0, x1) = span(x, width, raster.width);
-            let mut sum = [0u32; 4];
-            for source_y in y0..y1 {
-                for source_x in x0..x1 {
-                    let source = ((source_y * raster.width + source_x) * 4) as usize;
-                    for (total, value) in sum.iter_mut().zip(&raster.pixels[source..source + 4]) {
-                        *total += u32::from(*value);
-                    }
-                }
-            }
-            let count = (y1 - y0) * (x1 - x0);
-            let target = ((y * width + x) * 4) as usize;
-            for (pixel, total) in pixels[target..target + 4].iter_mut().zip(sum) {
-                *pixel = (total / count.max(1)) as u8;
-            }
-        }
-    }
-    Raster {
-        width,
-        height,
-        left: raster.left,
-        top: raster.top,
-        pixels,
-        color: raster.color,
-    }
-}
-
-/// The source pixels, first and past the last, that target pixel `index` of `count`
-/// covers out of `source` pixels.
-fn span(index: u32, count: u32, source: u32) -> (u32, u32) {
-    let start = index * source / count;
-    let end = ((index + 1) * source / count).max(start + 1).min(source);
-    (start, end)
 }
 
 #[cfg(test)]
