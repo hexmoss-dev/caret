@@ -2,6 +2,8 @@
 //! cells' colours with, and the selection's. They come from a colour scheme, Caret's own
 //! or one in a file of the user's.
 
+use std::path::Path;
+
 use caret_protocol::Rgb;
 use meridian_toolkit::style::{Choices, Color, Scheme, Style};
 use toml_edit::DocumentMut;
@@ -128,16 +130,18 @@ impl Palette {
         let Some(path) = config::scheme_path(name) else {
             return own;
         };
-        let loaded = std::fs::read_to_string(&path)
-            .map_err(PaletteError::from)
-            .and_then(|text| Self::parse(&text, style.selection()));
-        match loaded {
+        match Self::load_at(&path, style.selection()) {
             Ok(palette) => palette,
             Err(error) => {
                 tracing::warn!("{}: {error}", path.display());
                 own
             }
         }
+    }
+
+    fn load_at(path: &Path, selection_tint: Color) -> Result<Self, PaletteError> {
+        let text = config::files::read_regular_text(path, config::files::MAX_CONFIG_BYTES)?;
+        Self::parse(&text, selection_tint)
     }
 
     /// The scheme a file holds, tinting its selection with `selection_tint` when omitted.

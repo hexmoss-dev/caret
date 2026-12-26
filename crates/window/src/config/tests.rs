@@ -486,3 +486,147 @@ fn write_remove_and_reset_settings_handle_global_profiles_and_errors() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+pub(crate) fn run_without_blocking<T: Send + 'static>(
+    fifo: &Path,
+    action: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let _ = tx.send(action());
+    });
+    if let Ok(value) = rx.recv_timeout(Duration::from_millis(500)) {
+        handle.join().expect("reader thread joined");
+        value
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(fifo);
+        }
+        let _ = handle.join();
+        panic!("operation blocked on FIFO {}", fifo.display());
+    }
+}
+
+fn padded_toml(prefix: &str, min_bytes: usize) -> String {
+    let mut text = String::with_capacity(min_bytes + 64);
+    text.push_str(prefix);
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    while text.len() <= min_bytes {
+        text.push_str("# padding line to exceed configured size limit\n");
+    }
+    text
+}
+
+#[test]
+fn config_preset_and_edit_reject_fifo_and_oversized_and_survive_temp_dir_collision() {
+    let dir = std::env::temp_dir().join(format!(
+        "caret-config-bounds-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("create test dir");
+
+    let oversized_config = dir.join("oversized.toml");
+    std::fs::write(
+        &oversized_config,
+        padded_toml("ligatures = false\n", 1024 * 1024),
+    )
+    .expect("write oversized config");
+    let loaded = Config::load_at(&oversized_config, None);
+    assert!(
+        loaded.unreadable.is_some(),
+        "oversized config.toml must be rejected"
+    );
+    assert!(
+        loaded.ligatures,
+        "oversized config.toml must fall back to defaults"
+    );
+    assert!(
+        !write_in_at(&oversized_config, None, "opacity", 0.5),
+        "edit_at must refuse oversized config.toml"
+    );
+
+    let oversized_preset = dir.join("huge-preset.toml");
+    std::fs::write(
+        &oversized_preset,
+        padded_toml("layout = \"a | b\"\n", 1024 * 1024),
+    )
+    .expect("write oversized preset");
+    assert!(
+        matches!(
+            read_preset("huge", &oversized_preset),
+            Err(PresetLoadError::Read(_))
+        ),
+        "oversized preset must be rejected"
+    );
+
+    // Preexisting `config.toml.new` directory must not break atomic edit_at saves.
+    let config_path = dir.join("config.toml");
+    std::fs::create_dir(dir.join("config.toml.new")).expect("create collision dir");
+    assert!(
+        write_in_at(&config_path, None, "ligatures", false),
+        "edit_at must use a unique sibling temp file"
+    );
+    assert!(!Config::load_at(&config_path, None).ligatures);
+    let leftover_temps: Vec<_> = std::fs::read_dir(&dir)
+        .expect("read test dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(".caret-tmp."))
+        })
+        .collect();
+    assert!(
+        leftover_temps.is_empty(),
+        "atomic config save must not leave temporary files behind"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+
+        let fifo = dir.join("pipe.toml");
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success());
+
+        let fifo_cfg = fifo.clone();
+        let loaded_fifo = run_without_blocking(&fifo, move || Config::load_at(&fifo_cfg, None));
+        assert!(
+            loaded_fifo.unreadable.is_some(),
+            "FIFO config.toml must be rejected without blocking"
+        );
+
+        let fifo_preset = fifo.clone();
+        let preset_res = run_without_blocking(&fifo, move || read_preset("pipe", &fifo_preset));
+        assert!(
+            matches!(preset_res, Err(PresetLoadError::Read(_))),
+            "FIFO preset must be rejected without blocking"
+        );
+
+        let fifo_edit = fifo.clone();
+        let edited = run_without_blocking(&fifo, move || {
+            write_in_at(&fifo_edit, None, "ligatures", false)
+        });
+        assert!(!edited, "edit_at must reject FIFO without blocking");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

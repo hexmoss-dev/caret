@@ -1,7 +1,9 @@
 //! Starter configuration text, in-place TOML edits, scheme discovery, and preset files.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
@@ -9,6 +11,12 @@ use super::valid_preset_name;
 use crate::palette;
 use crate::presets::SavedPane;
 use crate::shortcuts;
+
+/// Upper bound on user TOML configuration, preset, and colour-scheme files.
+pub(crate) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+/// Maximum sibling temporary-file creation retries if a generated name collides.
+const MAX_TEMP_ATTEMPTS: u32 = 64;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// What `config.toml` starts as when it is opened to edit: every setting at its
 /// default, commented out, so that the file says what can be set.
@@ -280,12 +288,7 @@ pub(super) fn write_preset(
         tracing::warn!("not writing {}: it is there already", file.display());
         return false;
     }
-    // Written beside it and renamed to it, so that no reader sees half a file.
-    let written = directory.join(format!("{name}.toml.new"));
-    let saved = std::fs::create_dir_all(directory)
-        .and_then(|()| std::fs::write(&written, preset_text(layout, panes)))
-        .and_then(|()| std::fs::rename(&written, &file));
-    if let Err(error) = saved {
+    if let Err(error) = write_atomically(&file, preset_text(layout, panes).as_bytes()) {
         tracing::warn!("writing {}: {error}", file.display());
         return false;
     }
@@ -318,12 +321,108 @@ fn preset_text(layout: &str, panes: &[SavedPane]) -> String {
     document.to_string()
 }
 
+/// Reads a UTF-8 regular file up to `max_bytes` using a single non-blocking open.
+pub(crate) fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if metadata.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("exceeds {max_bytes} bytes"),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("exceeds {max_bytes} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// Writes `content` to `path` via a unique synced sibling temporary file and atomic rename.
+pub(crate) fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(directory)?;
+    let (temp_path, mut file) = create_sibling_temp(directory)?;
+    let write_result = file.write_all(content).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = write_result {
+        remove_temp(&temp_path);
+        return Err(error);
+    }
+    if let Ok(metadata) = std::fs::metadata(path)
+        && let Err(error) = std::fs::set_permissions(&temp_path, metadata.permissions())
+    {
+        remove_temp(&temp_path);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temp_path, path) {
+        remove_temp(&temp_path);
+        return Err(error);
+    }
+    if let Ok(dir) = std::fs::File::open(directory)
+        && let Err(error) = dir.sync_all()
+    {
+        tracing::warn!("syncing {}: {error}", directory.display());
+    }
+    Ok(())
+}
+
+fn create_sibling_temp(directory: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    let pid = std::process::id();
+    for _ in 0..MAX_TEMP_ATTEMPTS {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = directory.join(format!(".caret-tmp.{pid}.{seq}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate temporary file",
+    ))
+}
+
+fn remove_temp(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("removing {}: {error}", path.display());
+    }
+}
+
 /// Changes `path` with `change`, keeping the rest of the file as it is; whether it was
 /// changed.
 fn edit_at(path: &Path, change: impl FnOnce(&mut DocumentMut) -> bool) -> bool {
-    let text = match std::fs::read_to_string(path) {
+    let text = match read_regular_text(path, MAX_CONFIG_BYTES) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => {
             tracing::warn!("reading {}: {error}", path.display());
             return false;
@@ -339,14 +438,7 @@ fn edit_at(path: &Path, change: impl FnOnce(&mut DocumentMut) -> bool) -> bool {
     if !change(&mut document) {
         return false;
     }
-    // Written beside it and renamed over it, so that no reader sees half a file.
-    let written = path.with_extension("toml.new");
-    let saved = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&written, document.to_string()))
-        .and_then(|()| std::fs::rename(&written, path));
-    if let Err(error) = saved {
+    if let Err(error) = write_atomically(path, document.to_string().as_bytes()) {
         tracing::warn!("writing {}: {error}", path.display());
         return false;
     }

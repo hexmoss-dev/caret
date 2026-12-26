@@ -104,3 +104,54 @@ fn a_scheme_missing_a_colour_or_with_a_wrong_one_is_refused() {
         Err(PaletteError::Toml(_))
     ));
 }
+
+#[test]
+fn palette_load_rejects_fifo_and_oversized_scheme_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "caret-palette-bounds-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("create test dir");
+
+    let selection = default_style(true).selection();
+    let oversized = dir.join("huge.toml");
+    let mut body = String::from(SCHEME);
+    while body.len() <= 1024 * 1024 {
+        body.push_str("# padding line to exceed scheme size limit\n");
+    }
+    std::fs::write(&oversized, body).expect("write oversized scheme");
+    assert!(
+        matches!(
+            Palette::load_at(&oversized, selection),
+            Err(PaletteError::Read(_))
+        ),
+        "oversized scheme file must be rejected"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+
+        let fifo = dir.join("pipe.toml");
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success());
+
+        let fifo_clone = fifo.clone();
+        let result = crate::config::tests::run_without_blocking(&fifo, move || {
+            Palette::load_at(&fifo_clone, selection)
+        });
+        assert!(
+            matches!(result, Err(PaletteError::Read(_))),
+            "FIFO scheme file must be rejected without blocking"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
