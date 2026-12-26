@@ -272,7 +272,7 @@ impl App {
                 self.tab_opened_answer(size, arrival.as_deref(), terminal);
             }
             (Asked::Link, Answer::Link { uri }) => {
-                if let Some(uri) = uri {
+                if let Some(uri) = uri.filter(|uri| super::menus::is_openable_link(uri)) {
                     self.ui.open(uri);
                 }
             }
