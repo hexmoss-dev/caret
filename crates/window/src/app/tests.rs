@@ -3282,3 +3282,47 @@ fn narrow_tab_switcher_scales_with_density_tiers() {
         "v7 server must not be sent Request::Above"
     );
 }
+
+#[test]
+fn blink_timer_stays_disarmed_for_steady_hidden_or_suspended_cursor() {
+    let mut harness = Harness::new(Config::default());
+    harness.with_app_mut(|app| {
+        app.focused = true;
+        app.suspended = false;
+        app.desktop.steady_cursor = false;
+
+        // Hidden cursor must not arm a blink timer.
+        app.grid.cursor = None;
+        app.grid.cursor_blinks = true;
+        app.restart_blink();
+        assert!(
+            !app.blink.has_timer(),
+            "hidden cursor must not arm a 600ms blink timer"
+        );
+
+        // Steady cursor must not arm a blink timer.
+        app.grid.cursor = Some(WireCursor {
+            point: Point { line: 0, column: 0 },
+            shape: CursorShape::Block,
+            wide: false,
+        });
+        app.grid.cursor_blinks = false;
+        app.restart_blink();
+        assert!(
+            !app.blink.has_timer(),
+            "steady cursor must not arm a 600ms blink timer"
+        );
+
+        // Blinking visible cursor arms the timer, and suspend immediately disarms it.
+        app.grid.cursor_blinks = true;
+        app.restart_blink();
+        assert!(app.blink.has_timer(), "blinking cursor must arm timer");
+
+        app.suspended = true;
+        app.restart_blink();
+        assert!(
+            !app.blink.has_timer(),
+            "suspending window must drop the blink timer immediately"
+        );
+    });
+}

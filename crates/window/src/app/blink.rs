@@ -17,6 +17,13 @@ pub struct Blink {
     since: Option<Instant>,
 }
 
+#[cfg(test)]
+impl Blink {
+    pub(super) fn has_timer(&self) -> bool {
+        self.timer.is_some()
+    }
+}
+
 impl App {
     /// Shows the cursor, and blinks it from now on if the window has the keys.
     pub(super) fn restart_blink(&mut self) {
@@ -24,10 +31,18 @@ impl App {
             self.dirty = true;
             self.draw();
         }
-        let blinks = self.focused && !self.suspended && !self.desktop.steady_cursor;
+        let blinks = self.focused
+            && !self.suspended
+            && !self.desktop.steady_cursor
+            && self.grid.cursor_blinks
+            && self.grid.cursor.is_some();
         self.blink.since = blinks.then(Instant::now);
+        if !blinks {
+            self.blink.timer = None;
+            return;
+        }
         // A timer going on sees the new start.
-        if blinks && self.blink.timer.is_none() {
+        if self.blink.timer.is_none() {
             self.blink_after(HALF_PERIOD);
         }
     }
