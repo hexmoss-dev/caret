@@ -3326,3 +3326,39 @@ fn blink_timer_stays_disarmed_for_steady_hidden_or_suspended_cursor() {
         );
     });
 }
+
+#[test]
+fn openable_link_filter_restricts_schemes_and_remote_file_hosts() {
+    use crate::app::menus::is_openable_link;
+
+    for allowed in [
+        "https://example.com/path?a=1",
+        "http://example.com",
+        "HTTPS://EXAMPLE.COM/test",
+        "mailto:user@example.com",
+        "ftp://files.example.com/pub",
+        "ftps://files.example.com/pub",
+        "file:///tmp/foo.rs",
+        "file://localhost/tmp/foo.rs",
+    ] {
+        assert!(is_openable_link(allowed), "expected allowed URI: {allowed}");
+    }
+
+    for rejected in [
+        "",
+        "smb://attacker/share",
+        "ssh://host/cmd",
+        "sftp://host/file",
+        "dav://host/share",
+        "javascript:alert(1)",
+        "file://remote-host/share",
+        "https://example.com/\nfoo",
+        "https://example.com/\0foo",
+        "https://example.com/\x1bfoo",
+    ] {
+        assert!(
+            !is_openable_link(rejected),
+            "expected rejected URI: {rejected:?}"
+        );
+    }
+}

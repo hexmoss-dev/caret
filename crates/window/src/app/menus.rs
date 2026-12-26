@@ -140,6 +140,39 @@ fn title_item(title: &str) -> (Item, Choice) {
     item
 }
 
+pub(super) fn is_openable_link(uri: &str) -> bool {
+    if uri.is_empty() || uri.chars().any(char::is_control) {
+        return false;
+    }
+    let Some((scheme, rest)) = uri.split_once(':') else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("http")
+        || scheme.eq_ignore_ascii_case("https")
+        || scheme.eq_ignore_ascii_case("ftp")
+        || scheme.eq_ignore_ascii_case("ftps")
+    {
+        return rest.starts_with("//") && rest.len() > 2;
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        return !rest.is_empty();
+    }
+    if scheme.eq_ignore_ascii_case("file") {
+        let Some(after) = rest.strip_prefix("//") else {
+            return false;
+        };
+        let Some(slash) = after.find('/') else {
+            return false;
+        };
+        let host = &after[..slash];
+        return host.is_empty()
+            || host.eq_ignore_ascii_case("localhost")
+            || std::fs::read_to_string("/proc/sys/kernel/hostname")
+                .is_ok_and(|name| name.trim_end().eq_ignore_ascii_case(host));
+    }
+    false
+}
+
 impl App {
     pub(super) fn show_menu(&mut self, sections: Vec<Vec<(Item, Choice)>>, at: (f32, f32)) {
         self.chrome.menu = Some(Menu {
@@ -240,10 +273,20 @@ impl App {
             item(&tr!("deselect"), Choice::Act(Action::Deselect), selected),
         ]];
         if let Some(link) = link {
-            sections.push(vec![
-                item(&tr!("open-link"), Choice::OpenLink(link.clone()), true),
-                item(&tr!("copy-link-address"), Choice::CopyLink(link), true),
-            ]);
+            let mut link_items = Vec::new();
+            if is_openable_link(&link) {
+                link_items.push(item(
+                    &tr!("open-link"),
+                    Choice::OpenLink(link.clone()),
+                    true,
+                ));
+            }
+            link_items.push(item(
+                &tr!("copy-link-address"),
+                Choice::CopyLink(link),
+                true,
+            ));
+            sections.push(link_items);
         }
         // What the toolbar holds, for when it is hidden.
         let bar = self.chrome.header_bar && !self.chrome.fullscreen;
@@ -401,7 +444,11 @@ impl App {
             Choice::Act(action) => {
                 self.act(action);
             }
-            Choice::OpenLink(link) => self.ui.open(link),
+            Choice::OpenLink(link) => {
+                if is_openable_link(&link) {
+                    self.ui.open(link);
+                }
+            }
             Choice::CopyLink(link) => self.copy(link, false),
             Choice::RenameTab(terminal) => self.rename_tab(terminal),
             Choice::ProtectTab(terminal, protected) => self.protect_tab(terminal, protected),
