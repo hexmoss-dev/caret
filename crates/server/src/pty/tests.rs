@@ -78,3 +78,14 @@ fn ctrl_c_stops_a_program_when_the_server_ignores_the_signal() {
     let status = pty.status().expect("cat has exited");
     assert_eq!(status.signal(), Some(libc::SIGINT));
 }
+
+#[test]
+fn pty_wait_reaps_exited_child_with_exit_code() {
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "exit 7"]);
+    let pty = Pty::spawn(shell, size()).expect("sh starts");
+    let ready = wait_readable(&[pty.exited()], Some(Duration::from_secs(5)));
+    assert_eq!(ready.expect("poll works"), [true]);
+    let status = pty.wait().expect("reaps exited child");
+    assert_eq!(status.code(), Some(7));
+}

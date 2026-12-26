@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use caret_protocol::Size;
 
@@ -159,17 +159,25 @@ impl Pty {
                 Ok(())
             });
         }
-        let child = program.spawn()?;
         add_flags(
             controller.as_fd(),
             libc::F_GETFL,
             libc::F_SETFL,
             libc::O_NONBLOCK,
         )?;
+        let mut child = program.spawn()?;
 
         let pid = child.id().cast_signed();
         // SAFETY: pidfd_open takes a process id and flags, and returns a new descriptor.
-        let exited = check(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as libc::c_int)?;
+        let exited =
+            match check(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as libc::c_int) {
+                Ok(fd) => fd,
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error);
+                }
+            };
         // SAFETY: pidfd_open opened it and nothing else owns it.
         let exited = unsafe { OwnedFd::from_raw_fd(exited) };
         Ok(Self {
@@ -206,8 +214,20 @@ impl Pty {
     }
 
     /// The exit status, once the program has exited.
+    #[cfg(test)]
     pub fn status(&mut self) -> Option<ExitStatus> {
         self.child.try_wait().ok().flatten()
+    }
+
+    /// Waits for and reaps the child process, retrying if interrupted by a signal.
+    pub fn wait(mut self) -> io::Result<ExitStatus> {
+        loop {
+            match self.child.wait() {
+                Ok(status) => return Ok(status),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Hangs up on the program, and kills it if it has not ended after `patience`.
@@ -250,17 +270,29 @@ pub fn wait(
             revents: 0,
         })
         .collect();
-    let timeout = timeout.map_or(-1, |timeout| {
-        libc::c_int::try_from(timeout.as_millis().max(u128::from(!timeout.is_zero())))
-            .unwrap_or(libc::c_int::MAX)
-    });
+    let deadline = timeout.map(|duration| Instant::now() + duration);
     loop {
+        let wait_ms = match deadline {
+            None => -1,
+            Some(end) => {
+                let remaining = end.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    0
+                } else {
+                    libc::c_int::try_from(remaining.as_millis().max(1)).unwrap_or(libc::c_int::MAX)
+                }
+            }
+        };
         // SAFETY: the pointer and length describe `polled`, which outlives the call.
         let status =
-            unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, timeout) };
+            unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, wait_ms) };
         match check(status) {
             Ok(_) => break,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    break;
+                }
+            }
             Err(error) => return Err(error),
         }
     }
