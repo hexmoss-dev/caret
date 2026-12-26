@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt as _;
+use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -221,6 +223,9 @@ impl Worker {
                 Ok(ready) => ready,
                 Err(error) => {
                     tracing::warn!("waiting on terminal {}: {error}", self.id.0);
+                    if let Some(pty) = self.pty.take() {
+                        let _ = pty.hang_up(PATIENCE);
+                    }
                     return;
                 }
             };
@@ -593,16 +598,20 @@ impl Worker {
                 break;
             }
         }
-        let Some(mut pty) = self.pty.take() else {
+        let Some(pty) = self.pty.take() else {
             return;
         };
-        let status = pty.status();
+        let status = match pty.wait() {
+            Ok(status) => status,
+            Err(error) => {
+                tracing::warn!("reaping terminal {}: {error}", self.id.0);
+                ExitStatus::from_raw(0)
+            }
+        };
         self.reading = false;
-        if let Some(status) = status {
-            let _ = self
-                .events
-                .send(Input::Terminal(self.id, Event::Exited(status)));
-        }
+        let _ = self
+            .events
+            .send(Input::Terminal(self.id, Event::Exited(status)));
     }
 
     fn touch_all(&mut self) {
