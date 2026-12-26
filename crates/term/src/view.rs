@@ -493,14 +493,22 @@ impl View {
     #[must_use]
     pub fn selected_text(&self, term: &Term) -> Option<String> {
         let (first, last) = self.selected(term)?;
+        let serials = term.serials();
+        let start_serial = first.line.max(*serials.start());
+        let end_serial = last.line.min(*serials.end());
+        if start_serial > end_serial {
+            return Some(String::new());
+        }
         let mut text = String::new();
-        for serial in first.line..=last.line {
-            if serial > first.line {
-                text.push('\n');
-            }
+        let mut emitted = false;
+        for serial in start_serial..=end_serial {
             let Some(line) = term.line(serial) else {
                 continue;
             };
+            if emitted {
+                text.push('\n');
+            }
+            emitted = true;
             let cells = line.cells();
             let from = if serial == first.line { first.cell } else { 0 };
             let to = if serial == last.line {

@@ -441,12 +441,25 @@ impl Perform for Term {
             0x08 => {
                 self.cursor.column = self.cursor.column.saturating_sub(1);
                 self.cursor.pending = false;
+                self.forget_last_cell();
             }
             // Past the last column, a tab goes on to the next line, as the text would.
-            0x09 if self.cursor.pending => self.wrap(),
-            0x09 => self.tab(1),
-            0x0a..=0x0c => self.line_feed(),
-            0x0d => self.carriage_return(),
+            0x09 if self.cursor.pending => {
+                self.wrap();
+                self.forget_last_cell();
+            }
+            0x09 => {
+                self.tab(1);
+                self.forget_last_cell();
+            }
+            0x0a..=0x0c => {
+                self.line_feed();
+                self.forget_last_cell();
+            }
+            0x0d => {
+                self.carriage_return();
+                self.forget_last_cell();
+            }
             0x0e => self.cursor.shifted = 1,
             0x0f => self.cursor.shifted = 0,
             _ => {}
@@ -465,17 +478,27 @@ impl Perform for Term {
         }
         match (intermediates, byte) {
             ([], b'7') => self.save_cursor(),
-            ([], b'8') => self.restore_cursor(),
-            ([], b'D') => self.index(),
+            ([], b'8') => {
+                self.restore_cursor();
+                self.forget_last_cell();
+            }
+            ([], b'D') => {
+                self.index();
+                self.forget_last_cell();
+            }
             ([], b'E') => {
                 self.carriage_return();
                 self.index();
+                self.forget_last_cell();
             }
             ([], b'H') => {
                 let column = self.cursor.column;
                 self.tabs[column] = true;
             }
-            ([], b'M') => self.reverse_index(),
+            ([], b'M') => {
+                self.reverse_index();
+                self.forget_last_cell();
+            }
             ([], b'N') => self.cursor.single_shift = Some(2),
             ([], b'O') => self.cursor.single_shift = Some(3),
             ([], b'c') => self.reset(),

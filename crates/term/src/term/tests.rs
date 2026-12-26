@@ -719,3 +719,30 @@ fn keyboard_stack_evicts_oldest_past_cap_and_pops_lifo() {
     term.advance(b"\x1b[<u");
     assert_eq!(term.keyboard_flags(), 0);
 }
+
+#[test]
+fn combining_mark_and_grapheme_do_not_attach_across_crlf_or_esc_moves() {
+    let mut t = term(10, 4);
+    t.advance("a\r\n\u{0301}".as_bytes());
+    assert_eq!(
+        screen(&t)[0],
+        "a",
+        "combining mark after CRLF must not mutate previous line"
+    );
+
+    let mut t = term(10, 4);
+    t.advance("a\x1bD\u{0301}".as_bytes());
+    assert_eq!(
+        screen(&t)[0],
+        "a",
+        "combining mark after ESC D must not mutate previous line"
+    );
+
+    let mut t = term(10, 4);
+    t.advance("\x1b[?2027h\u{2764}X\r\n\u{fe0f}".as_bytes());
+    assert_eq!(
+        screen(&t)[0],
+        "\u{2764}X",
+        "Mode 2027 variation selector after CRLF must not widen previous line cell"
+    );
+}

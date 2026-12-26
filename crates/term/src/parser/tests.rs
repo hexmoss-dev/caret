@@ -316,3 +316,19 @@ fn agrees_with_vte_on_random_input() {
         assert_eq!(cut_up, expected, "case {case} cut at {cut}: {input:?}");
     }
 }
+
+#[test]
+fn osc_buffer_shrinks_after_large_payload() {
+    let mut parser = Parser::new();
+    let mut recorded = Recorded::default();
+    let mut payload = Vec::with_capacity(1024 * 1024 + 32);
+    payload.extend_from_slice(b"\x1b]52;c;");
+    payload.resize(payload.len() + 1024 * 1024, b'A');
+    payload.push(0x07);
+    parser.advance(&mut recorded, &payload);
+    assert!(
+        parser.osc.capacity() <= 4096,
+        "osc buffer must shrink after large payload, kept capacity {}",
+        parser.osc.capacity()
+    );
+}

@@ -483,8 +483,17 @@ impl Parser {
             count += 1;
         }
         perform.osc(&fields[..count], bell);
+        self.osc.clear();
+        self.osc_ends.clear();
+        if self.osc.capacity() > OSC_RETAIN_CAPACITY {
+            self.osc.shrink_to(OSC_RETAIN_CAPACITY);
+        }
     }
 }
+
+/// Capacity retained by `Parser::osc` between payloads so a large OSC 52 copy does not
+/// pin megabytes per pane forever.
+const OSC_RETAIN_CAPACITY: usize = 4096;
 
 #[derive(Debug, Default)]
 struct Utf8 {
