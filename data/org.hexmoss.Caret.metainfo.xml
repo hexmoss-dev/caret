@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.3" date="2026-12-26">
+      <description>
+        <p>Top-row split dividers stay below the floating toolbar until scrollback flows underneath and keep pointer hit-testing inside the pane area, scrollback search reuses its line buffer, configuration and window state use bounded reads and synced atomic writes, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.9.0.</p>
+        <p xml:lang="uk">Верхні розділювачі панелей залишаються під плаваючою панеллю інструментів, доки прокрутка не заходить під неї, і тримають область захоплення вказівником у межах панелей, пошук в історії повторно використовує буфер рядка, файли налаштувань і стану вікна читаються з обмеженням розміру й записуються атомарно із синхронізацією, а Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.9.0.</p>
+        <p xml:lang="ru">Верхние разделители панелей остаются под плавающей панелью инструментов, пока прокрутка не заходит под неё, и удерживают область захвата указателем в пределах панелей, поиск в истории повторно использует буфер строки, файлы настроек и состояния окна читаются с ограничением размера и записываются атомарно с синхронизацией, а Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.9.0.</p>
+      </description>
+    </release>
     <release version="0.6.2" date="2026-12-24">
       <description>
         <p>Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.3.</p>

@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.6.2
+Version:        0.6.3
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -127,6 +127,12 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Sat Dec 26 2026 sachesi <xsachesi@pm.me> - 0.6.3-1
+- Keep top-row split dividers below the floating toolbar unless scrollback flows underneath and confine divider hit-testing to panes
+- Reuse the scratch haystack buffer during scrollback search and switch capped queues to VecDeque
+- Bound /proc cmdline, configuration, and window state reads and sync atomic configuration writes
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.9.0
+
 * Thu Dec 24 2026 sachesi <xsachesi@pm.me> - 0.6.2-1
 - Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.8.3
 
