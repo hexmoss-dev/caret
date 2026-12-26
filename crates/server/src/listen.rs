@@ -6,10 +6,10 @@
     reason = "the descriptor systemd passes and the peer's credentials are only reached through libc"
 )]
 
-use std::fs::{self, DirBuilder, File};
-use std::io::{self, Write};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Read as _, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -35,6 +35,48 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
 /// many short ones are not more than it allows: its allocation and its place in the
 /// queue.
 const OVERHEAD: usize = 64;
+
+/// Maximum concurrent client connections so stalled or abusive peers cannot exhaust
+/// server threads and file descriptors.
+const MAX_CLIENTS: usize = 64;
+
+/// Bounds how long an accepted connection may stall during version greeting before being
+/// dropped.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Caps `/proc/<pid>` `status` and `cgroup` reads during peer sandbox checks.
+const MAX_PROC_META_BYTES: u64 = 64 * 1024;
+
+/// Caps `/proc/<pid>/mountinfo` reads so mount-heavy hosts still verify peers.
+const MAX_PROC_MOUNTINFO_BYTES: u64 = 4 * 1024 * 1024;
+
+struct ClientSlot(Arc<AtomicUsize>);
+
+impl ClientSlot {
+    fn try_acquire(active: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        let mut current = active.load(Ordering::Acquire);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(active))),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
 
 /// Messages on their way to a client, queued for its writer thread. A client that falls
 /// [`BACKLOG`] bytes behind, stopped or stuck while its programs go on, is hung up on,
@@ -139,7 +181,13 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
     }
     // Two servers starting at once over a socket left behind would otherwise each remove
     // it, the second removing the one the first has just made and leaving it unreachable.
-    let lock = File::create(path.with_extension("lock"))?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.with_extension("lock"))?;
+    lock.set_permissions(fs::Permissions::from_mode(0o600))?;
     lock.lock()?;
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
@@ -151,11 +199,16 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
         // Left behind by a server that ended.
         fs::remove_file(path)?;
     }
-    UnixListener::bind(path)
+    let listener = UnixListener::bind(path)?;
+    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(listener)
 }
 
-/// The user a connection comes from.
-fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+/// The user and process id a connection comes from.
+fn peer_credentials(stream: &UnixStream) -> io::Result<(u32, i32)> {
     let mut credentials = libc::ucred {
         pid: 0,
         uid: 0,
@@ -173,10 +226,99 @@ fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
         )
     };
     if status == 0 {
-        Ok(credentials.uid)
+        Ok((credentials.uid, credentials.pid))
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+fn read_proc_text(path: &Path, limit: u64) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn has_child_pid_namespace(status: &str) -> bool {
+    status.lines().any(|line| {
+        line.strip_prefix("NSpid:")
+            .is_some_and(|pids| pids.split_whitespace().count() > 1)
+    })
+}
+
+fn has_flatpak_mount(mountinfo: &str) -> bool {
+    mountinfo
+        .lines()
+        .any(|line| line.split_whitespace().nth(4) == Some("/.flatpak-info"))
+}
+
+fn has_sandbox_cgroup(cgroup: &str) -> bool {
+    cgroup.lines().any(|line| {
+        line.split('/')
+            .any(|segment| segment.starts_with("app-flatpak-") || segment.starts_with("snap."))
+    })
+}
+
+fn is_sandboxed_at(process: &Path, fail_closed: bool) -> bool {
+    let Some(status) = read_proc_text(&process.join("status"), MAX_PROC_META_BYTES) else {
+        return fail_closed;
+    };
+    if has_child_pid_namespace(&status) {
+        return true;
+    }
+    let Some(mountinfo) = read_proc_text(&process.join("mountinfo"), MAX_PROC_MOUNTINFO_BYTES)
+    else {
+        return fail_closed;
+    };
+    if has_flatpak_mount(&mountinfo) {
+        return true;
+    }
+    let Some(cgroup) = read_proc_text(&process.join("cgroup"), MAX_PROC_META_BYTES) else {
+        return fail_closed;
+    };
+    if has_sandbox_cgroup(&cgroup) {
+        return true;
+    }
+    matches!(process.join("root").try_exists(), Ok(true))
+        && process
+            .join("root/.flatpak-info")
+            .try_exists()
+            .unwrap_or(fail_closed)
+}
+
+fn is_sandboxed(pid: u32) -> bool {
+    is_sandboxed_at(&Path::new("/proc").join(pid.to_string()), true)
+}
+
+fn is_own_process_sandboxed() -> bool {
+    is_sandboxed_at(
+        &Path::new("/proc").join(std::process::id().to_string()),
+        false,
+    )
+}
+
+fn peer_allowed(
+    own_uid: u32,
+    own_sandboxed: bool,
+    peer_uid: u32,
+    peer_pid: i32,
+    check_sandboxed: impl FnOnce(u32) -> bool,
+) -> bool {
+    if peer_uid != own_uid {
+        return false;
+    }
+    if own_sandboxed {
+        return true;
+    }
+    u32::try_from(peer_pid)
+        .ok()
+        .filter(|&pid| pid > 0)
+        .is_some_and(|pid| !check_sandboxed(pid))
 }
 
 /// Takes connections until the loop ends, each on threads of its own.
@@ -184,6 +326,8 @@ pub fn accept(listener: &UnixListener, events: &mpsc::Sender<Input>) {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
     // SAFETY: getuid cannot fail.
     let own = unsafe { libc::getuid() };
+    let own_sandboxed = is_own_process_sandboxed();
+    let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = match stream {
             Ok(stream) => stream,
@@ -193,10 +337,10 @@ pub fn accept(listener: &UnixListener, events: &mpsc::Sender<Input>) {
                 continue;
             }
         };
-        match peer_uid(&stream) {
-            Ok(uid) if uid == own => {}
-            Ok(uid) => {
-                tracing::warn!("refusing a client of user {uid}");
+        match peer_credentials(&stream) {
+            Ok((uid, pid)) if peer_allowed(own, own_sandboxed, uid, pid, is_sandboxed) => {}
+            Ok((uid, pid)) => {
+                tracing::warn!("refusing a client (uid {uid}, pid {pid})");
                 continue;
             }
             Err(error) => {
@@ -204,11 +348,18 @@ pub fn accept(listener: &UnixListener, events: &mpsc::Sender<Input>) {
                 continue;
             }
         }
+        let Some(slot) = ClientSlot::try_acquire(&active, MAX_CLIENTS) else {
+            tracing::warn!("refusing a client: reached limit of {MAX_CLIENTS} active clients");
+            continue;
+        };
         let client = ClientId(CLIENTS.fetch_add(1, Ordering::Relaxed));
         let events = events.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("client {}", client.0))
-            .spawn(move || serve(client, stream, &events));
+            .spawn(move || {
+                let _slot = slot;
+                serve_with_timeout(client, stream, &events, HANDSHAKE_TIMEOUT);
+            });
         if let Err(error) = spawned {
             tracing::warn!("starting a client's thread: {error}");
         }
@@ -217,7 +368,19 @@ pub fn accept(listener: &UnixListener, events: &mpsc::Sender<Input>) {
 
 /// Reads one client's requests into the loop, and starts the thread that writes what the
 /// loop sends it.
-fn serve(client: ClientId, mut stream: UnixStream, events: &mpsc::Sender<Input>) {
+fn serve_with_timeout(
+    client: ClientId,
+    mut stream: UnixStream,
+    events: &mpsc::Sender<Input>,
+    handshake_timeout: Duration,
+) {
+    if let Err(error) = stream
+        .set_read_timeout(Some(handshake_timeout))
+        .and_then(|()| stream.set_write_timeout(Some(handshake_timeout)))
+    {
+        tracing::warn!("setting handshake timeout for client {}: {error}", client.0);
+        return;
+    }
     let version = match caret_protocol::welcome(&mut stream) {
         Ok(Some(version)) => version,
         Ok(None) => return,
@@ -226,6 +389,16 @@ fn serve(client: ClientId, mut stream: UnixStream, events: &mpsc::Sender<Input>)
             return;
         }
     };
+    if let Err(error) = stream
+        .set_read_timeout(None)
+        .and_then(|()| stream.set_write_timeout(None))
+    {
+        tracing::warn!(
+            "clearing handshake timeout for client {}: {error}",
+            client.0
+        );
+        return;
+    }
     let (mut out, hang_up) = match stream
         .try_clone()
         .and_then(|out| Ok((out, stream.try_clone()?)))
