@@ -746,3 +746,28 @@ fn combining_mark_and_grapheme_do_not_attach_across_crlf_or_esc_moves() {
         "Mode 2027 variation selector after CRLF must not widen previous line cell"
     );
 }
+
+#[test]
+fn hyperlink_rejects_control_characters_in_uri() {
+    use crate::parser::Perform as _;
+
+    let mut term = term(10, 2);
+    term.advance(b"\x1b]8;;https://example.com/ok\x07a");
+    assert_ne!(term.screen().row(0).cells[0].style.link, 0);
+
+    // DEL (0x7f) and UTF-8 C1 controls pass through State::OscString to hyperlink().
+    term.advance(b"\x1b]8;;https://example.com/del\x7fbyte\x07b");
+    assert_eq!(term.screen().row(0).cells[1].style.link, 0);
+
+    term.advance("\x1b]8;;https://example.com/c1\u{0085}next\x07c".as_bytes());
+    assert_eq!(term.screen().row(0).cells[2].style.link, 0);
+
+    // Direct Perform::osc calls with C0 controls must also reset the active link.
+    term.advance(b"\x1b]8;;https://example.com/ok\x07");
+    assert_ne!(term.cursor.style.link, 0);
+    term.osc(&[b"8", b"", b"https://example.com/bad\nline"], true);
+    assert_eq!(term.cursor.style.link, 0);
+    term.advance(b"\x1b]8;;https://example.com/ok\x07");
+    term.osc(&[b"8", b"", b"https://example.com/nul\0byte"], true);
+    assert_eq!(term.cursor.style.link, 0);
+}

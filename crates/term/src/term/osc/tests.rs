@@ -13,6 +13,8 @@ fn containers_with_names_that_read_as_options_are_ignored() {
     assert!(!container_name("--rm"));
     assert!(!container_name(""));
     assert!(!container_name("a b"));
+    assert!(container_name(&"a".repeat(128)));
+    assert!(!container_name(&"a".repeat(129)));
 }
 
 #[test]
