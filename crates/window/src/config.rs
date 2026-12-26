@@ -1,7 +1,7 @@
 //! The settings in `config.toml` and the split presets in `presets/`, in Caret's directory
 //! of the user's configuration.
 
-mod files;
+pub(crate) mod files;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -191,10 +191,18 @@ impl Config {
         let Some(path) = path() else {
             return Self::default();
         };
-        let mut config = match std::fs::read_to_string(&path) {
+        let mut config = Self::load_at(&path, profile);
+        if let Some(directory) = presets_directory() {
+            config.read_presets(&directory);
+        }
+        config
+    }
+
+    fn load_at(path: &Path, profile: Option<&str>) -> Self {
+        match files::read_regular_text(path, files::MAX_CONFIG_BYTES) {
             Ok(text) => Self {
                 found: true,
-                ..Self::parse(&path, &text, profile)
+                ..Self::parse(path, &text, profile)
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => {
@@ -205,11 +213,7 @@ impl Config {
                     ..Self::default()
                 }
             }
-        };
-        if let Some(directory) = presets_directory() {
-            config.read_presets(&directory);
         }
-        config
     }
 
     /// What a window using these settings goes on with once the files read as `loaded`. A
@@ -493,7 +497,7 @@ enum PresetLoadError {
 
 /// The preset `name` in `file`, or what is wrong with it.
 fn read_preset(name: &str, file: &Path) -> Result<Preset, PresetLoadError> {
-    let text = std::fs::read_to_string(file)?;
+    let text = files::read_regular_text(file, files::MAX_CONFIG_BYTES)?;
     let document = text
         .parse::<DocumentMut>()
         .map_err(|error| PresetLoadError::Toml(problem(&text, &error)))?;
@@ -735,4 +739,4 @@ fn scroll_speed(item: &Item) -> Result<f64, &'static str> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

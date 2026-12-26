@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, DocumentMut, value};
 
+/// Upper bound on `window.toml`, which holds only window size and maximized state.
+const MAX_STATE_BYTES: u64 = 64 * 1024;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowState {
     /// The size it had last when neither maximized nor tiled, in logical pixels.
@@ -15,10 +18,18 @@ pub struct WindowState {
 
 impl WindowState {
     pub fn load() -> Self {
-        path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
+        path().map(|path| Self::load_at(&path)).unwrap_or_default()
+    }
+
+    fn load_at(path: &Path) -> Self {
+        match crate::config::files::read_regular_text(path, MAX_STATE_BYTES) {
+            Ok(text) => Self::parse(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!("reading {}: {error}", path.display());
+                Self::default()
+            }
+        }
     }
 
     fn parse(text: &str) -> Self {
@@ -55,15 +66,13 @@ impl WindowState {
         let Some(path) = path() else {
             return;
         };
-        // Written beside it and renamed over it, so that no reader sees half a file. Every
-        // window closing at once saves, so each writes a file of its own first.
-        let written = path.with_extension(format!("toml.{}.new", std::process::id()));
-        let saved = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&written, self.document().to_string()))
-            .and_then(|()| std::fs::rename(&written, &path));
-        if let Err(error) = saved {
+        self.save_at(&path);
+    }
+
+    fn save_at(self, path: &Path) {
+        if let Err(error) =
+            crate::config::files::write_atomically(path, self.document().to_string().as_bytes())
+        {
             tracing::warn!("writing {}: {error}", path.display());
         }
     }
