@@ -351,3 +351,34 @@ fn clear_screen_hides_prior_history_above_live_bottom_until_scrolled_or_new_outp
     term.advance(b"\r\nnew1\r\nnew2\r\nnew3\r\nnew4");
     assert_eq!(texts(view.shown_above(&term, 3)), ["new1", "prompt"]);
 }
+
+#[test]
+fn selected_text_skips_evicted_history_lines_without_leading_newlines() {
+    let options = Options {
+        scrollback: 4,
+        ..Options::default()
+    };
+    let mut term = Term::new(10, 2, options);
+    term.advance(
+        b"line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10",
+    );
+    let oldest = *term.serials().start();
+    assert!(oldest >= 3);
+    let mut view = View::default();
+    view.select_cells(
+        Place { line: 0, cell: 2 },
+        Place {
+            line: oldest + 1,
+            cell: 4,
+        },
+    );
+    let text = view.selected_text(&term).unwrap_or_default();
+    assert!(
+        !text.starts_with('\n'),
+        "selected_text must not emit leading newlines for evicted history lines: {text:?}"
+    );
+    assert!(
+        text.starts_with("line"),
+        "evicted selection start must begin at column 0 of oldest kept line: {text:?}"
+    );
+}
