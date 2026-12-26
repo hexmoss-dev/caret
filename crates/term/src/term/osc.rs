@@ -15,6 +15,9 @@ const MAX_DCS: usize = 1024;
 /// Bytes of the name of the tool that runs a container.
 const MAX_RUNTIME_BYTES: usize = 64;
 
+/// Bytes of a container name reported by OSC 777.
+const MAX_CONTAINER_NAME_BYTES: usize = 128;
+
 fn shortened(text: &str) -> String {
     text[..text.floor_char_boundary(MAX_TEXT_BYTES)].to_owned()
 }
@@ -185,7 +188,10 @@ impl Term {
             .map(|field| String::from_utf8_lossy(field))
             .collect::<Vec<_>>()
             .join(";");
-        if uri.is_empty() || uri.len() + params.len() > MAX_LINK_BYTES {
+        if uri.is_empty()
+            || uri.len() + params.len() > MAX_LINK_BYTES
+            || uri.chars().any(char::is_control)
+        {
             self.cursor.style.link = 0;
             return;
         }
@@ -266,6 +272,9 @@ fn number_in(field: &[u8]) -> Option<usize> {
 /// Whether `name` is one a container can have, which also keeps it from reading as an
 /// option to the tool that enters it.
 fn container_name(name: &str) -> bool {
+    if name.len() > MAX_CONTAINER_NAME_BYTES {
+        return false;
+    }
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && chars.all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
