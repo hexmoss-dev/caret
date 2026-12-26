@@ -10,9 +10,10 @@ mod worker;
 mod tests;
 
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,14 @@ const MOST_LINES: u16 = 1024;
 /// Largest `/proc/<pid>/cmdline` read: caps memory for processes with huge argument
 /// lists while covering normal command lines.
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
+
+/// Largest `/etc/shells` read: a system shells list fits in a few kilobytes, so 64 KiB
+/// bounds memory against a hostile or misconfigured file.
+const MAX_SHELLS_BYTES: u64 = 64 * 1024;
+
+/// Largest `/proc/<pid>/{comm,stat}` read: kernel process metadata fits in a few hundred
+/// bytes, so 16 KiB caps memory while leaving headroom for long fields.
+const MAX_PROC_TEXT_BYTES: u64 = 16 * 1024;
 
 /// What the server's loop hears of a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,9 +113,33 @@ pub struct Terminal {
     named_program: bool,
 }
 
+fn read_bounded_text(reader: impl Read, max_bytes: u64) -> Option<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > max_bytes {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_proc_text(path: &Path) -> Option<String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    read_bounded_text(file, MAX_PROC_TEXT_BYTES)
+}
+
 /// The name of the process group's leader, as the kernel gives it.
 fn program_name_of(group: u32) -> String {
-    let name = std::fs::read_to_string(format!("/proc/{group}/comm")).unwrap_or_default();
+    let name = read_proc_text(Path::new(&format!("/proc/{group}/comm"))).unwrap_or_default();
     name.trim_end().to_owned()
 }
 
@@ -117,18 +150,37 @@ struct ShellsCache {
 }
 
 impl ShellsCache {
+    fn clear(&mut self) {
+        self.modified = None;
+        self.names.clear();
+    }
+
     fn refresh(&mut self, path: &Path) -> bool {
-        let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
-            self.modified = None;
-            self.names.clear();
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        else {
+            self.clear();
+            return false;
+        };
+        let Ok(meta) = file.metadata() else {
+            self.clear();
+            return false;
+        };
+        if !meta.is_file() || meta.len() > MAX_SHELLS_BYTES {
+            self.clear();
+            return false;
+        }
+        let Ok(modified) = meta.modified() else {
+            self.clear();
             return false;
         };
         if self.modified == Some(modified) {
             return false;
         }
-        let Ok(contents) = std::fs::read_to_string(path) else {
-            self.modified = None;
-            self.names.clear();
+        let Some(contents) = read_bounded_text(file, MAX_SHELLS_BYTES) else {
+            self.clear();
             return false;
         };
         self.names = parse_shells(&contents);
@@ -170,7 +222,7 @@ fn job_of(leader: u32) -> Option<u32> {
         .flatten()
         .find_map(|entry| {
             let process: u32 = entry.file_name().to_str()?.parse().ok()?;
-            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            let stat = read_proc_text(&entry.path().join("stat"))?;
             // After the name, which may hold spaces and parentheses itself: the state, the
             // parent, the process group and the session.
             let mut fields = stat.get(stat.rfind(')')? + 2..)?.split(' ');

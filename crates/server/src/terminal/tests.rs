@@ -209,3 +209,78 @@ fn shells_cache_reuses_parsed_entries_until_file_changes() {
     assert!(!cache.contains(&path, "bash"));
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn shells_cache_rejects_oversized_file_and_fifo_without_blocking() {
+    let pid = std::process::id();
+    let oversized = std::env::temp_dir().join(format!("caret-shells-huge-{pid}.txt"));
+    let prefix = "/bin/sh\n/usr/bin/bash\n# ";
+    let mut raw = String::with_capacity(64 * 1024 + 32);
+    raw.push_str(prefix);
+    raw.extend(std::iter::repeat_n('x', 64 * 1024 + 16));
+    std::fs::write(&oversized, raw).unwrap();
+
+    let mut cache = ShellsCache::default();
+    let found = cache.contains(&oversized, "bash");
+    let _ = std::fs::remove_file(&oversized);
+    assert!(!found, "oversized shells file must be rejected");
+
+    let fifo = std::env::temp_dir().join(format!("caret-shells-fifo-{pid}"));
+    let _ = std::fs::remove_file(&fifo);
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkfifo failed");
+
+    let (tx, rx) = mpsc::channel();
+    let fifo_for_thread = fifo.clone();
+    let handle = std::thread::spawn(move || {
+        let mut fifo_cache = ShellsCache::default();
+        let _ = tx.send(fifo_cache.contains(&fifo_for_thread, "sh"));
+    });
+    if let Ok(hit) = rx.recv_timeout(Duration::from_millis(500)) {
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&fifo);
+        assert!(!hit, "FIFO shells path must return false");
+    } else {
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+        let _ = handle.join();
+        let _ = std::fs::remove_file(&fifo);
+        panic!("ShellsCache::contains blocked on FIFO");
+    }
+}
+
+#[test]
+fn read_proc_text_rejects_oversized_and_fifo_files() {
+    let pid = std::process::id();
+    let oversized = std::env::temp_dir().join(format!("caret-proc-huge-{pid}.txt"));
+    std::fs::write(&oversized, "a".repeat(16 * 1024 + 1)).unwrap();
+    let read = read_proc_text(&oversized);
+    let _ = std::fs::remove_file(&oversized);
+    assert!(read.is_none(), "oversized proc text must be rejected");
+
+    let fifo = std::env::temp_dir().join(format!("caret-proc-fifo-{pid}"));
+    let _ = std::fs::remove_file(&fifo);
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkfifo failed");
+
+    let (tx, rx) = mpsc::channel();
+    let fifo_for_thread = fifo.clone();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(read_proc_text(&fifo_for_thread));
+    });
+    if let Ok(result) = rx.recv_timeout(Duration::from_millis(500)) {
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&fifo);
+        assert!(result.is_none(), "FIFO proc path must return None");
+    } else {
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+        let _ = handle.join();
+        let _ = std::fs::remove_file(&fifo);
+        panic!("read_proc_text blocked on FIFO");
+    }
+}
