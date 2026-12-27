@@ -207,7 +207,7 @@
     </release>
     <release version="0.3.2" date="2026-11-05">
       <description>
-        <p>Fixes for the window's colours.</p>
+        <p>Fixes for the window's colors.</p>
         <p xml:lang="uk">Виправлення кольорів вікна.</p>
         <p xml:lang="ru">Исправления цветов окна.</p>
         <ul>
@@ -268,13 +268,13 @@
           <li>Programs keep running after a window is detached, and can be attached to again from another window, over ssh or from a console</li>
           <li xml:lang="uk">Програми працюють і після від’єднання вікна, а приєднатися до них можна з іншого вікна, через ssh або з консолі</li>
           <li xml:lang="ru">Программы продолжают работать после отсоединения окна, а подключиться к ним можно из другого окна, по ssh или из консоли</li>
-          <li>Sessions: several can be shown in one window, named, given a colour, listed, and managed with caret session</li>
+          <li>Sessions: several can be shown in one window, named, given a color, listed, and managed with caret session</li>
           <li xml:lang="uk">Сеанси: кілька можна показувати в одному вікні, називати, позначати кольором, переглядати списком і керувати ними через caret session</li>
           <li xml:lang="ru">Сеансы: несколько можно показывать в одном окне, называть, отмечать цветом, просматривать списком и управлять ими через caret session</li>
           <li>Tabs split into panes, which can be swapped, moved, resized and zoomed by key and mouse; split presets lay out a tab from a file</li>
           <li xml:lang="uk">Вкладки поділяються на панелі, які можна міняти місцями, переміщувати, змінювати їхній розмір і розгортати клавішами та мишею; шаблони поділу розкладають вкладку за файлом</li>
           <li xml:lang="ru">Вкладки делятся на панели, которые можно менять местами, перемещать, менять их размер и разворачивать клавишами и мышью; шаблоны разделения раскладывают вкладку по файлу</li>
-          <li>Settings, colour schemes and presets are files that apply as soon as they are saved, and any key can be rebound</li>
+          <li>Settings, color schemes and presets are files that apply as soon as they are saved, and any key can be rebound</li>
           <li xml:lang="uk">Параметри, колірні схеми та шаблони — це файли, що застосовуються щойно їх збережено, а будь-яку клавішу можна перепризначити</li>
           <li xml:lang="ru">Параметры, цветовые схемы и шаблоны — это файлы, которые применяются сразу после сохранения, а любую клавишу можно переназначить</li>
           <li>Scrolling moves by the pixel, with a scroll bar along each pane and a setting for how fast the wheel and the touchpad go</li>

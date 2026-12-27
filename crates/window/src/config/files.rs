@@ -32,9 +32,9 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 #ligatures = true
 # "system", "light" or "dark".
 #color-scheme = "system"
-# The colours of the light and the dark style: "caret", Caret's own, or the name
+# The colors of the light and the dark style: "caret", Caret's own, or the name
 # of a file in the schemes directory beside this file, "mine" for schemes/mine.toml.
-# A scheme sets foreground, background and the 16 colours of palette, and may set
+# A scheme sets foreground, background and the 16 colors of palette, and may set
 # selection, each as "#rrggbb".
 #light-scheme = "caret"
 #dark-scheme = "caret"
@@ -73,7 +73,7 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 # shows it; "replace": shows it in place of the shown session, which stays
 # running. New sessions do the same.
 #session-list-click = "add"
-# Whether each session has a colour of its own, on its tab, its list of tabs and
+# Whether each session has a color of its own, on its tab, its list of tabs and
 # the ring of control mode.
 #session-colors = true
 # Whether the ring of control mode has rounded corners.
@@ -81,7 +81,7 @@ const STARTER: &str = r##"# Caret's settings. Take the # off a setting to change
 # How thick the lines between panes are, in pixels, from 1 to 12.
 #pane-line-width = 1
 # Whether the lines along the focused pane and the ring of control mode take the
-# session's colour; off, they stand out by contrast alone.
+# session's color; off, they stand out by contrast alone.
 #active-pane-color = true
 # Whether a new window says when sessions are detached, offering to list them.
 #detached-hint = true
