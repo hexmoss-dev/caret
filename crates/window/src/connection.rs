@@ -1,7 +1,7 @@
 //! The connection to the terminal server: requests go out through a writer thread, and
 //! what the server sends comes into the event loop through a channel.
 
-use std::io::Write;
+use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -41,16 +41,17 @@ impl Connection {
     ///
     /// When the server cannot be reached or started, or a thread cannot be.
     pub fn open(app_id: &str) -> Result<(Self, told::Receiver<Received>), ConnectError> {
-        let (mut stream, version) =
-            caret_protocol::client::connect(app_id, caret_protocol::NEWEST)?;
+        let (stream, version) = caret_protocol::client::connect(app_id, caret_protocol::NEWEST)?;
         let out = stream.try_clone().map_err(ConnectError::Greet)?;
         let (writer, writer_thread) = spawn_writer(out).map_err(ConnectError::Greet)?;
         let (messages, received) = told::channel().map_err(ConnectError::Greet)?;
         std::thread::Builder::new()
             .name("server reader".to_owned())
             .spawn(move || {
+                let mut reader = BufReader::with_capacity(64 * 1024, stream);
+                let mut payload = Vec::new();
                 let reason = loop {
-                    match caret_protocol::receive::<Message>(&mut stream) {
+                    match caret_protocol::receive_into::<Message>(&mut reader, &mut payload) {
                         Ok(Some(message)) => {
                             if messages.send(Received::Message(message)).is_err() {
                                 return;
