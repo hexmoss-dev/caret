@@ -48,6 +48,12 @@ impl Row {
         self.stamp
     }
 
+    /// Number of leading columns that may contain non-blank cells.
+    #[must_use]
+    pub fn used(&self) -> usize {
+        self.used
+    }
+
     /// Cells up to `end` may show something now.
     fn touch(&mut self, end: usize) {
         self.used = self.used.max(end).min(self.cells.len());

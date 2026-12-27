@@ -393,3 +393,39 @@ fn v7_clients_with_zero_rows_above_receive_no_lines_past_row_below() {
         .expect("first frame");
     assert!(frame.rows.iter().all(|row| usize::from(row.line) <= 4));
 }
+
+#[test]
+fn hovering_written_url_keeps_stamp_fast_path_for_unaffected_rows() {
+    let mut term = Term::new(40, 4, Options::default());
+    term.advance(b"line zero\r\nhttps://example.org/page\r\nline two\r\nline three");
+    let view = View::default();
+    let pal = palette();
+    let mut sent = Sent::default();
+    let _ = capture(&term, &view, &pal, true, None, &sent).changes(&mut sent, None);
+
+    let link = view
+        .link_at(&term, 1, 5)
+        .expect("url on line 1 is detected");
+    let hovered = capture(&term, &view, &pal, true, Some(&link), &sent);
+    assert!(
+        hovered.palette.is_none(),
+        "unchanged palette must not clone"
+    );
+    assert!(hovered.rows[0].is_none(), "line 0 keeps stamp fast-path");
+    assert!(
+        hovered.rows[1].is_some(),
+        "line 1 re-encodes with underline"
+    );
+    assert!(hovered.rows[2].is_none(), "line 2 keeps stamp fast-path");
+    assert!(hovered.rows[3].is_none(), "line 3 keeps stamp fast-path");
+
+    let (frame, _) = hovered.changes(&mut sent, None).expect("hovered frame");
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.rows[0].line, 1);
+
+    let unhovered = capture(&term, &view, &pal, true, None, &sent);
+    assert!(unhovered.rows[0].is_none());
+    assert!(unhovered.rows[1].is_some());
+    assert!(unhovered.rows[2].is_none());
+    assert!(unhovered.rows[3].is_none());
+}
