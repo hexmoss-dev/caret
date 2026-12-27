@@ -372,7 +372,7 @@ impl Config {
                 };
             }
             "light-scheme" | "dark-scheme" => {
-                let name = item.as_str().ok_or("the name of a colour scheme")?;
+                let name = item.as_str().ok_or("the name of a color scheme")?;
                 let scheme = if key == "light-scheme" {
                     &mut self.light_scheme
                 } else {
