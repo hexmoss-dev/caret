@@ -14,7 +14,7 @@ prefix := env("PREFIX", "/usr/local")
 destdir := env("DESTDIR", "")
 bindir := destdir + prefix + "/bin"
 datadir := destdir + prefix + "/share"
-unitdir := destdir + prefix + "/lib/systemd/user"
+unitdir := if prefix == "/usr" { destdir + "/usr/lib/systemd/user" } else if prefix == "/usr/local" { destdir + "/usr/local/lib/systemd/user" } else { datadir + "/systemd/user" }
 release := "target/release"
 # English is built in; each other language is read from the data folder.
 translations := `(ls locale/*/caret.ftl | grep -v /en-US/ || true) | paste -sd' ' -`
@@ -40,7 +40,7 @@ check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     desktop-file-validate data/{{app_id}}.desktop
-    appstreamcli validate --no-net data/{{app_id}}.metainfo.xml
+    appstreamcli validate --no-net --pedantic data/{{app_id}}.metainfo.xml
 
 # The tests: units, random output and clients, and the server and `caret session` as programs.
 test:

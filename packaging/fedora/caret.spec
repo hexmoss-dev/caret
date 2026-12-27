@@ -39,6 +39,7 @@ Requires:       vulkan-loader%{?_isa}
 
 Recommends:     mesa-vulkan-drivers%{?_isa}
 Suggests:       xdg-terminal-exec
+%{?systemd_ordering}
 
 # Package name prior to 0.2.0.
 Obsoletes:      tangent < 0.2.0
@@ -105,9 +106,18 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
-appstreamcli validate --no-net %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
+appstreamcli validate --no-net --pedantic %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
 test -x %{buildroot}%{_bindir}/caret
 test -x %{buildroot}%{_bindir}/caret-server
+
+%post
+%systemd_user_post caret-server.socket
+
+%preun
+%systemd_user_preun caret-server.socket
+
+%postun
+%systemd_user_postun caret-server.socket
 
 %files -f %{name}.lang
 %license LICENSE
