@@ -97,8 +97,10 @@ pub struct PaneJob {
     /// It looks different each frame, so that the next one comes when the compositor wants
     /// it, whether or not it moved by a whole pixel in this one.
     pub moving: bool,
-    /// Each changed row's line and cells.
-    pub rows: Vec<(usize, Vec<GpuCell>)>,
+    /// Line indices of each changed row.
+    pub row_lines: Vec<usize>,
+    /// Flat cells for `row_lines`, `columns` cells per changed row.
+    pub row_cells: Vec<GpuCell>,
     pub constants: Constants,
 }
 

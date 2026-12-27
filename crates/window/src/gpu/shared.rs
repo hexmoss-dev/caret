@@ -96,7 +96,7 @@ enum Tiling {
 pub struct SharedGpu {
     _entry: ash::Entry,
     instance: ash::Instance,
-    physical: vk::PhysicalDevice,
+    memory: vk::PhysicalDeviceMemoryProperties,
     device: ash::Device,
     family: u32,
     queue: vk::Queue,
@@ -125,13 +125,7 @@ impl SharedGpu {
     ///
     /// When no device draws with Vulkan 1.3, or it cannot be started.
     pub fn new(node: Option<u64>, modifiers: &[u64]) -> Result<Self, GpuError> {
-        let shared = Self::start(node, modifiers, true).and_then(|mut gpu| {
-            // A device may name what it cannot allocate: llvmpipe fails to make memory it
-            // exports.
-            gpu.resize(1, 1)?;
-            Ok(gpu)
-        });
-        match shared {
+        match Self::start(node, modifiers, true) {
             Ok(gpu) => Ok(gpu),
             Err(error) => {
                 tracing::info!("frames are read back, as no device shares its images: {error}");
@@ -207,16 +201,20 @@ impl SharedGpu {
         };
         // SAFETY: the family was asked for with one queue.
         let queue = unsafe { device.get_device_queue(family, 0) };
+        // SAFETY: the physical device came from this instance.
+        let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
         let sharing = if share {
-            let Some(sharing) = dmabufs(&instance, physical, &device, &has, modifiers) else {
-                // SAFETY: nothing was made from the device yet.
-                unsafe {
-                    device.destroy_device(None);
-                    instance.destroy_instance(None);
+            match setup_sharing(&instance, physical, &device, &memory, &has, modifiers) {
+                Ok(sharing) => sharing,
+                Err(error) => {
+                    // SAFETY: nothing else was made from the device yet.
+                    unsafe {
+                        device.destroy_device(None);
+                        instance.destroy_instance(None);
+                    }
+                    return Err(error);
                 }
-                return Err(GpuError::Unshareable);
-            };
-            sharing
+            }
         } else {
             Sharing::ReadBack
         };
@@ -229,7 +227,7 @@ impl SharedGpu {
         Ok(Self {
             _entry: entry,
             instance,
-            physical,
+            memory,
             device,
             family,
             queue,
@@ -325,19 +323,16 @@ impl SharedGpu {
             Some(copy) => end_copied(device, frame.commands, target.handle, copy, self.extent)?,
             None => end(device, frame.commands, target.handle, mine, foreign)?,
         }
-        let signals: Vec<_> = frame
-            .drawn
-            .iter()
-            .map(|&drawn| {
-                vk::SemaphoreSubmitInfo::default()
-                    .semaphore(drawn)
-                    .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-            })
-            .collect();
+        let signal = frame.drawn.map(|drawn| {
+            vk::SemaphoreSubmitInfo::default()
+                .semaphore(drawn)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        });
+        let signals = signal.as_slice();
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(frame.commands)];
         let submit = [vk::SubmitInfo2::default()
             .command_buffer_infos(&buffers)
-            .signal_semaphore_infos(&signals)];
+            .signal_semaphore_infos(signals)];
         // SAFETY: the command buffer is recorded, and the fence was reset above.
         unsafe { device.queue_submit2(self.queue, &submit, frame.done) }
             .during("vkQueueSubmit2")?;
@@ -380,51 +375,11 @@ impl SharedGpu {
     }
 
     fn make_image(&self) -> Result<(Image, Option<Exported>), GpuError> {
-        let Sharing::Dmabufs {
-            tiling: shared_tiling,
-            ..
-        } = &self.sharing
-        else {
+        if matches!(self.sharing, Sharing::ReadBack) {
             return Ok((self.make_copied_image()?, None));
-        };
-        let mut list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
-        let tiling = match shared_tiling {
-            Tiling::Modifiers(modifiers) => {
-                list = list.drm_format_modifiers(modifiers);
-                vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT
-            }
-            Tiling::Linear => vk::ImageTiling::LINEAR,
-        };
-        let mut external = vk::ExternalMemoryImageCreateInfo::default()
-            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
-        let mut info = vk::ImageCreateInfo::default()
-            .image_type(vk::ImageType::TYPE_2D)
-            .format(FORMAT)
-            .extent(vk::Extent3D {
-                width: self.extent.width,
-                height: self.extent.height,
-                depth: 1,
-            })
-            .mip_levels(1)
-            .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .tiling(tiling)
-            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .push_next(&mut external);
-        if matches!(shared_tiling, Tiling::Modifiers(_)) {
-            info = info.push_next(&mut list);
         }
-        let device = &self.device;
-        // SAFETY: the info and its chain live through the call.
-        let image = unsafe { device.create_image(&info, None) }.during("vkCreateImage")?;
-        let made = self.share(image);
-        if made.is_err() {
-            // SAFETY: the image was just made, and nothing uses it.
-            unsafe { device.destroy_image(image, None) };
-        }
-        made.map(|(image, exported)| (image, Some(exported)))
+        make_dmabuf_image(&self.device, &self.memory, &self.sharing, self.extent)
+            .map(|(image, exported)| (image, Some(exported)))
     }
 
     /// An image only the device reads, and the buffer each frame is copied back into.
@@ -447,22 +402,18 @@ impl SharedGpu {
         let device = &self.device;
         // SAFETY: the info lives through the call.
         let handle = unsafe { device.create_image(&info, None) }.during("vkCreateImage")?;
-        // SAFETY: the physical device came from this instance.
-        let properties = unsafe {
-            self.instance
-                .get_physical_device_memory_properties(self.physical)
-        };
+        let properties = &self.memory;
         let made = (|| {
             // SAFETY: the image is this device's.
             let wanted = unsafe { device.get_image_memory_requirements(handle) };
             let kind = memory_type(
-                &properties,
+                properties,
                 wanted.memory_type_bits,
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .or_else(|| {
                 memory_type(
-                    &properties,
+                    properties,
                     wanted.memory_type_bits,
                     vk::MemoryPropertyFlags::empty(),
                 )
@@ -487,12 +438,7 @@ impl SharedGpu {
                 let view = unsafe { device.create_image_view(&view_info, None) }
                     .during("vkCreateImageView")?;
                 let size = u64::from(self.extent.width) * u64::from(self.extent.height) * 4;
-                match make_buffer(
-                    device,
-                    &properties,
-                    size,
-                    vk::BufferUsageFlags::TRANSFER_DST,
-                ) {
+                match make_buffer(device, properties, size, vk::BufferUsageFlags::TRANSFER_DST) {
                     Ok(copy) => Ok((view, copy)),
                     Err(error) => {
                         // SAFETY: nothing uses the view yet.
@@ -520,112 +466,6 @@ impl SharedGpu {
             unsafe { device.destroy_image(handle, None) };
         }
         made
-    }
-
-    /// Binds memory to `image` that it can be shared in, and hands it out.
-    fn share(&self, image: vk::Image) -> Result<(Image, Exported), GpuError> {
-        let device = &self.device;
-        let Sharing::Dmabufs {
-            memory_fd,
-            modifier_of,
-            ..
-        } = &self.sharing
-        else {
-            return Err(GpuError::Unshareable);
-        };
-        let modifier = match modifier_of {
-            Some(modifier_of) => {
-                let mut properties = vk::ImageDrmFormatModifierPropertiesEXT::default();
-                // SAFETY: the image was made with modifiers.
-                unsafe {
-                    modifier_of.get_image_drm_format_modifier_properties(image, &mut properties)
-                }
-                .during("vkGetImageDrmFormatModifierPropertiesEXT")?;
-                properties.drm_format_modifier
-            }
-            None => LINEAR,
-        };
-        // SAFETY: the image is this device's.
-        let wanted = unsafe { device.get_image_memory_requirements(image) };
-        // SAFETY: the physical device came from this instance.
-        let memory = unsafe {
-            self.instance
-                .get_physical_device_memory_properties(self.physical)
-        };
-        let types = &memory.memory_types[..memory.memory_type_count as usize];
-        let fits = |index: &usize| wanted.memory_type_bits & (1 << index) != 0;
-        let index = (0..types.len())
-            .filter(fits)
-            .find(|&index| {
-                types[index]
-                    .property_flags
-                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            })
-            .or_else(|| (0..types.len()).find(fits))
-            .ok_or(GpuError::Unshareable)?;
-        let mut export = vk::ExportMemoryAllocateInfo::default()
-            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
-        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
-        let info = vk::MemoryAllocateInfo::default()
-            .allocation_size(wanted.size)
-            .memory_type_index(index as u32)
-            .push_next(&mut export)
-            .push_next(&mut dedicated);
-        // SAFETY: the info and its chain live through the call.
-        let memory = unsafe { device.allocate_memory(&info, None) }.during("vkAllocateMemory")?;
-        let shared = (|| {
-            // SAFETY: the memory was allocated for this image.
-            unsafe { device.bind_image_memory(image, memory, 0) }.during("vkBindImageMemory")?;
-            let info = vk::MemoryGetFdInfoKHR::default()
-                .memory(memory)
-                .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
-            // SAFETY: the memory was allocated exportable as a dmabuf.
-            let fd = unsafe { memory_fd.get_memory_fd(&info) }.during("vkGetMemoryFdKHR")?;
-            // SAFETY: a file Vulkan handed over, owned from here.
-            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-            let aspect = if modifier_of.is_some() {
-                vk::ImageAspectFlags::MEMORY_PLANE_0_EXT
-            } else {
-                vk::ImageAspectFlags::COLOR
-            };
-            // SAFETY: the image is bound and has this plane.
-            let layout = unsafe {
-                device.get_image_subresource_layout(
-                    image,
-                    vk::ImageSubresource::default().aspect_mask(aspect),
-                )
-            };
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(FORMAT)
-                .subresource_range(color_range());
-            // SAFETY: the image is bound.
-            let view = unsafe { device.create_image_view(&view_info, None) }
-                .during("vkCreateImageView")?;
-            Ok((
-                Image {
-                    handle: image,
-                    memory,
-                    view,
-                    copy: None,
-                },
-                Exported {
-                    fd,
-                    width: self.extent.width,
-                    height: self.extent.height,
-                    fourcc: ARGB8888,
-                    modifier,
-                    stride: u32::try_from(layout.row_pitch).map_err(|_| GpuError::Unshareable)?,
-                    offset: u32::try_from(layout.offset).map_err(|_| GpuError::Unshareable)?,
-                },
-            ))
-        })();
-        if shared.is_err() {
-            // SAFETY: nothing uses the memory yet.
-            unsafe { device.free_memory(memory, None) };
-        }
-        shared
     }
 
     fn destroy_images(&mut self) -> Result<(), GpuError> {
@@ -672,4 +512,199 @@ impl Drop for SharedGpu {
             self.instance.destroy_instance(None);
         }
     }
+}
+
+fn setup_sharing(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    device: &ash::Device,
+    memory_props: &vk::PhysicalDeviceMemoryProperties,
+    has: &[&std::ffi::CStr],
+    modifiers: &[u64],
+) -> Result<Sharing, GpuError> {
+    let sharing =
+        dmabufs(instance, physical, device, has, modifiers).ok_or(GpuError::Unshareable)?;
+    probe_dmabuf(device, memory_props, &sharing)?;
+    Ok(sharing)
+}
+
+/// Verifies a single 1x1 dmabuf export succeeds before building pipelines and atlas:
+/// software Vulkan drivers may advertise dmabuf extensions they cannot allocate.
+fn probe_dmabuf(
+    device: &ash::Device,
+    memory_props: &vk::PhysicalDeviceMemoryProperties,
+    sharing: &Sharing,
+) -> Result<(), GpuError> {
+    let (probe, _exported) = make_dmabuf_image(
+        device,
+        memory_props,
+        sharing,
+        vk::Extent2D {
+            width: 1,
+            height: 1,
+        },
+    )?;
+    // SAFETY: the probe image was never submitted to any queue.
+    unsafe {
+        device.destroy_image_view(probe.view, None);
+        device.destroy_image(probe.handle, None);
+        device.free_memory(probe.memory, None);
+    }
+    Ok(())
+}
+
+fn make_dmabuf_image(
+    device: &ash::Device,
+    memory_props: &vk::PhysicalDeviceMemoryProperties,
+    sharing: &Sharing,
+    extent: vk::Extent2D,
+) -> Result<(Image, Exported), GpuError> {
+    let Sharing::Dmabufs {
+        memory_fd,
+        modifier_of,
+        tiling: shared_tiling,
+    } = sharing
+    else {
+        return Err(GpuError::Unshareable);
+    };
+    let mut list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
+    let tiling = match shared_tiling {
+        Tiling::Modifiers(modifiers) => {
+            list = list.drm_format_modifiers(modifiers);
+            vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT
+        }
+        Tiling::Linear => vk::ImageTiling::LINEAR,
+    };
+    let mut external = vk::ExternalMemoryImageCreateInfo::default()
+        .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let mut info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(FORMAT)
+        .extent(vk::Extent3D {
+            width: extent.width,
+            height: extent.height,
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(tiling)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .push_next(&mut external);
+    if matches!(shared_tiling, Tiling::Modifiers(_)) {
+        info = info.push_next(&mut list);
+    }
+    // SAFETY: the info and its chain live through the call.
+    let image = unsafe { device.create_image(&info, None) }.during("vkCreateImage")?;
+    let made = share_dmabuf(
+        device,
+        memory_props,
+        memory_fd,
+        modifier_of.as_ref(),
+        image,
+        extent,
+    );
+    if made.is_err() {
+        // SAFETY: the image was just made, and nothing uses it.
+        unsafe { device.destroy_image(image, None) };
+    }
+    made
+}
+
+fn share_dmabuf(
+    device: &ash::Device,
+    memory_props: &vk::PhysicalDeviceMemoryProperties,
+    memory_fd: &khr::external_memory_fd::Device,
+    modifier_of: Option<&ext::image_drm_format_modifier::Device>,
+    image: vk::Image,
+    extent: vk::Extent2D,
+) -> Result<(Image, Exported), GpuError> {
+    let modifier = match modifier_of {
+        Some(modifier_of) => {
+            let mut properties = vk::ImageDrmFormatModifierPropertiesEXT::default();
+            // SAFETY: the image was made with modifiers.
+            unsafe { modifier_of.get_image_drm_format_modifier_properties(image, &mut properties) }
+                .during("vkGetImageDrmFormatModifierPropertiesEXT")?;
+            properties.drm_format_modifier
+        }
+        None => LINEAR,
+    };
+    // SAFETY: the image is this device's.
+    let wanted = unsafe { device.get_image_memory_requirements(image) };
+    let types = &memory_props.memory_types[..memory_props.memory_type_count as usize];
+    let fits = |index: &usize| wanted.memory_type_bits & (1 << index) != 0;
+    let index = (0..types.len())
+        .filter(fits)
+        .find(|&index| {
+            types[index]
+                .property_flags
+                .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        })
+        .or_else(|| (0..types.len()).find(fits))
+        .ok_or(GpuError::Unshareable)?;
+    let mut export = vk::ExportMemoryAllocateInfo::default()
+        .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+    let info = vk::MemoryAllocateInfo::default()
+        .allocation_size(wanted.size)
+        .memory_type_index(index as u32)
+        .push_next(&mut export)
+        .push_next(&mut dedicated);
+    // SAFETY: the info and its chain live through the call.
+    let memory = unsafe { device.allocate_memory(&info, None) }.during("vkAllocateMemory")?;
+    let shared = (|| {
+        // SAFETY: the memory was allocated for this image.
+        unsafe { device.bind_image_memory(image, memory, 0) }.during("vkBindImageMemory")?;
+        let info = vk::MemoryGetFdInfoKHR::default()
+            .memory(memory)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        // SAFETY: the memory was allocated exportable as a dmabuf.
+        let fd = unsafe { memory_fd.get_memory_fd(&info) }.during("vkGetMemoryFdKHR")?;
+        // SAFETY: a file Vulkan handed over, owned from here.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let aspect = if modifier_of.is_some() {
+            vk::ImageAspectFlags::MEMORY_PLANE_0_EXT
+        } else {
+            vk::ImageAspectFlags::COLOR
+        };
+        // SAFETY: the image is bound and has this plane.
+        let layout = unsafe {
+            device.get_image_subresource_layout(
+                image,
+                vk::ImageSubresource::default().aspect_mask(aspect),
+            )
+        };
+        let view_info = vk::ImageViewCreateInfo::default()
+            .image(image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(FORMAT)
+            .subresource_range(color_range());
+        // SAFETY: the image is bound.
+        let view =
+            unsafe { device.create_image_view(&view_info, None) }.during("vkCreateImageView")?;
+        Ok((
+            Image {
+                handle: image,
+                memory,
+                view,
+                copy: None,
+            },
+            Exported {
+                fd,
+                width: extent.width,
+                height: extent.height,
+                fourcc: ARGB8888,
+                modifier,
+                stride: u32::try_from(layout.row_pitch).map_err(|_| GpuError::Unshareable)?,
+                offset: u32::try_from(layout.offset).map_err(|_| GpuError::Unshareable)?,
+            },
+        ))
+    })();
+    if shared.is_err() {
+        // SAFETY: nothing uses the memory yet.
+        unsafe { device.free_memory(memory, None) };
+    }
+    shared
 }

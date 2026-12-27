@@ -156,15 +156,18 @@ impl Renderer {
                 mirror.changed = vec![true; pane.lines];
                 mirror.presented = None;
             }
-            for (line, row) in std::mem::take(&mut pane.rows) {
-                let start = line * mirror.columns;
-                let Some(cells) = mirror.cells.get_mut(start..start + mirror.columns) else {
+            let row_lines = std::mem::take(&mut pane.row_lines);
+            let row_cells = std::mem::take(&mut pane.row_cells);
+            let cols = mirror.columns;
+            for (index, line) in row_lines.into_iter().enumerate() {
+                let Some(row) = row_cells.get(index * cols..(index + 1) * cols) else {
+                    break;
+                };
+                let start = line * cols;
+                let Some(cells) = mirror.cells.get_mut(start..start + cols) else {
                     continue;
                 };
-                if row.len() != cells.len() {
-                    continue;
-                }
-                cells.copy_from_slice(&row);
+                cells.copy_from_slice(row);
                 for stale in &mut mirror.stale {
                     stale[line] = true;
                 }

@@ -73,19 +73,3 @@ vec3 rgb(uint packed) {
 ivec2 halves(uint packed) {
     return ivec2(int(packed << 16) >> 16, int(packed) >> 16);
 }
-
-bool under_cursor(uint index) {
-    if (k.cursor_column < 0) {
-        return false;
-    }
-    int column = int(index % k.columns);
-    int line = int(index / k.columns);
-    bool wide = (k.cursor_shape & 16u) != 0u;
-    return line == k.cursor_line
-        && (column == k.cursor_column || (wide && column == k.cursor_column + 1));
-}
-
-// A block cursor in the focused window inverts its cell.
-bool block_cursor(uint index) {
-    return under_cursor(index) && (k.cursor_shape & 15u) == 0u && (k.cursor_shape & 32u) != 0u;
-}
