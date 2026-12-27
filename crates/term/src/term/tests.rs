@@ -771,3 +771,32 @@ fn hyperlink_rejects_control_characters_in_uri() {
     term.osc(&[b"8", b"", b"https://example.com/nul\0byte"], true);
     assert_eq!(term.cursor.style.link, 0);
 }
+
+#[test]
+fn reflow_growing_taller_pulls_multi_row_wrapped_history_in_order() {
+    let mut term = term(10, 5);
+    for i in 0..80 {
+        term.advance(format!("L{i:03}abcdefXYZ\r\n").as_bytes());
+    }
+    term.resize(10, 100);
+    // Each logical line wrapped into 2 rows at 10 cols ("L000abcdef" + "XYZ");
+    // pulling history into a 100-row screen must keep strict chronological order.
+    let mut seen_numbers = Vec::new();
+    for line_idx in 0..term.lines() {
+        let row = term.screen().row(line_idx);
+        let text: String = (0..row.used())
+            .filter_map(|c| match row.text(c) {
+                crate::grid::Text::Char(ch) => Some(ch),
+                crate::grid::Text::Cluster(_) => None,
+            })
+            .collect();
+        if let Some(rest) = text.strip_prefix('L')
+            && let Some(num) = rest.get(..3).and_then(|s| s.parse::<usize>().ok())
+        {
+            seen_numbers.push(num);
+        }
+    }
+    assert!(seen_numbers.len() >= 45);
+    assert!(seen_numbers.windows(2).all(|pair| pair[0] + 1 == pair[1]));
+    assert_eq!(seen_numbers.last(), Some(&79));
+}

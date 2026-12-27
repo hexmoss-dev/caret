@@ -133,23 +133,7 @@ impl Term {
         };
         let mut target = (lines - 1).saturating_sub(below);
         if target > cursor_row {
-            let mut pulled: Vec<Row> = Vec::new();
-            while pulled.len() < target - cursor_row {
-                let Some(line) = self.history.pop() else {
-                    break;
-                };
-                let mut wrapped = line.wrap(columns, blank);
-                wrapped.append(&mut pulled);
-                pulled = wrapped;
-            }
-            let wanted = target - cursor_row;
-            if pulled.len() > wanted {
-                let keep = pulled.split_off(pulled.len() - wanted);
-                for row in &pulled {
-                    self.history.push(row);
-                }
-                pulled = keep;
-            }
+            let mut pulled = self.pull_history_rows(columns, blank, target - cursor_row);
             target = cursor_row + pulled.len();
             cursor_row += pulled.len();
             pulled.append(&mut rows);
@@ -164,5 +148,30 @@ impl Term {
         rows.resize_with(lines, || Row::new(columns, blank));
         self.main.set_rows(rows, columns);
         (cursor_row, cursor_column.min(columns - 1))
+    }
+
+    fn pull_history_rows(&mut self, columns: usize, blank: Style, wanted: usize) -> Vec<Row> {
+        let mut batches: Vec<Vec<Row>> = Vec::new();
+        let mut pulled_len = 0;
+        while pulled_len < wanted {
+            let Some(line) = self.history.pop() else {
+                break;
+            };
+            let wrapped = line.wrap(columns, blank);
+            pulled_len += wrapped.len();
+            batches.push(wrapped);
+        }
+        let mut pulled = Vec::with_capacity(pulled_len);
+        for batch in batches.into_iter().rev() {
+            pulled.extend(batch);
+        }
+        if pulled.len() > wanted {
+            let keep = pulled.split_off(pulled.len() - wanted);
+            for row in &pulled {
+                self.history.push(row);
+            }
+            pulled = keep;
+        }
+        pulled
     }
 }

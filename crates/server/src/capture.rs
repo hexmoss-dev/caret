@@ -10,7 +10,7 @@ use caret_term::grid::Text;
 use caret_term::palette::{CURSOR, Palette};
 use caret_term::style::{Color, Flags, Underline};
 use caret_term::term::{CursorShape as Shape, MouseEncoding, MouseMode};
-use caret_term::view::{Link, Place, Shown, View};
+use caret_term::view::{Link, Place, Shown, Span, View};
 
 use crate::palette;
 
@@ -23,10 +23,19 @@ pub const MAX_ABOVE: usize = 16;
 pub struct Screen {
     frame: Frame,
     rows: Vec<Option<Row>>,
-    /// Each line's [`stamp`](caret_term::grid::Row::stamp).
+    /// Each line's [`stamp`](caret_term::grid::Row::stamp); zero for any line
+    /// whose encoding depended on a hovered link so it always re-encodes when
+    /// hover changes.
     stamps: Vec<u64>,
-    palette: Palette,
-    linked: bool,
+    palette: Option<Palette>,
+}
+
+fn link_affects_line(line: u64, span: Option<Span>) -> bool {
+    match span {
+        None => false,
+        Some(Span::Written(first, last)) => (first.line..=last.line).contains(&line),
+        Some(Span::Program(_)) => true,
+    }
 }
 
 /// What the program asked of the terminal that changes what keys, the mouse and pastes
@@ -128,11 +137,9 @@ pub fn capture(
     // What a row's cells are made from beside the row itself.
     let above = if sent.row_below { sent.rows_above } else { 0 };
     let held = lines + usize::from(sent.row_below) + above;
-    let same_look = sent.columns == columns as u16
-        && sent.rows.len() == held
-        && link.is_none()
-        && !sent.linked
-        && sent.palette.as_ref() == Some(palette);
+    let palette_same = sent.palette.as_ref() == Some(palette);
+    let link_span = link.map(|hovered| hovered.span);
+    let same_base_look = sent.columns == columns as u16 && sent.rows.len() == held && palette_same;
     let shown_rows = if sent.row_below {
         view.shown_and_below(term)
     } else {
@@ -141,9 +148,10 @@ pub fn capture(
     let mut rows = Vec::with_capacity(held);
     let mut stamps = Vec::with_capacity(held);
     for (line, shown) in shown_rows.iter().enumerate() {
-        let stamp = shown.row.stamp();
+        let linked = link_affects_line(shown.place.line, link_span);
+        let stamp = if linked { 0 } else { shown.row.stamp() };
         stamps.push(stamp);
-        if same_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
+        if same_base_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
             rows.push(None);
             continue;
         }
@@ -161,7 +169,7 @@ pub fn capture(
             if let Some(shown) = above_rows.get(index) {
                 let stamp = shown.row.stamp();
                 stamps.push(stamp);
-                if same_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
+                if same_base_look && stamp != 0 && sent.stamps.get(line) == Some(&stamp) {
                     rows.push(None);
                     continue;
                 }
@@ -179,8 +187,7 @@ pub fn capture(
         frame,
         rows,
         stamps,
-        palette: palette.clone(),
-        linked: link.is_some(),
+        palette: (!palette_same).then(|| palette.clone()),
     }
 }
 
@@ -192,8 +199,13 @@ fn encode_row(
     link: Option<&Link>,
 ) -> Row {
     let row = &shown.row;
-    let mut cells = Vec::new();
-    for (column, cell) in row.cells.iter().enumerate() {
+    let slice = if link.is_some() {
+        row.cells.as_slice()
+    } else {
+        &row.cells[..row.used()]
+    };
+    let mut cells = Vec::with_capacity(slice.len());
+    for (column, cell) in slice.iter().enumerate() {
         let style = cell.style;
         let flags = style.flags;
         let text = match row.text(column) {
@@ -298,8 +310,6 @@ pub struct Sent {
     /// The stamp of the row each line showed; zero for one that is still to be sent.
     stamps: Vec<u64>,
     palette: Option<Palette>,
-    /// A link was underlined.
-    linked: bool,
     /// All but the rows of its last frame.
     last: Frame,
 }
@@ -345,7 +355,6 @@ impl Screen {
             rows,
             stamps,
             palette,
-            linked,
         } = self;
         let all = sent.columns != frame.columns || sent.rows.len() != rows.len();
         if all {
@@ -375,15 +384,14 @@ impl Screen {
                 };
                 sent.stamps[line] = 0;
             } else {
-                changed.push(row.clone());
-                sent.rows[line] = row;
+                sent.rows[line].clone_from(&row);
+                changed.push(row);
                 sent.stamps[line] = stamp;
             }
         }
-        if sent.palette.as_ref() != Some(&palette) {
+        if let Some(palette) = palette {
             sent.palette = Some(palette);
         }
-        sent.linked = linked;
         frame.hovered = hovered;
         if changed.is_empty() && frame == sent.last {
             return None;
