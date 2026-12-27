@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use caret_protocol::TerminalId;
@@ -29,35 +28,30 @@ struct ShownPane {
 /// cells for the focused pane of `tab`, the pane's own for the others.
 fn pane_jobs(
     window: &mut Grid,
-    tab: Option<&mut tabs::Tab>,
+    mut tab: Option<&mut tabs::Tab>,
     shown: Vec<ShownPane>,
 ) -> Vec<PaneJob> {
     let mut window = Some(window);
-    let mut others: HashMap<TerminalId, &mut Grid> = tab
-        .map(|tab| {
-            let focused = tab.focused;
-            tab.panes
-                .iter_mut()
-                .filter(|(terminal, _)| **terminal != focused)
-                .map(|(terminal, pane)| (*terminal, &mut pane.grid))
-                .collect()
-        })
-        .unwrap_or_default();
+    let focused = tab.as_ref().map(|tab| tab.focused);
     shown
         .into_iter()
         .filter_map(|pane| {
-            let grid = others.remove(&pane.terminal).or_else(|| window.take())?;
+            let grid = if focused == Some(pane.terminal) {
+                window.take()?
+            } else if let Some(found) = tab
+                .as_deref_mut()
+                .and_then(|tab| tab.panes.get_mut(&pane.terminal))
+            {
+                &mut found.grid
+            } else {
+                window.take()?
+            };
             let columns = grid.columns;
-            let rows = grid
-                .take_stale()
-                .into_iter()
-                .map(|line| {
-                    (
-                        line,
-                        grid.cells[line * columns..(line + 1) * columns].to_vec(),
-                    )
-                })
-                .collect();
+            let row_lines = grid.take_stale();
+            let mut row_cells = Vec::with_capacity(row_lines.len() * columns);
+            for &line in &row_lines {
+                row_cells.extend_from_slice(&grid.cells[line * columns..(line + 1) * columns]);
+            }
             Some(PaneJob {
                 terminal: pane.terminal.0,
                 columns,
@@ -65,7 +59,8 @@ fn pane_jobs(
                 drawn: grid.above + grid.lines + usize::from(pane.below),
                 area: pane.area,
                 moving: pane.moving,
-                rows,
+                row_lines,
+                row_cells,
                 constants: pane.constants,
             })
         })

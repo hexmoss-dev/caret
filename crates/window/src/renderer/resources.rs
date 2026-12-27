@@ -20,12 +20,23 @@ impl Renderer {
         frame: usize,
         panes: &mut [PaneJob],
     ) -> Result<(), GpuError> {
-        let mut placed = Vec::with_capacity(panes.len());
         let mut total = 0;
-        for pane in panes.iter_mut() {
+        let mut same_layout = self.placed[frame].len() == panes.len();
+        for (index, pane) in panes.iter_mut().enumerate() {
             pane.constants.first = total as u32;
-            placed.push((pane.terminal, total, pane.columns, pane.lines));
+            let entry = (pane.terminal, total, pane.columns, pane.lines);
+            if same_layout && self.placed[frame][index] != entry {
+                same_layout = false;
+            }
             total += pane.columns * pane.lines;
+        }
+        if !same_layout {
+            self.placed[frame].clear();
+            let mut first = 0;
+            for pane in panes.iter() {
+                self.placed[frame].push((pane.terminal, first, pane.columns, pane.lines));
+                first += pane.columns * pane.lines;
+            }
         }
         let needed = (total.max(1) * size_of::<GpuCell>()) as u64;
         let fresh = self.cells[frame]
@@ -45,11 +56,11 @@ impl Renderer {
             self.cells[frame] = Some(buffer);
             self.write_cells(device, frame);
         }
-        let moved = fresh || self.placed[frame] != placed;
+        let moved = fresh || !same_layout;
         let Some(buffer) = self.cells[frame].as_ref() else {
             return Ok(());
         };
-        for &(terminal, first, columns, lines) in &placed {
+        for &(terminal, first, columns, lines) in &self.placed[frame] {
             let Some(mirror) = self.mirrors.get_mut(&terminal) else {
                 continue;
             };
@@ -70,7 +81,6 @@ impl Renderer {
             }
             stale.fill(false);
         }
-        self.placed[frame] = placed;
         Ok(())
     }
 
