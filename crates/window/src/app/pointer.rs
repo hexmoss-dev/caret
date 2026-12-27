@@ -10,7 +10,7 @@ use meridian_toolkit::{Cursor, PointerButton, PointerEvent, ScrollDelta};
 use super::gliding::Motion;
 use super::scroll_bars::HeldBar;
 use super::{App, Asked};
-use crate::panes::Divider;
+use crate::panes::{Divider, Placed};
 
 /// Lines a notch of the wheel scrolls.
 const NOTCH: f64 = 3.0;
@@ -127,11 +127,15 @@ impl App {
 
     /// The dividers a press where the pointer is would take hold of.
     pub(super) fn dividers_under_pointer(&self) -> Vec<Divider> {
+        self.dividers_under_pointer_in(&self.placed())
+    }
+
+    fn dividers_under_pointer_in(&self, placed: &Placed) -> Vec<Divider> {
         let point = self.device_point();
         if self.area().is_none_or(|area| point.1 < f64::from(area.y)) {
             return Vec::new();
         }
-        self.placed().dividers_at(point, self.junction_reach())
+        placed.dividers_at(point, self.junction_reach())
     }
 
     /// Where the pointer is, in logical pixels from the window's corner.
@@ -146,8 +150,13 @@ impl App {
 
     /// The cursor's shape where the pointer is.
     pub(super) fn set_cursor(&mut self) {
+        let placed = self.placed();
+        self.set_cursor_in(&placed);
+    }
+
+    fn set_cursor_in(&mut self, placed: &Placed) {
         let dividers = if self.pointer.dividing.is_empty() {
-            self.dividers_under_pointer()
+            self.dividers_under_pointer_in(placed)
         } else {
             self.pointer.dividing.clone()
         };
@@ -155,7 +164,7 @@ impl App {
         let level = dividers.iter().any(|divider| !divider.vertical);
         let shape = if self.pointer.moving.is_some() {
             Cursor::Grabbing
-        } else if self.pointer.held_bar.is_some() || self.over_thumb() {
+        } else if self.pointer.held_bar.is_some() || self.over_thumb_in(placed) {
             Cursor::Default
         } else if upright && level {
             Cursor::AllScroll
@@ -163,7 +172,7 @@ impl App {
             Cursor::ColumnResize
         } else if level {
             Cursor::RowResize
-        } else if self.over_bar() {
+        } else if self.over_bar_in(placed) {
             Cursor::Default
         } else if self.modifiers.ctrl && self.chrome.link.is_some() {
             Cursor::Pointer
@@ -179,8 +188,8 @@ impl App {
 
     /// Tells the terminal which cell the pointer is over, for it to mark the address
     /// there.
-    fn hover_cell(&mut self) {
-        let over_focused = self.placed().pane_at(self.device_point()) == self.terminal();
+    fn hover_cell_in(&mut self, placed: &Placed) {
+        let over_focused = placed.pane_at(self.device_point()) == self.terminal();
         let cell = if self.pointer.here && over_focused {
             self.cell_at(self.pointer.position).map(|(point, _)| point)
         } else {
@@ -195,7 +204,7 @@ impl App {
                 point: cell,
             });
         }
-        self.show_link();
+        self.show_link_in(placed);
     }
 
     /// Tells `terminal` the pointer is over none of its cells.
@@ -212,6 +221,11 @@ impl App {
     /// the cursor that opens it. With Ctrl held any address shows; without, a program's
     /// link still does, since its text may say otherwise.
     pub(super) fn show_link(&mut self) {
+        let placed = self.placed();
+        self.show_link_in(&placed);
+    }
+
+    fn show_link_in(&mut self, placed: &Placed) {
         let link = self
             .grid
             .hovered
@@ -222,7 +236,7 @@ impl App {
             self.chrome.link = link;
             self.changed();
         }
-        self.set_cursor();
+        self.set_cursor_in(placed);
     }
 
     /// Takes what the pointer does over the terminals.
@@ -234,8 +248,9 @@ impl App {
                 self.held_with(modifiers);
                 if entered {
                     self.pointer.position = (f64::from(x), f64::from(y));
-                    self.follow_bar_under_pointer();
-                    self.hover_cell();
+                    let placed = self.placed();
+                    self.follow_bar_under_pointer_in(&placed);
+                    self.hover_cell_in(&placed);
                 } else {
                     self.pointer_moved((f64::from(x), f64::from(y)));
                 }
@@ -473,9 +488,9 @@ impl App {
         } else if self.dragging() {
             self.moved(position);
         } else {
-            self.set_cursor();
-            self.follow_bar_under_pointer();
-            self.hover_cell();
+            let placed = self.placed();
+            self.follow_bar_under_pointer_in(&placed);
+            self.hover_cell_in(&placed);
             self.moved(position);
         }
     }

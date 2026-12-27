@@ -7,7 +7,7 @@ use caret_protocol::{Mode, Request, Scroll, TerminalId};
 
 use super::App;
 use crate::config::ScrollBars;
-use crate::panes::Rect;
+use crate::panes::{Placed, Rect};
 use crate::renderer::{ALL_CORNERS, Quad};
 use crate::scroll_bar::ScrollBar;
 
@@ -112,11 +112,11 @@ impl App {
 
     /// The pane whose bar runs where the pointer is: along the pane's own edge, and the
     /// padding beyond.
-    fn strip_by_pointer(&self) -> Option<(TerminalId, Rect)> {
+    fn strip_by_pointer_in(&self, placed: &Placed) -> Option<(TerminalId, Rect)> {
         let (x, y) = self.device_point();
         let reach = f64::from(self.device(REACH));
         let padding = f64::from(self.device(super::PADDING));
-        self.placed().panes.into_iter().find(|&(_, rect)| {
+        placed.panes.iter().copied().find(|&(_, rect)| {
             let edge = f64::from(rect.x + rect.width);
             (edge - reach..edge + padding).contains(&x)
                 && (f64::from(rect.y)..f64::from(rect.y + rect.height)).contains(&y)
@@ -126,8 +126,14 @@ impl App {
     /// Follows the pointer to the bar it has come to, which `scroll-bars` at `"hover"`
     /// shows and every setting widens.
     pub(super) fn follow_bar_under_pointer(&mut self) {
+        let placed = self.placed();
+        self.follow_bar_under_pointer_in(&placed);
+    }
+
+    pub(super) fn follow_bar_under_pointer_in(&mut self, placed: &Placed) {
         let over = if self.pointer.here {
-            self.strip_by_pointer().map(|(terminal, _)| terminal)
+            self.strip_by_pointer_in(placed)
+                .map(|(terminal, _)| terminal)
         } else {
             None
         };
@@ -164,18 +170,32 @@ impl App {
     }
 
     /// The bar shown where a press at the pointer takes hold of it.
-    fn bar_by_pointer(&self) -> Option<(TerminalId, ScrollBar)> {
+    fn bar_by_pointer_in(&self, placed: &Placed) -> Option<(TerminalId, ScrollBar)> {
         let (terminal, rect) = self
-            .strip_by_pointer()
+            .strip_by_pointer_in(placed)
             .filter(|&(terminal, _)| self.shows_bar(terminal))?;
         Some((terminal, self.bar_of(terminal, rect)?))
     }
 
+    fn bar_by_pointer(&self) -> Option<(TerminalId, ScrollBar)> {
+        self.bar_by_pointer_in(&self.placed())
+    }
+
     /// Whether a thumb is under the pointer.
     pub(super) fn over_thumb(&self) -> bool {
+        self.over_thumb_in(&self.placed())
+    }
+
+    /// Whether a thumb is under the pointer.
+    pub(super) fn over_thumb_in(&self, placed: &Placed) -> bool {
         let (_, y) = self.device_point();
-        self.bar_by_pointer()
+        self.bar_by_pointer_in(placed)
             .is_some_and(|(_, bar)| bar.thumb_contains(y))
+    }
+
+    /// Whether a press where the pointer is would take hold of a bar.
+    pub(super) fn over_bar_in(&self, placed: &Placed) -> bool {
+        self.bar_by_pointer_in(placed).is_some()
     }
 
     /// Whether a press where the pointer is would take hold of a bar.
