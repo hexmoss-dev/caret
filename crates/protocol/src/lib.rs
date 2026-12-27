@@ -67,6 +67,10 @@ pub fn send<T: Wire>(out: &mut impl Write, value: &T) -> io::Result<()> {
     out.write_all(&message(value)?)
 }
 
+/// Buffer capacity retained by [`receive_into`] between frames after oversized
+/// messages such as large screen snapshots or pastes.
+const RETAIN_PAYLOAD_CAPACITY: usize = 256 * 1024;
+
 /// Reads one message; none at the end of the stream.
 ///
 /// # Errors
@@ -74,6 +78,20 @@ pub fn send<T: Wire>(out: &mut impl Write, value: &T) -> io::Result<()> {
 /// When reading fails, the stream ends inside a message, or it is longer than
 /// [`LONGEST`] or not a `T`.
 pub fn receive<T: Wire>(input: &mut impl Read) -> io::Result<Option<T>> {
+    let mut payload = Vec::new();
+    receive_into(input, &mut payload)
+}
+
+/// Reads one message reusing `payload` across calls; none at the end of the stream.
+///
+/// # Errors
+///
+/// When reading fails, the stream ends inside a message, or it is longer than
+/// [`LONGEST`] or not a `T`.
+pub fn receive_into<T: Wire>(
+    input: &mut impl Read,
+    payload: &mut Vec<u8>,
+) -> io::Result<Option<T>> {
     let mut length = [0; 4];
     match input.read_exact(&mut length) {
         Ok(()) => {}
@@ -87,11 +105,16 @@ pub fn receive<T: Wire>(input: &mut impl Read) -> io::Result<Option<T>> {
             format!("a message of {length} bytes"),
         ));
     }
-    let mut payload = vec![0; length];
-    input.read_exact(&mut payload)?;
-    wire::decode(&payload)
+    payload.resize(length, 0);
+    input.read_exact(payload)?;
+    let decoded = wire::decode(payload)
         .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+    payload.clear();
+    if payload.capacity() > RETAIN_PAYLOAD_CAPACITY {
+        payload.shrink_to(RETAIN_PAYLOAD_CAPACITY);
+    }
+    decoded
 }
 
 /// The client's half of the handshake, offering versions up to `newest`: the version

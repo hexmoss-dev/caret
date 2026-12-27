@@ -101,6 +101,38 @@ fn a_message_longer_than_allowed_is_refused_before_it_is_read() {
 }
 
 #[test]
+fn receive_into_reuses_buffer_and_shrinks_after_large_payload() {
+    let large = Request::Input {
+        terminal: TerminalId(1),
+        bytes: Bytes(vec![b'x'; RETAIN_PAYLOAD_CAPACITY + 64 * 1024]),
+        bottom: false,
+    };
+    let small = Request::Input {
+        terminal: TerminalId(1),
+        bytes: Bytes(b"hi".to_vec()),
+        bottom: false,
+    };
+    let mut wire = Vec::new();
+    send(&mut wire, &large).unwrap();
+    send(&mut wire, &small).unwrap();
+    let mut input = wire.as_slice();
+    let mut payload = Vec::new();
+    assert_eq!(
+        receive_into::<Request>(&mut input, &mut payload).unwrap(),
+        Some(large)
+    );
+    assert!(payload.capacity() <= RETAIN_PAYLOAD_CAPACITY);
+    assert_eq!(
+        receive_into::<Request>(&mut input, &mut payload).unwrap(),
+        Some(small)
+    );
+    assert_eq!(
+        receive_into::<Request>(&mut input, &mut payload).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn above_request_round_trips_and_v7_clients_negotiate_v7() {
     let (mut client, mut server) = UnixStream::pair().unwrap();
     let server = std::thread::spawn(move || welcome(&mut server).unwrap());
