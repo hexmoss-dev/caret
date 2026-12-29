@@ -64,7 +64,7 @@ impl App {
         Some(item)
     }
 
-    fn tab_is_split(&self) -> bool {
+    pub(super) fn tab_is_split(&self) -> bool {
         self.tabs
             .get(self.selected)
             .is_some_and(|tab| matches!(tab.root, Node::Split { .. }))

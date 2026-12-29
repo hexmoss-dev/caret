@@ -64,6 +64,7 @@ mod confirm;
 mod control;
 mod gliding;
 mod keyboard;
+mod menu_bar;
 mod menus;
 mod pointer;
 mod preferences;

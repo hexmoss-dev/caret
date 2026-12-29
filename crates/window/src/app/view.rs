@@ -402,7 +402,9 @@ impl App {
             .window_title(self.chrome.title.clone())
             .default_shortcuts(false)
             .shortcuts(self.shortcut_sections())
-            .menu(chrome::menu_items(&self.main_sections()))
+            .menu(chrome::menu_items(&self.toolbar_sections()))
+            .menu_bar(super::menu_bar::build(self))
+            .app_menu_preferences(super::menu_bar::app_menu_preferences(self))
             .menu_footer(vec![MenuItem::new(tr!("quit"), Message::Close)])
             .on_window_change(|geometry| Message::Geometry(Box::new(geometry)))
             .on_close(Message::Close);

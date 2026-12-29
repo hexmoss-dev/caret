@@ -208,6 +208,7 @@ impl App {
             // as after a typed space.
             crate::timings::output();
             let old_background = self.grid.background;
+            let old_selection = self.grid.has_selection();
             let old_cursor_blink = (self.grid.cursor.is_some(), self.grid.cursor_blinks);
             self.grid.apply(frame, self.atlas.lookup(&mut self.fonts));
             if (self.grid.cursor.is_some(), self.grid.cursor_blinks) != old_cursor_blink {
@@ -217,7 +218,8 @@ impl App {
                 self.tint_pending = None;
             }
             self.take_due_dark();
-            if self.grid.background != old_background {
+            if self.grid.background != old_background || self.grid.has_selection() != old_selection
+            {
                 self.changed();
             }
         } else {
