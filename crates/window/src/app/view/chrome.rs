@@ -20,7 +20,6 @@ impl App {
             Message::CloseTab,
         )
         .focusable(false)
-        .on_wheel(|_, dy| Message::TabWheel(dy))
         .on_context_menu(Message::TabMenu)
         .on_move(Message::TabDragged, Message::TabOver)
         .dragged(self.chrome.dragged_tab)
@@ -87,7 +86,6 @@ impl App {
             move || narrow_tab_menu(&tabs, selected, grouped),
             None,
         )
-        .on_wheel(|_, dy| Message::TabWheel(dy))
         .on_middle_press(Message::CloseTab(selected))
         .on_secondary_press(move |x, y| Message::TabMenu(selected, x, y));
         pill(face, Insets::all(3.0)).key("narrow-tab-switcher")

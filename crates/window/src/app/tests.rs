@@ -373,7 +373,7 @@ fn single_tab_toolbar_uses_dynamic_window_title_and_named_session_subtitle() {
 }
 
 #[test]
-fn multi_tab_bar_switching_wheel_attention_and_closing() {
+fn multi_tab_bar_switching_attention_and_closing() {
     let mut h = Harness::new(Config::default());
     h.attach_single_tab(SessionId(1), TerminalId(1), "shell-1");
     h.deliver(Message::TabOpened {
@@ -395,8 +395,8 @@ fn multi_tab_bar_switching_wheel_attention_and_closing() {
     });
     assert!(h.with_app(|app| app.tabs[1].attention));
 
-    // Wheel over tab bar switches to tab 2 and clears its attention mark.
-    h.driver.send(view::Message::TabWheel(1.0));
+    // Selecting tab 2 clears its attention mark and updates the window title.
+    h.driver.press_as(Role::Tab, "editor-2");
     assert_eq!(h.with_app(|app| app.selected), 1);
     assert!(!h.with_app(|app| app.tabs[1].attention));
     assert_eq!(h.driver.window_title(), Some("editor-2"));
