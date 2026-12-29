@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.4" date="2026-12-29">
+      <description>
+        <p>Terminal rendering hoists cell math to the vertex shader with fewer per-frame allocations, height reflow runs in linear time, pointer motion reuses split-pane layouts, unfocused windows stop waking for cursor blink timers, exiting workers reap their PTY child processes, OSC 8 link opening restricts URI schemes and rejects control characters while server sockets verify peer credentials against sandboxes, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.10.0 with zbus 6.9.</p>
+        <p xml:lang="uk">Малювання термінала переносить обчислення комірок у вершинний шейдер із меншою кількістю алокацій на кадр, переформатування за висотою працює за лінійний час, рух вказівника повторно використовує розкладку панелей, неактивні вікна більше не прокидаються за таймером миготіння курсора, процеси PTY завершуються разом із робочим потоком, відкриття посилань OSC 8 обмежує схеми URI та відхиляє керувальні символи, сокети сервера перевіряють облікові дані клієнта проти пісочниць, а Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.10.0 і zbus 6.9.</p>
+        <p xml:lang="ru">Отрисовка терминала переносит вычисление ячеек в вершинный шейдер с меньшим числом аллокаций на кадр, перекомпоновка по высоте выполняется за линейное время, движение указателя повторно использует раскладку панелей, неактивные окна больше не просыпаются по таймеру мигания курсора, дочерние процессы PTY завершаются при выходе обработчика, открытие ссылок OSC 8 ограничивает схемы URI и отклоняет управляющие символы, сокеты сервера проверяют учётные данные клиента против песочниц, а Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.10.0 и zbus 6.9.</p>
+      </description>
+    </release>
     <release version="0.6.3" date="2026-12-26">
       <description>
         <p>Top-row split dividers stay below the floating toolbar until scrollback flows underneath and keep pointer hit-testing inside the pane area, scrollback search reuses its line buffer, configuration and window state use bounded reads and synced atomic writes, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.9.0.</p>
