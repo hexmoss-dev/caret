@@ -160,6 +160,14 @@ impl Harness {
         Self::with_version(config, NEWEST)
     }
 
+    pub(super) fn with_about(config: Config) -> Self {
+        let (writer, sent) = mpsc::channel();
+        let driver = AppDriver::with_about(super::about_info(), 960.0, 640.0, move |ui| {
+            build_window(config, writer, NEWEST, ui)
+        });
+        Self { driver, sent }
+    }
+
     fn with_version(config: Config, version: u16) -> Self {
         let (writer, sent) = mpsc::channel();
         let driver = AppDriver::new(move |ui| build_window(config, writer, version, ui));
@@ -206,7 +214,7 @@ impl Harness {
         let _ = self.drain_requests();
     }
 
-    fn drain_requests(&self) -> Vec<Request> {
+    pub(super) fn drain_requests(&self) -> Vec<Request> {
         let mut requests = Vec::new();
         while let Ok(bytes) = self.sent.try_recv() {
             if let Ok(Some(req)) = caret_protocol::receive::<Request>(&mut bytes.as_slice()) {

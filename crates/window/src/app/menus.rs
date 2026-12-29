@@ -183,6 +183,17 @@ impl App {
         self.changed();
     }
 
+    fn profile_items(&self) -> Vec<(Item, Choice)> {
+        self.config
+            .profiles
+            .iter()
+            .map(|profile| {
+                let label = tr!("new-profile-window", profile = profile);
+                item(&label, Choice::Profile(profile.clone()), true)
+            })
+            .collect()
+    }
+
     /// What the window menu holds over the toolkit's own items.
     pub(super) fn main_sections(&self) -> Vec<Vec<(Item, Choice)>> {
         let mut sections = vec![vec![
@@ -191,12 +202,9 @@ impl App {
             act_item(&tr!("new-session"), Action::NewSession),
         ]];
         sections[0].extend(self.presets_item());
-        if !self.config.profiles.is_empty() {
-            let profiles = self.config.profiles.iter().map(|profile| {
-                let label = tr!("new-profile-window", profile = profile);
-                item(&label, Choice::Profile(profile.clone()), true)
-            });
-            sections.push(profiles.collect());
+        let profiles = self.profile_items();
+        if !profiles.is_empty() {
+            sections.push(profiles);
         }
         let session = self.shown_session();
         let current_tab = self
@@ -231,6 +239,28 @@ impl App {
                 act_item(&tr!("preferences"), Action::Preferences),
             ],
         ]);
+        sections
+    }
+
+    /// Compact quick actions kept in the toolbar window menu alongside the
+    /// global menu bar (and its folded submenus when no panel host is active).
+    pub(super) fn toolbar_sections(&self) -> Vec<Vec<(Item, Choice)>> {
+        let mut sections = vec![vec![
+            act_item(&tr!("new-window"), Action::NewWindow),
+            act_item(&tr!("new-session"), Action::NewSession),
+        ]];
+        sections[0].extend(self.presets_item());
+        let profiles = self.profile_items();
+        if !profiles.is_empty() {
+            sections.push(profiles);
+        }
+        let mut window_section = Vec::new();
+        if let Some(tab) = self.tabs.get(self.selected) {
+            window_section.push(protect_tab_item(tab.key, tab.protected));
+        }
+        window_section.push(item(&tr!("detach-window"), Choice::Detach, true));
+        sections.push(window_section);
+        sections.push(vec![self.fullscreen_item()]);
         sections
     }
 

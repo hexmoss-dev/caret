@@ -23,7 +23,7 @@ impl App {
         self.draw();
     }
 
-    fn leave_control(&mut self) {
+    pub(super) fn leave_control(&mut self) {
         self.control = false;
         self.chrome.hints = None;
         self.changed();

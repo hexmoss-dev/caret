@@ -7,7 +7,7 @@ use crate::panes::Direction;
 use crate::shortcuts::Action;
 
 /// The most steps the font can be zoomed in or out.
-const ZOOM_STEPS: i32 = 12;
+pub(super) const ZOOM_STEPS: i32 = 12;
 
 impl App {
     /// Takes a key struck while the terminals have the keys, which take them all:
@@ -141,7 +141,13 @@ impl App {
                     self.close_pane(terminal);
                 }
             }
-            Action::ControlMode => self.enter_control(),
+            Action::ControlMode => {
+                if self.control {
+                    self.leave_control();
+                } else {
+                    self.enter_control();
+                }
+            }
             Action::Sessions => self.ask_sessions(),
             Action::ShortcutList => self.open_shortcut_list(),
             Action::TerminalMenu => self.terminal_menu(self.cursor_menu_at(), None),
@@ -196,9 +202,13 @@ impl App {
 
     /// Makes the font `steps` larger or smaller, or its size again.
     pub(super) fn zoom(&mut self, steps: Option<i32>) {
-        self.zoom = steps.map_or(0, |steps| {
+        let next = steps.map_or(0, |steps| {
             (self.zoom + steps).clamp(-ZOOM_STEPS, ZOOM_STEPS)
         });
+        if next != self.zoom {
+            self.zoom = next;
+            self.changed();
+        }
         self.load_fonts(None);
         self.fit();
         self.dirty = true;
