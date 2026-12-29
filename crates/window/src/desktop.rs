@@ -3,10 +3,11 @@
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::mpsc;
 
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::export::futures_core::Stream;
+use zbus::{Connection, OwnedVariant, Proxy, Variant};
 
 use crate::told::Sender;
 
@@ -42,57 +43,65 @@ pub fn follow(changes: Sender<Desktop>) -> mpsc::Receiver<Desktop> {
 }
 
 fn listen(first: &mpsc::SyncSender<Desktop>, changes: &Sender<Desktop>) -> zbus::Result<()> {
-    let connection = session()?;
-    let portal = Proxy::new(
-        &connection,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Settings",
-    )?;
-    // Listening before reading misses no change in between.
-    let signals = portal.receive_signal("SettingChanged")?;
-    let mut desktop = Desktop {
-        dark: read(&portal, APPEARANCE, "color-scheme").is_some_and(prefers_dark),
-        monospace: read(&portal, INTERFACE, "monospace-font-name")
-            .and_then(|font| String::try_from(font).ok()),
-        steady_cursor: read(&portal, INTERFACE, "cursor-blink")
-            .is_some_and(|value| bool::try_from(value).is_ok_and(|blinks| !blinks)),
-    };
-    // The window may have stopped waiting, so the reading goes on as a change too.
-    let _ = first.send(desktop.clone());
-    if changes.send(desktop.clone()).is_err() {
-        return Ok(());
-    }
-    for signal in signals {
-        let (namespace, key, value): (String, String, OwnedValue) = signal.body().deserialize()?;
-        let changed = match (namespace.as_str(), key.as_str()) {
-            (APPEARANCE, "color-scheme") => Desktop {
-                dark: prefers_dark(value),
-                ..desktop.clone()
-            },
-            (INTERFACE, "monospace-font-name") => Desktop {
-                monospace: String::try_from(value).ok(),
-                ..desktop.clone()
-            },
-            (INTERFACE, "cursor-blink") => Desktop {
-                steady_cursor: bool::try_from(value).is_ok_and(|blinks| !blinks),
-                ..desktop.clone()
-            },
-            _ => continue,
+    zbus::block_on(async {
+        let connection = session().await?;
+        let portal = Proxy::new(
+            &connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )
+        .await?;
+        // Listening before reading misses no change in between.
+        let mut signals = portal.receive_signal("SettingChanged").await?;
+        let mut desktop = Desktop {
+            dark: read(&portal, APPEARANCE, "color-scheme")
+                .await
+                .is_some_and(prefers_dark),
+            monospace: read(&portal, INTERFACE, "monospace-font-name")
+                .await
+                .and_then(|font| String::try_from(font).ok()),
+            steady_cursor: read(&portal, INTERFACE, "cursor-blink")
+                .await
+                .is_some_and(|value| bool::try_from(value).is_ok_and(|blinks| !blinks)),
         };
-        if changed != desktop {
-            desktop = changed;
-            if changes.send(desktop.clone()).is_err() {
-                break;
+        // The window may have stopped waiting, so the reading goes on as a change too.
+        let _ = first.send(desktop.clone());
+        if changes.send(desktop.clone()).is_err() {
+            return Ok(());
+        }
+        while let Some(signal) = next_signal(&mut signals).await {
+            let (namespace, key, value): (String, String, OwnedVariant) =
+                signal.body().deserialize()?;
+            let changed = match (namespace.as_str(), key.as_str()) {
+                (APPEARANCE, "color-scheme") => Desktop {
+                    dark: prefers_dark(value),
+                    ..desktop.clone()
+                },
+                (INTERFACE, "monospace-font-name") => Desktop {
+                    monospace: String::try_from(value).ok(),
+                    ..desktop.clone()
+                },
+                (INTERFACE, "cursor-blink") => Desktop {
+                    steady_cursor: bool::try_from(value).is_ok_and(|blinks| !blinks),
+                    ..desktop.clone()
+                },
+                _ => continue,
+            };
+            if changed != desktop {
+                desktop = changed;
+                if changes.send(desktop.clone()).is_err() {
+                    break;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// The session bus. Connecting here, not through zbus, keeps zbus from starting the
 /// pool it connects in, whose thread stays and wakes twice a second.
-pub fn session() -> zbus::Result<Connection> {
+pub async fn session() -> zbus::Result<Connection> {
     let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
     let path = address
         .split(';')
@@ -103,24 +112,33 @@ pub fn session() -> zbus::Result<Connection> {
         .or_else(|| Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("bus")))
         .ok_or_else(|| zbus::Error::Address("no session bus".into()))?;
     let stream = UnixStream::connect(path)?;
-    zbus::blocking::connection::Builder::async_io_unix_stream(stream).build()
+    zbus::conn::Builder::unix_stream(stream).build().await
+}
+
+pub(crate) async fn next_signal(
+    signals: &mut zbus::proxy::SignalStream<'_>,
+) -> Option<zbus::Message> {
+    std::future::poll_fn(|cx| Pin::new(&mut *signals).poll_next(cx)).await
 }
 
 /// A setting, through the portal's newer method or its first one, whose answer wraps it
 /// in a variant more.
-fn read(portal: &Proxy, namespace: &str, key: &str) -> Option<OwnedValue> {
-    if let Ok(value) = portal.call::<_, _, OwnedValue>("ReadOne", &(namespace, key)) {
+async fn read(portal: &Proxy<'_>, namespace: &str, key: &str) -> Option<OwnedVariant> {
+    if let Ok(value) = portal
+        .call::<_, _, OwnedVariant>("ReadOne", &(namespace, key))
+        .await
+    {
         return Some(value);
     }
-    let value: OwnedValue = portal.call("Read", &(namespace, key)).ok()?;
+    let value: OwnedVariant = portal.call("Read", &(namespace, key)).await.ok()?;
     match &*value {
-        Value::Value(inner) => OwnedValue::try_from(&**inner).ok(),
+        Variant::Variant(inner) => OwnedVariant::try_from(&**inner).ok(),
         _ => Some(value),
     }
 }
 
 /// Whether `color-scheme` says the desktop prefers dark styles: 1, where 2 prefers light
 /// ones and 0 neither.
-fn prefers_dark(value: OwnedValue) -> bool {
+fn prefers_dark(value: OwnedVariant) -> bool {
     u32::try_from(value) == Ok(1)
 }

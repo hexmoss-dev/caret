@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use caret_protocol::TerminalId;
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::Value;
+use zbus::{Connection, Proxy, Variant};
 
 use crate::told::Sender;
 use crate::tr;
@@ -63,18 +62,18 @@ struct Shown {
 }
 
 fn send(notices: &mpsc::Receiver<Notice>, clicked: Sender<Clicked>) -> zbus::Result<()> {
-    let connection = crate::desktop::session()?;
-    let server = Proxy::new(
+    let connection = zbus::block_on(crate::desktop::session())?;
+    let server = zbus::block_on(Proxy::new(
         &connection,
         "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications",
         "org.freedesktop.Notifications",
-    )?;
+    ))?;
     let shown = Arc::new(Mutex::new(Shown::default()));
     follow_clicks(&connection, Arc::clone(&shown), clicked)?;
     let hints = HashMap::from([
-        ("desktop-entry", Value::from(crate::APP_ID)),
-        ("urgency", Value::from(1u8)),
+        ("desktop-entry", Variant::from(crate::APP_ID)),
+        ("urgency", Variant::from(1u8)),
     ]);
     while let Ok(first) = notices.recv() {
         std::thread::sleep(PAUSE);
@@ -86,7 +85,7 @@ fn send(notices: &mpsc::Receiver<Notice>, clicked: Sender<Clicked>) -> zbus::Res
                 .get(&notice.terminal)
                 .copied()
                 .unwrap_or(0);
-            let id: u32 = server.call(
+            let id: u32 = zbus::block_on(server.call(
                 "Notify",
                 &(
                     "Caret",
@@ -98,7 +97,7 @@ fn send(notices: &mpsc::Receiver<Notice>, clicked: Sender<Clicked>) -> zbus::Res
                     &hints,
                     -1i32,
                 ),
-            )?;
+            ))?;
             let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
             shown.terminals.insert(id, notice.terminal);
             shown.last.insert(notice.terminal, id);
@@ -125,60 +124,63 @@ fn follow_clicks(
     shown: Arc<Mutex<Shown>>,
     clicked: Sender<Clicked>,
 ) -> zbus::Result<()> {
-    let server = Proxy::new(
+    let server = zbus::block_on(Proxy::new(
         connection,
         "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications",
         "org.freedesktop.Notifications",
-    )?;
-    let signals = server.receive_all_signals()?;
+    ))?;
+    let mut signals = zbus::block_on(server.receive_all_signals())?;
     let spawned = std::thread::Builder::new()
         .name("notification clicks".into())
         .spawn(move || {
-            let mut tokens: HashMap<u32, String> = HashMap::new();
-            for signal in signals {
-                let header = signal.header();
-                let Some(member) = header.member() else {
-                    continue;
-                };
-                let body = signal.body();
-                match member.as_str() {
-                    "ActivationToken" => {
-                        if let Ok((id, token)) = body.deserialize::<(u32, String)>() {
-                            tokens.insert(id, token);
-                        }
-                    }
-                    "ActionInvoked" => {
-                        let Ok((id, _)) = body.deserialize::<(u32, String)>() else {
-                            continue;
-                        };
-                        let terminal = shown
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .terminals
-                            .get(&id)
-                            .copied();
-                        let token = tokens.remove(&id);
-                        if let Some(terminal) = terminal
-                            && clicked.send(Clicked { terminal, token }).is_err()
-                        {
-                            break;
-                        }
-                    }
-                    "NotificationClosed" => {
-                        if let Ok((id, _)) = body.deserialize::<(u32, u32)>() {
-                            tokens.remove(&id);
-                            let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
-                            if let Some(terminal) = shown.terminals.remove(&id)
-                                && shown.last.get(&terminal) == Some(&id)
-                            {
-                                shown.last.remove(&terminal);
+            zbus::block_on(async move {
+                let mut tokens: HashMap<u32, String> = HashMap::new();
+                while let Some(signal) = crate::desktop::next_signal(&mut signals).await {
+                    let header = signal.header();
+                    let Some(member) = header.member() else {
+                        continue;
+                    };
+                    let body = signal.body();
+                    match member.as_str() {
+                        "ActivationToken" => {
+                            if let Ok((id, token)) = body.deserialize::<(u32, String)>() {
+                                tokens.insert(id, token);
                             }
                         }
+                        "ActionInvoked" => {
+                            let Ok((id, _)) = body.deserialize::<(u32, String)>() else {
+                                continue;
+                            };
+                            let terminal = shown
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .terminals
+                                .get(&id)
+                                .copied();
+                            let token = tokens.remove(&id);
+                            if let Some(terminal) = terminal
+                                && clicked.send(Clicked { terminal, token }).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        "NotificationClosed" => {
+                            if let Ok((id, _)) = body.deserialize::<(u32, u32)>() {
+                                tokens.remove(&id);
+                                let mut shown =
+                                    shown.lock().unwrap_or_else(PoisonError::into_inner);
+                                if let Some(terminal) = shown.terminals.remove(&id)
+                                    && shown.last.get(&terminal) == Some(&id)
+                                {
+                                    shown.last.remove(&terminal);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
+            });
         });
     if let Err(error) = spawned {
         tracing::warn!("starting to follow notification clicks: {error}");
