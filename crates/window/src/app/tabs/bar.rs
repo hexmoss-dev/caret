@@ -20,19 +20,6 @@ impl App {
         self.move_tab_locally(from, to);
     }
 
-    /// Shows the tab after or before the shown one, or the session's next or last tab
-    /// while the window shows several, as the wheel turns over the tabs.
-    pub(in crate::app) fn turn_tabs(&mut self, turned: f32) {
-        let steps = if turned > 0.0 { 1 } else { -1 };
-        if turned == 0.0 {
-            return;
-        }
-        match self.shown_session().filter(|_| self.grouped()) {
-            Some(session) => self.step_tab_of(session, steps),
-            None => self.step_tab(steps as isize),
-        }
-    }
-
     fn tab_key_at(&self, index: usize) -> Option<TabKey> {
         if self.grouped() {
             self.sessions.get(index).copied().map(TabKey::Session)

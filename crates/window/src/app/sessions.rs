@@ -199,22 +199,6 @@ impl App {
         }
     }
 
-    /// Shows the tab `steps` after `session`'s last, round from its last tab to its first.
-    pub(super) fn step_tab_of(&mut self, session: SessionId, steps: i32) {
-        let indices: Vec<usize> = (0..self.tabs.len())
-            .filter(|&index| self.tabs[index].session == session)
-            .collect();
-        let Some(last) = self.session_tab(session) else {
-            return;
-        };
-        let Some(at) = indices.iter().position(|&index| index == last) else {
-            return;
-        };
-        let count = indices.len() as i64;
-        let next = (at as i64 + i64::from(steps)).rem_euclid(count);
-        self.show(indices[next as usize]);
-    }
-
     /// Shows the last tab of the session `steps` after the shown one, round from the
     /// last to the first.
     pub(super) fn step_session(&mut self, steps: isize) {

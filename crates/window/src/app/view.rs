@@ -178,7 +178,6 @@ pub enum Message {
     CloseTab(usize),
     TabMenu(usize, f32, f32),
     NewTabMenu(f32, f32),
-    TabWheel(f32),
     TabDragged(usize, DragPhase),
     TabOver(usize),
     TabDetached(usize),
@@ -286,7 +285,6 @@ impl App {
                 }
             }
             Message::NewTabMenu(x, y) => self.open_new_menu((x, y)),
-            Message::TabWheel(turned) => self.turn_tabs(turned),
             Message::TabDragged(index, phase) => self.tab_dragged(index, phase),
             Message::TabOver(index) => self.tab_over(index),
             Message::TabDetached(index) => self.tab_detached(index),
