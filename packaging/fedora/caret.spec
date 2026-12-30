@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.7.0
+Version:        0.7.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -137,6 +137,9 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Wed Dec 30 2026 sachesi <xsachesi@pm.me> - 0.7.1-1
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.11.2
+
 * Wed Dec 30 2026 sachesi <xsachesi@pm.me> - 0.7.0-1
 - Publish File, Edit, View, Panes, and Window menus to the global menu bar with Preferences in the application menu
 - Scroll overflowing tab strips with the mouse wheel instead of switching tabs
