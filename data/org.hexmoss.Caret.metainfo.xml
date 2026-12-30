@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.0" date="2026-12-30">
+      <description>
+        <p>Caret publishes File, Edit, View, Panes, and Window menus to the global menu bar with Preferences in the application menu, mirroring configured shortcuts, split and preset state, zoom limits, and multi-session navigation without intercepting terminal keystrokes while folding into the window menu when no global menu host is active. Scrolling with a mouse wheel over the tab bar scrolls overflowing tab strips instead of switching tabs, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.11.0 with zbus 6.11.</p>
+        <p xml:lang="uk">Caret публікує меню «Файл», «Змінити», «Вигляд», «Панелі» і «Вікно» у глобальній панелі меню разом із «Параметрами» в меню програми, відображаючи налаштовані скорочення, стан поділу й пресетів, межі масштабу та перехід між сеансами без перехоплення натискань клавіш термінала та згортаючи меню у вікно за відсутності хоста глобального меню. Прокручування коліщатком миші над панеллю вкладок прокручує переповнений рядок вкладок замість перемикання вкладок, а Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.11.0 і zbus 6.11.</p>
+        <p xml:lang="ru">Caret публикует меню «Файл», «Правка», «Вид», «Панели» и «Окно» в глобальной панели меню с пунктом «Параметры» в меню приложения, отражая настроенные сочетания клавиш, состояние разделения и пресетов, границы масштаба и навигацию между сеансами без перехвата нажатий клавиш терминала и сворачивая их в меню окна при отсутствии хоста глобального меню. Прокрутка колёсиком мыши над панелью вкладок прокручивает переполненную полосу вкладок вместо переключения вкладок, а Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.11.0 и zbus 6.11.</p>
+      </description>
+    </release>
     <release version="0.6.4" date="2026-12-29">
       <description>
         <p>Terminal rendering hoists cell math to the vertex shader with fewer per-frame allocations, height reflow runs in linear time, pointer motion reuses split-pane layouts, unfocused windows stop waking for cursor blink timers, exiting workers reap their PTY child processes, OSC 8 link opening restricts URI schemes and rejects control characters while server sockets verify peer credentials against sandboxes, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.10.0 with zbus 6.9.</p>

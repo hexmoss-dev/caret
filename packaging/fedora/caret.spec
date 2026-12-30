@@ -4,7 +4,7 @@
 
 Name:           caret
 # Copr's script for the package sets Version to the tag it builds.
-Version:        0.6.4
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for Wayland
 
@@ -137,6 +137,11 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{fish_completions_dir}/caret.fish
 
 %changelog
+* Wed Dec 30 2026 sachesi <xsachesi@pm.me> - 0.7.0-1
+- Publish File, Edit, View, Panes, and Window menus to the global menu bar with Preferences in the application menu
+- Scroll overflowing tab strips with the mouse wheel instead of switching tabs
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.11.0 with zbus 6.11
+
 * Tue Dec 29 2026 sachesi <xsachesi@pm.me> - 0.6.4-1
 - Hoist cell math to the vertex shader, buffer protocol reads, run height reflow in linear time, and reuse split-pane layouts on pointer motion
 - Disarm cursor blink timers while unfocused, reap PTY child processes on worker exit, and clamp scrollback offsets after shrink
