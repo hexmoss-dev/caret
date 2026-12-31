@@ -1,4 +1,4 @@
-use super::damage::{Reach, changed_rects};
+use super::damage::{Reach, changed_rects, top_band_change_rect};
 use super::*;
 
 const EXTENT: vk::Extent2D = vk::Extent2D {
@@ -79,4 +79,66 @@ fn only_the_cursor_can_change_without_all_of_a_pane_changing() {
         ..pane()
     };
     assert_ne!(pane().without_cursor(), elsewhere.without_cursor());
+    let faded = Constants {
+        top_clip_y: 56.0,
+        top_alpha: 0.5,
+        ..pane()
+    };
+    assert_ne!(pane().without_cursor(), faded.without_cursor());
+    assert_eq!(
+        pane().without_cursor().without_top_band(),
+        faded.without_cursor().without_top_band()
+    );
+}
+
+#[test]
+fn top_band_alpha_changes_damage_only_the_clipped_top_strip() {
+    let settled = Constants {
+        top_clip_y: 0.0,
+        top_alpha: 1.0,
+        ..pane()
+    };
+    let start = Constants {
+        top_clip_y: 56.0,
+        top_alpha: 0.0,
+        ..pane()
+    };
+    let mid = Constants {
+        top_clip_y: 56.0,
+        top_alpha: 0.4,
+        ..pane()
+    };
+
+    assert!(top_band_change_rect(mid, mid, EXTENT).is_none());
+    let step = top_band_change_rect(start, mid, EXTENT).expect("band damage on alpha step");
+    assert_eq!(
+        (
+            step.offset.x,
+            step.offset.y,
+            step.extent.width,
+            step.extent.height
+        ),
+        (0, 0, EXTENT.width, 56)
+    );
+    let finish = top_band_change_rect(mid, settled, EXTENT).expect("band damage on settle");
+    assert_eq!(
+        (
+            finish.offset.x,
+            finish.offset.y,
+            finish.extent.width,
+            finish.extent.height
+        ),
+        (0, 0, EXTENT.width, 56)
+    );
+    assert!(
+        top_band_change_rect(
+            Constants {
+                top_alpha: 0.2,
+                ..settled
+            },
+            settled,
+            EXTENT
+        )
+        .is_none()
+    );
 }

@@ -304,6 +304,11 @@ impl App {
         let Some(index) = self.tab_of(terminal) else {
             return;
         };
+        let closing_active = index == self.selected && self.tabs.len() > 1;
+        let was_under = closing_active && self.has_output_under_toolbar();
+        let departing = was_under
+            .then(|| self.capture_departing_top_band())
+            .flatten();
         let closed = self.tabs.remove(index);
         self.protected_tabs.remove(&(closed.session, closed.key));
         for pane in closed.panes.keys() {
@@ -311,6 +316,7 @@ impl App {
         }
         self.forget_confirming(closed.key);
         if self.tabs.is_empty() {
+            self.snap_top_band();
             return;
         }
         let mut shows_another = false;
@@ -324,7 +330,7 @@ impl App {
             shows_another = true;
         }
         if shows_another {
-            self.sync_scrolled_past_top();
+            self.finish_tab_band_transition(was_under, departing);
         }
         self.retitle();
         if shows_another {

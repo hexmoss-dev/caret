@@ -112,9 +112,20 @@ impl App {
 
     pub(super) fn sync_scrolled_past_top(&mut self) {
         let past_top = self.has_output_under_toolbar();
+        if self.top_band.target() != past_top {
+            self.top_band.snap(past_top);
+            self.top_band_timer = None;
+        }
+        self.set_scrolled_past_top(past_top);
+    }
+
+    pub(super) fn set_scrolled_past_top(&mut self, past_top: bool) {
         if self.chrome.scrolled_past_top != past_top {
             self.chrome.scrolled_past_top = past_top;
             self.changed();
+            if !self.in_rebuild_update {
+                self.band_draw_deferred = true;
+            }
         }
     }
 
@@ -144,6 +155,11 @@ impl App {
         if self.grid_size != Some(size) {
             self.grid_size = Some(size);
             self.open_first_tab();
+        }
+        if self.top_inset() == 0 {
+            self.snap_top_band();
+        } else {
+            self.top_band.invalidate_geometry(Some(area));
         }
         self.sync_scrolled_past_top();
     }
@@ -199,6 +215,9 @@ impl App {
         }
         if state.suspended != self.suspended {
             self.suspended = state.suspended;
+            if self.suspended {
+                self.snap_top_band();
+            }
             self.restart_blink();
         }
         if geometry.scale.is_finite() && geometry.scale > 0.0 {
@@ -273,6 +292,8 @@ impl App {
             strikeout_top: cell.strikeout,
             strikeout_thickness: cell.strikeout_thickness,
             first: 0,
+            top_clip_y: 0.0,
+            top_alpha: 1.0,
         }
     }
 
@@ -311,6 +332,7 @@ impl App {
     fn frame_done(&mut self) {
         self.waiting = false;
         self.step_glides();
+        self.step_top_band_from_frame_done();
         self.draw();
     }
 
@@ -364,6 +386,7 @@ impl App {
         self.render_renewed = Some(Instant::now());
         // The new device has none of the glyphs or rows the last one was sent.
         self.atlas = self.atlas.next();
+        self.snap_top_band();
         self.refill_shown();
         self.waiting = false;
         self.dirty = true;
@@ -376,7 +399,7 @@ impl App {
         let Some((width, height)) = self.size else {
             return;
         };
-        if !self.dirty || self.waiting || self.rows_due.is_some() {
+        if !self.dirty || self.waiting || self.rows_due.is_some() || self.band_draw_deferred {
             return;
         }
         self.waiting = true;
@@ -398,7 +421,13 @@ impl App {
         quads.extend(self.bar_quads(&placed));
         quads.extend(self.control_ring(&placed));
         quads.extend(self.landing_quad(&placed));
-        let panes = pane_jobs(&mut self.grid, self.tabs.get_mut(self.selected), shown);
+        let mut panes = pane_jobs(&mut self.grid, self.tabs.get_mut(self.selected), shown);
+        if let Some(area) = self.area() {
+            panes.extend(
+                self.top_band
+                    .take_departing_jobs(area, self.atlas.generation),
+            );
+        }
         let (generation, sent) = self.sent_glyphs;
         let from = if generation == self.atlas.generation {
             sent
@@ -452,15 +481,27 @@ impl App {
             let is_focused = focused == Some(terminal);
             let shift = self.glide_shift(terminal);
             let origin_y = rect.y - shift - (grid.above as i32) * cell_height;
-            let under_top = Some(rect.y) == area_y && grid.above > 0;
+            let alt_screen = grid.mode.contains(caret_protocol::Mode::ALT_SCREEN);
+            let at_top = Some(rect.y) == area_y;
+            let under_top = at_top && grid.above > 0 && !alt_screen;
             let (area_offset_y, area_extent_h) = if under_top {
                 (0, (rect.y + rect.height).max(0) as u32)
             } else {
                 (rect.y.max(0), rect.height.max(0) as u32)
             };
+            let mut constants = self.constants(grid, (rect.x, origin_y), is_focused, size);
+            if at_top && let Some(clip_y) = area_y {
+                if alt_screen {
+                    constants.top_clip_y = clip_y as f32;
+                    constants.top_alpha = 0.0;
+                } else if under_top && (self.top_band.is_moving() || !self.top_band.target()) {
+                    constants.top_clip_y = clip_y as f32;
+                    constants.top_alpha = self.top_band.live_alpha();
+                }
+            }
             shown.push(ShownPane {
                 terminal,
-                constants: self.constants(grid, (rect.x, origin_y), is_focused, size),
+                constants,
                 area: ash::vk::Rect2D {
                     offset: ash::vk::Offset2D {
                         x: rect.x.max(0),
@@ -541,19 +582,26 @@ impl App {
             0x0000_0026
         };
         let top_area = self.area();
-        let extend_to_top = self.top_inset() > 0 && self.has_output_under_toolbar();
+        let top_moving = self.top_band.is_moving();
+        let extend_full = self.top_inset() > 0 && !top_moving && self.has_output_under_toolbar();
         let mut lines: Vec<Quad> = placed
             .dividers
             .iter()
             .map(|divider| {
                 let mut gap = divider.gap;
-                if divider.vertical && extend_to_top && top_area.is_some_and(|a| gap.y == a.y) {
+                if divider.vertical && extend_full && top_area.is_some_and(|a| gap.y == a.y) {
                     gap.height += gap.y;
                     gap.y = 0;
                 }
                 line(divider.vertical, gap, thickness, color)
             })
             .collect();
+        if self.top_inset() > 0
+            && top_moving
+            && let Some(area) = top_area
+        {
+            self.append_fading_top_dividers(placed, area, thickness, color, &mut lines, &line);
+        }
         if !self.control
             && let Some(rect) = self.terminal().and_then(|terminal| placed.rect(terminal))
         {
@@ -570,6 +618,51 @@ impl App {
         }
         lines
     }
+
+    fn append_fading_top_dividers(
+        &self,
+        placed: &Placed,
+        area: crate::panes::Rect,
+        thickness: f32,
+        color: u32,
+        lines: &mut Vec<Quad>,
+        line: &impl Fn(bool, crate::panes::Rect, f32, u32) -> Quad,
+    ) {
+        if self.top_band.target() {
+            let Some(faded) = scale_alpha(color, self.top_band.live_alpha()) else {
+                return;
+            };
+            for divider in &placed.dividers {
+                if divider.vertical && divider.gap.y == area.y {
+                    let top_gap = crate::panes::Rect {
+                        x: divider.gap.x,
+                        y: 0,
+                        width: divider.gap.width,
+                        height: area.y,
+                    };
+                    lines.push(line(true, top_gap, thickness, faded));
+                }
+            }
+            return;
+        }
+        let Some(faded) = scale_alpha(color, self.top_band.departing_alpha()) else {
+            return;
+        };
+        for &(x, width) in self.top_band.departing_dividers(area) {
+            let top_gap = crate::panes::Rect {
+                x,
+                y: 0,
+                width,
+                height: area.y,
+            };
+            lines.push(line(true, top_gap, thickness, faded));
+        }
+    }
+}
+
+fn scale_alpha(color: u32, factor: f32) -> Option<u32> {
+    let alpha = (((color & 0xff) as f32 * factor.clamp(0.0, 1.0)).round() as u32).min(0xff);
+    (alpha > 0).then_some((color & 0xffff_ff00) | alpha)
 }
 
 #[cfg(test)]

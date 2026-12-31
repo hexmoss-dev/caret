@@ -128,6 +128,10 @@ fn build_window(
             surface_tint: defaults.surface_tint,
             tint_pending: None,
             dirty: true,
+            top_band: super::top_band::TopBand::default(),
+            top_band_timer: None,
+            in_rebuild_update: false,
+            band_draw_deferred: false,
             glide_rest: None,
             rows_due: None,
             dark_due: None,
@@ -2676,7 +2680,7 @@ fn preferences_and_rename_session_use_us_english_and_live_shortcuts() {
     assert!(h.driver.shows("F9"));
 }
 
-fn make_keystroke(
+pub(super) fn make_keystroke(
     keysym: Keysym,
     latin_keysym: Option<Keysym>,
     text: &str,

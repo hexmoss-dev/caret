@@ -51,6 +51,14 @@ impl Constants {
         }
     }
 
+    pub(super) fn without_top_band(self) -> Self {
+        Self {
+            top_clip_y: 0.0,
+            top_alpha: 0.0,
+            ..self
+        }
+    }
+
     fn cursor(self) -> (i32, i32, u32, u32) {
         (
             self.cursor_column,
@@ -116,6 +124,27 @@ pub(super) fn changed_rects(
         }
     }
     rects
+}
+
+pub(super) fn top_band_change_rect(
+    before: Constants,
+    after: Constants,
+    extent: vk::Extent2D,
+) -> Option<vk::RectLayerKHR> {
+    if before.top_clip_y.to_bits() == after.top_clip_y.to_bits()
+        && before.top_alpha.to_bits() == after.top_alpha.to_bits()
+    {
+        return None;
+    }
+    let top_h = (before.top_clip_y.max(after.top_clip_y).ceil() as u32).min(extent.height);
+    (top_h > 0).then_some(vk::RectLayerKHR {
+        offset: vk::Offset2D { x: 0, y: 0 },
+        extent: vk::Extent2D {
+            width: extent.width,
+            height: top_h,
+        },
+        layer: 0,
+    })
 }
 
 /// A pane's `area` as the part of an `extent` image it shows on.
@@ -199,10 +228,20 @@ impl Renderer {
             let mirror = self.mirrors.get(&pane.terminal)?;
             let before = mirror.presented?;
             let at_rest = before.origin_y == pane.constants.origin_y;
-            if before.without_cursor().without_origin_y()
-                != pane.constants.without_cursor().without_origin_y()
+            if before
+                .without_cursor()
+                .without_origin_y()
+                .without_top_band()
+                != pane
+                    .constants
+                    .without_cursor()
+                    .without_origin_y()
+                    .without_top_band()
             {
                 return None;
+            }
+            if let Some(band) = top_band_change_rect(before, pane.constants, extent) {
+                rects.push(band);
             }
             if pane.moving || !at_rest {
                 rects.push(area_rect(pane.area, extent));

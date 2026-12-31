@@ -78,6 +78,7 @@ impl App {
         }
         tracing::debug!("starting the glyph atlas again");
         self.atlas = self.atlas.next();
+        self.top_band.invalidate_atlas(self.atlas.generation);
         self.refill_shown();
         if self.atlas.full {
             tracing::warn!("the glyphs on screen do not fit the atlas");
@@ -240,6 +241,7 @@ impl App {
             Ok(fonts) => {
                 self.fonts = fonts;
                 self.atlas = self.atlas.next();
+                self.top_band.invalidate_atlas(self.atlas.generation);
                 self.refill_shown();
             }
             Err(error) => tracing::error!("loading fonts at scale {}: {error}", self.factor()),
