@@ -276,15 +276,27 @@ impl App {
         if index >= self.tabs.len() {
             return;
         }
-        if index != self.selected {
+        let switched = index != self.selected;
+        let (was_under, departing) = if switched {
+            let was_under = self.has_output_under_toolbar();
+            let departing = was_under
+                .then(|| self.capture_departing_top_band())
+                .flatten();
             self.tint_pending = None;
             self.leave_focused();
             self.selected = index;
             self.swap_focused();
-        }
+            (was_under, departing)
+        } else {
+            (false, None)
+        };
         self.tabs[index].attention = false;
         self.remember_tab();
-        self.sync_scrolled_past_top();
+        if switched {
+            self.finish_tab_band_transition(was_under, departing);
+        } else {
+            self.sync_scrolled_past_top();
+        }
         self.retitle();
         self.reveal();
     }

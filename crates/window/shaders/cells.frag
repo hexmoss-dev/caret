@@ -110,4 +110,7 @@ void main() {
             color = vec4(foreground * sampled.a, sampled.a);
         }
     }
+    if (gl_FragCoord.y < k.top_clip_y) {
+        color *= k.top_alpha;
+    }
 }

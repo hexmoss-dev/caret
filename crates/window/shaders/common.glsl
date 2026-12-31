@@ -60,6 +60,9 @@ layout(push_constant) uniform Constants {
     int strikeout_thickness;
     // The pane's first cell in the cells, which its draw's instances start at.
     uint first;
+    // Device-pixel Y above which fragments are scaled by `top_alpha` (0 disables).
+    float top_clip_y;
+    float top_alpha;
 } k;
 
 const uint HAS_BACKGROUND = 1u << 16;

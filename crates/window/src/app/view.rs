@@ -346,7 +346,20 @@ impl App {
     fn dispatch_message(&mut self, message: Message, rebuilds: bool) {
         if rebuilds {
             self.change_sent = false;
+            self.in_rebuild_update = true;
         }
+        self.handle_message(message);
+        if rebuilds {
+            self.in_rebuild_update = false;
+            if std::mem::take(&mut self.band_draw_deferred) {
+                let now = self.now();
+                self.top_band.anchor(now);
+                self.draw();
+            }
+        }
+    }
+
+    fn handle_message(&mut self, message: Message) {
         let Some(message) = self.route_tab_bar_message(message) else {
             return;
         };

@@ -79,6 +79,7 @@ mod shortcut_list;
 mod tabs;
 mod text_input;
 mod toast;
+mod top_band;
 mod touch;
 mod view;
 
@@ -193,9 +194,19 @@ struct LiveBackend {
 }
 
 #[cfg(test)]
-#[derive(Default)]
 pub(crate) struct HeadlessBackend {
     pub frames: Vec<(Job, Target)>,
+    pub now: Instant,
+}
+
+#[cfg(test)]
+impl Default for HeadlessBackend {
+    fn default() -> Self {
+        Self {
+            frames: Vec::new(),
+            now: Instant::now(),
+        }
+    }
 }
 
 #[expect(
@@ -304,6 +315,14 @@ pub(crate) struct App {
     tint_pending: Option<Rgb>,
     /// Something changed since the last frame was drawn.
     dirty: bool,
+    /// Under-toolbar scrollback and split-divider transition across tab switches.
+    top_band: top_band::TopBand,
+    /// Fallback timer stepping `top_band` while a tab-switch band transition runs.
+    top_band_timer: Option<meridian_loop::Source>,
+    /// True inside a rebuilding `dispatch_message` call so `FrameSink` and `body()` stay in step.
+    in_rebuild_update: bool,
+    /// Defers `draw()` until the queued `Message::Changed` rebuilds `scrolled-header-band`.
+    band_draw_deferred: bool,
     /// The timer that ends a scroll left between two rows.
     glide_rest: Option<meridian_loop::Source>,
     /// The frame held back for rows asked for, by its number, until they come or a timer
@@ -556,6 +575,10 @@ impl App {
                 surface_tint: defaults.surface_tint,
                 tint_pending: None,
                 dirty: true,
+                top_band: top_band::TopBand::default(),
+                top_band_timer: None,
+                in_rebuild_update: false,
+                band_draw_deferred: false,
                 glide_rest: None,
                 rows_due: None,
                 dark_due: None,
@@ -732,6 +755,25 @@ impl App {
             Backend::Live(live) => Some(&live.presenter.sink),
             #[cfg(test)]
             Backend::Headless(_) => None,
+        }
+    }
+
+    pub(super) fn now(&self) -> Instant {
+        match &self.backend {
+            Backend::Live(_) => Instant::now(),
+            #[cfg(test)]
+            Backend::Headless(headless) => headless.now,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn advance_clock(&mut self, delta: Duration) -> Instant {
+        match &mut self.backend {
+            Backend::Live(_) => Instant::now(),
+            Backend::Headless(headless) => {
+                headless.now += delta;
+                headless.now
+            }
         }
     }
 }

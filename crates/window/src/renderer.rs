@@ -76,6 +76,8 @@ pub struct Constants {
     pub strikeout_top: i32,
     pub strikeout_thickness: i32,
     pub first: u32,
+    pub top_clip_y: f32,
+    pub top_alpha: f32,
 }
 
 /// The cursor covers two cells.
