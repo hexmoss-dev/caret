@@ -80,6 +80,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.3" date="2027-01-01">
+      <description>
+        <p>Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.12.1, painting opaque theme-polarity fallbacks for unfrosted glass panes, adapting control contrast on accent surfaces, fading overflowing scroll edges in settings dialogs, and adding openSUSE OBS and Arch AUR packaging.</p>
+        <p xml:lang="uk">Caret збирається з meridian-toolkit, meridian-loop та meridian-i18n 0.12.1, малюючи непрозорі тла відповідно до теми для нематових скляних панелей, адаптуючи контраст елементів керування на акцентних поверхнях, плавно затемнюючи краї прокручування у вікнах параметрів і додаючи пакунки для openSUSE OBS та Arch AUR.</p>
+        <p xml:lang="ru">Caret собирается с meridian-toolkit, meridian-loop и meridian-i18n 0.12.1, рисуя непрозрачный фон в соответствии с темой для нематовых стеклянных панелей, адаптируя контраст элементов управления на акцентных поверхностях, плавно затеняя края прокрутки в окнах параметров и добавляя пакеты для openSUSE OBS и Arch AUR.</p>
+      </description>
+    </release>
     <release version="0.7.2" date="2026-12-31">
       <description>
         <p>Under-toolbar scrollback and vertical split dividers fade smoothly across tab switches, synchronized with the scrolled toolbar header band, and Caret builds against meridian-toolkit, meridian-loop, and meridian-i18n 0.12.0.</p>
