@@ -8,6 +8,22 @@ Fedora 44, 45, and Rawhide, from the Copr project
     sudo dnf copr enable sachesi/meridian
     sudo dnf install caret
 
+openSUSE Tumbleweed and Slowroll, from the OBS project
+[home:sachesi:meridian](https://build.opensuse.org/project/show/home:sachesi:meridian)
+(replace `openSUSE_Tumbleweed` with `openSUSE_Slowroll` for Slowroll, or
+`openSUSE_Factory_ARM` on aarch64):
+
+    sudo zypper addrepo https://download.opensuse.org/repositories/home:/sachesi:/meridian/openSUSE_Tumbleweed/home:sachesi:meridian.repo
+    sudo zypper refresh
+    sudo zypper install caret
+
+Arch Linux, from the AUR package
+[meridian-caret](https://aur.archlinux.org/packages/meridian-caret):
+
+    git clone https://aur.archlinux.org/meridian-caret.git
+    cd meridian-caret
+    makepkg -si
+
 The Fedora RPM and vendored source archive are attached to each
 [release](https://github.com/hexmoss-dev/caret/releases).
 
@@ -18,7 +34,8 @@ development packages of fontconfig, libwayland, and libxkbcommon. On Fedora that
 `glslc fontconfig-devel wayland-devel libxkbcommon-devel just`. `just check` also needs
 `desktop-file-validate` and `appstreamcli`.
 
-To run: a Wayland compositor, `meridian-picture-loader` (provided by `sachesi/meridian`),
+To run: a Wayland compositor, `meridian-picture-loader` (provided by
+`sachesi/meridian`, `home:sachesi:meridian`, and `meridian-desktop` on the AUR),
 and the Vulkan loader, `libvulkan.so.1`, with a driver for Vulkan 1.3. Mesa's software
 driver works where there is no GPU. A session bus is used where present, for the desktop's
 font and style from the settings portal, for notifications, and for screen readers.
