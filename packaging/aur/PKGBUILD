@@ -3,7 +3,7 @@
 # pkgver and sha256sums are filled in by .github/workflows/aur.yml for each release.
 pkgname=meridian-caret
 _name=caret
-pkgver=0.7.2
+pkgver=0.7.3
 pkgrel=1
 pkgdesc='GPU-rendered terminal for Wayland'
 arch=('x86_64' 'aarch64')

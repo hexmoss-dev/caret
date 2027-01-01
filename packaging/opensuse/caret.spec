@@ -1,7 +1,7 @@
 %global app_id org.hexmoss.Caret
 
 Name:           caret
-Version:        0.7.2
+Version:        0.7.3
 Release:        0
 Summary:        GPU-rendered terminal for Wayland
 
@@ -147,5 +147,9 @@ test -x %{buildroot}%{_bindir}/caret-server
 %{_datadir}/zsh/site-functions/_caret
 
 %changelog
+* Fri Jan 01 2027 sachesi <xsachesi@pm.me> - 0.7.3-0
+- Build against meridian-toolkit, meridian-loop, and meridian-i18n 0.12.1
+- Add openSUSE OBS and Arch AUR packaging
+
 * Thu Dec 31 2026 sachesi <xsachesi@pm.me> - 0.7.2-0
 - Package caret 0.7.2 for openSUSE OBS
