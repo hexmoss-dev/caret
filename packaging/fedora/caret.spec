@@ -96,8 +96,9 @@ target/rpm/caret completions fish \
 for catalog in locale/*/caret.ftl; do
   lang=$(basename "$(dirname "$catalog")")
   [ "$lang" = "en-US" ] && continue
+  rpm_lang="${lang//-/_}"
   install -Dpm 0644 "$catalog" "%{buildroot}%{_datadir}/locale/${lang}/caret.ftl"
-  echo "%%lang(${lang}) %{_datadir}/locale/${lang}/caret.ftl" >> %{name}.lang
+  echo "%%lang(${rpm_lang}) %{_datadir}/locale/${lang}/caret.ftl" >> %{name}.lang
 done
 sort -u -o %{name}.lang %{name}.lang
 
