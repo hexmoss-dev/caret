@@ -73,7 +73,22 @@ fn translations_have_key_and_variable_parity_with_english() {
         compare_catalogs(&lang, &english, &translated, &mut problems);
     }
 
-    assert_eq!(checked, BTreeSet::from(["ru".to_owned(), "uk".to_owned()]));
+    assert_eq!(
+        checked,
+        BTreeSet::from([
+            "de".to_owned(),
+            "es".to_owned(),
+            "fr".to_owned(),
+            "it".to_owned(),
+            "ja".to_owned(),
+            "ko".to_owned(),
+            "pl".to_owned(),
+            "pt-BR".to_owned(),
+            "ru".to_owned(),
+            "uk".to_owned(),
+            "zh-CN".to_owned(),
+        ])
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -175,6 +190,59 @@ fn ukrainian_plural_resolution() {
         tr!(@ catalog, "detached-sessions-will-end", count = 5_u32),
         "5 від'єднаних сеансів буде завершено."
     );
+}
+
+#[test]
+fn polish_plural_resolution() {
+    if std::env::var_os(LOCALE_CHILD_ENV).is_none() {
+        run_locale_child("polish_plural_resolution", "pl_PL.UTF-8");
+        return;
+    }
+    let catalog = Catalog::new("caret", ENGLISH_FTL);
+    assert_eq!(tr!(@ catalog, "pane-count", count = 1_u32), "1 panel");
+    assert_eq!(tr!(@ catalog, "pane-count", count = 2_u32), "2 panele");
+    assert_eq!(tr!(@ catalog, "pane-count", count = 5_u32), "5 paneli");
+    assert_eq!(tr!(@ catalog, "pane-count", count = 22_u32), "22 panele");
+}
+
+#[test]
+fn regional_locale_resolution() {
+    if let Ok(lang) = std::env::var(LOCALE_CHILD_ENV) {
+        let catalog = Catalog::new("caret", ENGLISH_FTL);
+        match lang.as_str() {
+            "pt-BR" => {
+                assert_eq!(tr!(@ catalog, "pane-count", count = 0_u32), "0 painel");
+                assert_eq!(tr!(@ catalog, "pane-count", count = 1_u32), "1 painel");
+                assert_eq!(tr!(@ catalog, "pane-count", count = 2_u32), "2 painéis");
+            }
+            "zh-CN" => {
+                assert_eq!(tr!(@ catalog, "pane-count", count = 3_u32), "3 个窗格");
+            }
+            other => panic!("unexpected locale {other}"),
+        }
+        return;
+    }
+    let exe = std::env::current_exe().expect("locate test binary");
+    let root = repo_root();
+    for (lang, posix) in [("pt-BR", "pt_BR.UTF-8"), ("zh-CN", "zh_CN.UTF-8")] {
+        let output = Command::new(&exe)
+            .args(["--exact", "regional_locale_resolution", "--nocapture"])
+            .env(LOCALE_CHILD_ENV, lang)
+            .env("LC_ALL", posix)
+            .env("LANG", posix)
+            .env_remove("LC_MESSAGES")
+            .env_remove("LANGUAGE")
+            .env("XDG_DATA_HOME", &root)
+            .env("XDG_DATA_DIRS", &root)
+            .output()
+            .expect("spawn locale test child");
+        assert!(
+            output.status.success(),
+            "regional_locale_resolution failed for {posix}:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn run_locale_child(test_name: &str, locale: &str) {
